@@ -1,0 +1,23 @@
+# Architecture decision records
+
+The [specification](../specs/azuniverse.md) describes the target.
+An ADR records a bounded choice, alternatives, consequences and falsifiable
+verification criteria. Start with the [template](template.md).
+
+## Status
+
+A decision remains **Proposed** until reviewed and its implementing change
+merges, then becomes **Accepted**. A later replacement marks the earlier
+record **Superseded by ADR-NNNN**. **Rejected** and **Deprecated** retain
+decisions and their history. Status is not proof that all verification
+criteria have been met; record missing evidence explicitly.
+
+Number records consecutively from 0001, with no gaps or duplicate numbers.
+Keep each status identical here and in the record. The
+[docs audit](../../scripts/audit-docs.py) checks this relationship.
+Coordinate number reservations when branches proceed in parallel.
+
+| Record | Status |
+| --- | --- |
+| [ADR-0001: Adopt Azuifer repository conventions](0001-adopt-azuifer-conventions.md) | Proposed |
+| [ADR-0002: Extract a service-independent platform without changing products](0002-extract-service-independent-platform.md) | Proposed |

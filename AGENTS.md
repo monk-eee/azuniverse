@@ -1,0 +1,119 @@
+# Working on Azuniverse
+
+> Azuniverse should contain the minimum code needed to share proven platform
+> behavior without taking ownership of Azure service semantics.
+
+Read the [specification](docs/specs/azuniverse.md),
+[ADR index](docs/adr.d/README.md) and [convention adoption record](docs/conventions.md).
+The repository currently has documentation and tooling, not platform
+implementations. A proposed interface, roadmap item or green documentation
+check is not evidence that a crate or host feature works.
+
+## Before writing
+
+- Search the repository and the source product for the existing behavior.
+  Extract rather than invent; do not create a parallel helper or rewrite
+  working product code as part of extraction.
+- Find the covering decision. Propose a bounded ADR for a new architectural,
+  persistence, identity, security or distribution choice, including alternatives,
+  consequences and falsifiable verification criteria.
+- Keep each PR focused. Do not edit sibling product repositories implicitly.
+  Preserve existing user changes and keep unrelated cleanup out of scope.
+
+## Reuse and boundaries
+
+- One concept, one implementation where semantics agree. Start with a function
+  or module; introduce a type, generic, trait or crate only for a demonstrated
+  boundary. Apply the rule of three to generic helpers, not mechanically to
+  the specification's explicit clock/runtime/identity contracts.
+- Platform crates must not know about blobs, queues, secrets or product
+  operations. Products depend on the platform, never the reverse or each
+  other's implementation. Cross-product integration uses real Azure protocols.
+- Products run alone, pin exact platform releases, and opt into integration.
+  Preserve flags, ports, help text, persisted data and observable behavior
+  during extraction. Improve storage concurrency only in a subsequent PR.
+- Keep functions focused and parsing, domain rules, persistence and HTTP
+  response mapping separate. Use domain types and parse input once at the edge.
+  Keep HTTP framework types out of otherwise reusable contracts.
+- Preserve structured errors in libraries. Use application-level error context
+  at CLI/startup seams; never match error strings, swallow persistence failures
+  or turn unsupported operations into successful responses.
+
+## Rust and safety
+
+- Use the [pinned toolchain](rust-toolchain.toml), Rust 2024 edition, a declared
+  and CI-tested MSRV, and workspace-inherited metadata and lint policy when
+  the first Cargo workspace lands. Commit its lockfile.
+- Forbid unsafe code in every crate. Deny `clippy::unwrap_used` and
+  `clippy::expect_used` outside tests; do not use `panic!()` or `todo!()` on
+  normal execution paths. Scope and explain any lint exception.
+- Bound channels, buffers and streamed input. Keep blocking database and
+  filesystem work off async executor threads. Inject time where behavior
+  depends on it; test exact boundaries without wall-clock sleeps.
+- Prefer the standard library and existing dependencies. Justify additions
+  and apply [deny.toml](deny.toml). Do not automatically import every Azuifer
+  dependency or its product-specific Oxidizer choices.
+- Source files at 1,000-1,999 lines are an informational review band;
+  2,000 or more is a hard failure. Report growth in already-large files.
+  Split by responsibility, not to manufacture many files just under a limit.
+  Review duplication and periodically consolidate for a net reduction in LOC.
+
+## Local safety and public content
+
+- Bind to loopback by default. Faults, remote UI access, outbound integrations
+  and destructive operations require explicit opt-in.
+- Sanitize before recording or logging: tokens, account keys, secret values,
+  SAS signatures and private keys must not reach public artifacts.
+- Use portable tooling and public inputs on Linux, macOS and Windows. Python
+  tooling is stdlib-only and runs in a virtualenv or through `uv run`;
+  do not install packages globally or commit machine-local cache paths.
+- Do not add credentials, private links, identifying datasets or cloud-account
+  requirements to ordinary tests. Follow [SECURITY.md](SECURITY.md).
+
+## Tests and completion
+
+| Change | Evidence |
+| --- | --- |
+| Bug | Focused regression that fails before the fix and passes after it |
+| Shared contract | Observable behavior, boundary and failure-path tests |
+| CLI or host behavior | Real binary exit, state and wire behavior, not just help output |
+| Extraction | Unchanged product fixtures, existing data opens, empty help diff, same ports/flags, benchmark within +/-5% |
+| Compatibility claim | Scoped and sanitized Azure differential evidence; product claims stay with the product |
+| Python tooling | Focused stdlib tests and the complete affected script suite |
+| Documentation | Link/anchor and ADR audits; no implemented-feature or CI claims without evidence |
+
+Test outcomes rather than internal call counts; reserve mocks for real external
+boundaries. Fuzz and mutation results measure test strength, not Azure parity.
+Keep ordinary checks offline.
+
+Run the [current validation commands](CONTRIBUTING.md#validation). After the
+first workspace lands, the Rust merge gate must also include:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-features
+cargo deny --all-features --locked check
+```
+
+The [reusable workflow](.github/workflows/rust.yml) defines these Rust checks
+but is not yet a PR build for this repository. Do not report unrun checks as
+passed. The [adoption record](docs/conventions.md#pending-before-platform-code-or-release)
+lists the remaining gates, including downstream testing, MSRV, fuzzing,
+mutation, coverage and release verification.
+
+## Governance and Git hygiene
+
+Use the [governor extension](.github/governor.json) and
+[repository rules](.github/governor.md) for multi-agent audits. Coordinate file
+ownership before parallel work, keep ADR numbering/index/status in sync, and
+review large-file growth, source/test LOC and rule-of-three duplication.
+Rebase and rerun affected checks after integration.
+
+Use focused branches from `main`, conventional commits and DCO sign-off.
+Every retained unmerged branch needs an open PR or an explicit reason.
+After merge, remove only the merged branch and its ephemeral worktree;
+do not discard unrelated work. On Windows, keep new worktrees and large
+build caches on drive D: through local configuration, never a committed path.
+Triage dependency PRs, open issues and failed or flaky CI alongside feature
+work. Do not claim a four-gate governor pass from documentation checks alone.

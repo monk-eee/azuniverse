@@ -1,0 +1,75 @@
+# Contributing to Azuniverse
+
+Start with [onboarding](ONBOARDING.md), the [platform specification](docs/specs/azuniverse.md)
+and [engineering rules](AGENTS.md). Azuifer is the convention model, not a
+template for importing storage behavior. Participation follows the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Design and review
+
+- Read the [ADR index](docs/adr.d/README.md). Draft a bounded proposal for a
+  material boundary, protocol, persistence, security or distribution decision;
+  editorial changes do not need a new ADR.
+- Open focused PRs against `main`. Explain the problem, source evidence,
+  solution choice, relevant decisions and validation. State what is unverified.
+- Use conventional commit subjects, such as `docs: describe clock extraction`
+  or `fix: preserve clock advancement boundaries`. The planned release process
+  derives changes from commits, not PR titles.
+- Use `git commit --signoff` only for contributions you can certify under the
+  [Developer Certificate of Origin](https://developercertificate.org/).
+  Contribute only material you can publish under `MIT OR Apache-2.0`.
+  Retain source attribution for extracted or adapted code.
+- Use [private reporting](SECURITY.md) for security issues, not public PRs.
+
+## Validation
+
+Current tooling uses Python 3.10+ and the standard library. Run from the
+repository root in an isolated environment. For example, with uv:
+
+```sh
+uv run scripts/audit-docs.py
+uv run scripts/audit-file-size.py
+uv run scripts/test_audits.py
+```
+
+Or create a virtualenv with `python -m venv .venv`, activate it using your
+shell's normal activation command, and run:
+
+```sh
+python scripts/audit-docs.py
+python scripts/audit-file-size.py
+python -m unittest discover -s scripts -p "test_*.py"
+```
+
+No packages are needed for these checks. They run on all three platforms in
+[CI](.github/workflows/ci.yml). The docs audit checks local links, heading
+anchors, case-sensitive paths and ADR index/status consistency, not external
+URL availability or the truth of every architectural claim.
+
+For comparison against an available Git base, add `--base origin/main` to
+the file-size command. It reports growth in files in the watch band as
+informational output; 2,000 lines remains a hard failure. Without a base, the
+command explicitly reports that growth comparison was not evaluated.
+
+In a Git checkout, install [pre-commit](https://pre-commit.com/) into an
+isolated tooling environment, then run `pre-commit install` and
+`pre-commit run --all-files`. The [local hooks](.pre-commit-config.yaml) use
+pre-commit-managed Python environments and run the same audits and tests.
+Git metadata is required for pre-commit, but not for the direct commands.
+
+There is no Cargo workspace yet; `cargo test` is not a current validation
+command. The [engineering rules](AGENTS.md#tests-and-completion) and
+[adoption record](docs/conventions.md#pending-before-platform-code-or-release)
+define the Rust and downstream gates required with the first extraction.
+Do not install Rust just to validate documentation.
+
+## Extraction review
+
+An extraction PR must show unchanged product behavior: fixtures, old persisted
+data, help, flags, ports and benchmarks. Link both repositories' reviewed
+changes, exact version/tag and rollback path. Never combine a persistence
+implementation upgrade with its extraction.
+
+Keep the [spec](docs/specs/azuniverse.md), ADRs, support claims and actual code
+consistent. Proposed work must remain labelled proposed until reviewed and
+merged. Report tests actually run and any environmental limitations.
