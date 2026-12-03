@@ -1,6 +1,6 @@
 # ADR-0004: Extract the shared runtime crate
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

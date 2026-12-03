@@ -58,9 +58,11 @@ These are explicit delivery prerequisites, not silently passing jobs:
    [ADR-0003](adr.d/0003-workspace-and-clock-crate.md): Cargo workspace,
    inherited metadata, MSRV, lints, lockfile, repository CI calling the Rust
    gate and weekly grouped Cargo minor/patch Dependabot updates (major bumps
-   remain separately reviewed). Still pending: exact internal dependency
-   versions once a second crate depends on another, and the remaining
-   planned crates.
+   remain separately reviewed). Internal platform dependencies use exact
+   versions with a path, as `azuniverse-runtime` does for `azuniverse-clock`
+   (`=0.1.0`, [ADR-0004](adr.d/0004-runtime-crate.md)). Still pending: the
+   remaining planned crates; the [ADR index](adr.d/README.md) records which
+   extractions have landed.
 2. **Downstream evidence:** design real Azuifer and Azcipher builds/tests
    against each platform PR. Test the changed crates, not a product's unchanged
    dependency graph. Define behavior for products not yet consuming the
