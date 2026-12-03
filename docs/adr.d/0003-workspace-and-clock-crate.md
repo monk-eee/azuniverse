@@ -9,7 +9,7 @@ clock first. Azuifer's `src/clock.rs` (reference: the local checkout used for
 this change) holds a shared, signed millisecond offset over a system or fixed
 base, `advance`, `reset`, `offset`/`set_offset`, and millisecond conversions.
 It also mixes in its Axum admin routes and Azuifer error types, so it cannot
-be shared as-is. The [specification](../specs/azuniverse.md#6-clock-faults-and-recordings)
+be shared as-is. The [specification](../specs/azuniverse.md#test-clock)
 adds set/freeze/resume controls, `--test-clock <ISO8601>` and ISO-8601
 advance durations such as `PT1H`.
 

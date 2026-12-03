@@ -57,11 +57,21 @@ isolated tooling environment, then run `pre-commit install` and
 pre-commit-managed Python environments and run the same audits and tests.
 Git metadata is required for pre-commit, but not for the direct commands.
 
-There is no Cargo workspace yet; `cargo test` is not a current validation
-command. The [engineering rules](AGENTS.md#tests-and-completion) and
-[adoption record](docs/conventions.md#pending-before-platform-code-or-release)
-define the Rust and downstream gates required with the first extraction.
-Do not install Rust just to validate documentation.
+The Cargo workspace uses the [pinned toolchain](rust-toolchain.toml); rustup
+installs it on first use. Run the Rust gate from the repository root:
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-features
+cargo deny --all-features --locked check
+```
+
+[CI](.github/workflows/ci.yml) runs the first three on all three platforms and
+`cargo deny` on Linux through the [reusable Rust workflow](.github/workflows/rust.yml).
+The [adoption record](docs/conventions.md#pending-before-platform-code-or-release)
+lists the downstream, MSRV, fuzzing, mutation and coverage gates still pending.
+Documentation-only changes do not need a Rust installation.
 
 ## Extraction review
 
