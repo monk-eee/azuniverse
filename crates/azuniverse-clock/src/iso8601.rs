@@ -65,17 +65,17 @@ impl std::error::Error for ParseError {}
 pub fn parse_instant(input: &str) -> Result<SystemTime, ParseError> {
     let mut cursor = Cursor::new(input);
     let year = cursor.fixed(4, "four-digit year")?;
-    cursor.expect(b'-', "'-'")?;
+    cursor.consume_byte(b'-', "'-'")?;
     let month = cursor.fixed(2, "two-digit month")?;
-    cursor.expect(b'-', "'-'")?;
+    cursor.consume_byte(b'-', "'-'")?;
     let day = cursor.fixed(2, "two-digit day")?;
     if !(cursor.eat(b'T') || cursor.eat(b't')) {
         return Err(cursor.error("'T'"));
     }
     let hour = cursor.fixed(2, "two-digit hour")?;
-    cursor.expect(b':', "':'")?;
+    cursor.consume_byte(b':', "':'")?;
     let minute = cursor.fixed(2, "two-digit minute")?;
-    cursor.expect(b':', "':'")?;
+    cursor.consume_byte(b':', "':'")?;
     let second = cursor.fixed(2, "two-digit second")?;
     let nanos = if cursor.eat(b'.') {
         let digits = cursor.digits();
@@ -126,7 +126,7 @@ pub fn parse_instant(input: &str) -> Result<SystemTime, ParseError> {
 /// total that overflows [`Duration`].
 pub fn parse_duration(input: &str) -> Result<Duration, ParseError> {
     let mut cursor = Cursor::new(input);
-    cursor.expect(b'P', "'P'")?;
+    cursor.consume_byte(b'P', "'P'")?;
     let mut total = Duration::ZERO;
     let mut in_time = false;
     let mut last_rank = 0;
@@ -205,7 +205,7 @@ fn utc_offset_seconds(cursor: &mut Cursor<'_>) -> Result<i64, ParseError> {
         return Err(cursor.error("'Z' or a UTC offset"));
     };
     let hours = cursor.fixed(2, "two-digit offset hour")?;
-    cursor.expect(b':', "':'")?;
+    cursor.consume_byte(b':', "':'")?;
     let minutes = cursor.fixed(2, "two-digit offset minute")?;
     check(hours, 0..=23, "offset hour")?;
     check(minutes, 0..=59, "offset minute")?;
@@ -299,7 +299,7 @@ impl<'a> Cursor<'a> {
         matched
     }
 
-    fn expect(&mut self, byte: u8, expected: &'static str) -> Result<(), ParseError> {
+    fn consume_byte(&mut self, byte: u8, expected: &'static str) -> Result<(), ParseError> {
         if self.eat(byte) {
             Ok(())
         } else {
