@@ -1,67 +1,109 @@
 # Azuniverse
 
-[Onboarding](ONBOARDING.md) | [Contributing](CONTRIBUTING.md) | [Engineering rules](AGENTS.md) | [Specification](docs/specs/azuniverse.md) | [Decisions](docs/adr.d/README.md)
+<p align="center">
+  <img src="assets/azuniverse_logo.jpg" alt="Azuniverse logo" width="360">
+</p>
 
-![Azuniverse logo](assets/azuniverse_logo.jpg)
+[![CI](https://github.com/monk-eee/azuniverse/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/monk-eee/azuniverse/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
 
-The shared Rust foundation for the `az*` emulator family: common runtime,
-clock, persistence plumbing, identity, recordings and development tooling.
-Products implement their own Azure service semantics and remain independently
-runnable. Azuniverse is not itself an Azure service emulator or a product monorepo.
+**The shared Rust core behind the `az*` local Azure emulator family.** Azuniverse gives every emulator the same CLI, admin port, test clock, fault injection, local identity, TLS CA, and recording harness so each product only implements its own Azure service.
 
-> Personal open-source project. Not affiliated with, endorsed by, or supported
-> by Microsoft. "Azure" and service names describe compatibility only.
+Azuniverse is **not** an emulator and **not** a monorepo. It contains zero Azure service logic (no blobs, queues, or secrets), and every product still runs as a single standalone binary with no Azuniverse process required.
+
+[Status](#status) | [Architecture](#architecture) | [The `az*` family](#the-az-family) | [Crates](#crates) | [Port registry](#port-registry) | [Roadmap](#roadmap) | [Project docs](#project-docs)
 
 ## Status
 
-**Repository foundation; no platform crates, host executable or published
-releases yet.** The [v0.1.0-v0.4.0 specification](docs/specs/azuniverse.md)
-describes the target, not working features.
+**Early build-out (`v0.1.0` in progress).** Repository conventions, architecture decisions, and cross-platform CI are in place; core platform crates are now being extracted from [Azuifer](https://github.com/monk-eee/azuifer) one crate at a time, starting with `azuniverse-clock` and `azuniverse-trace`. No binaries or crates.io releases are published yet.
 
-[Azuifer](https://github.com/monk-eee/azuifer) is the reference for engineering
-and repository conventions. See the [adoption record](docs/conventions.md)
-for what is present, deliberately different, or still pending. No Azuifer or
-Azcipher code has been changed by this bootstrap.
+## Architecture
 
-## Intended family
+<p align="center">
+  <img src="assets/high_level_architecture.jpg" alt="Azuniverse high-level architecture across Azuifer, Azcipher, and shared platform crates" width="760">
+</p>
 
-| Repository | Responsibility |
+1. **Library crates (`azuniverse-*`)** that products depend on with exact version pins.
+2. **Optional host binary (`azuniverse`)** that runs shared local services (identity endpoint, local CA, discovery, optional UI) and can launch products together with one clock (`azuniverse up --with azuifer,azcipher --in-memory`).
+3. **Shared CI and governance** — reusable workflows, `deny.toml`, `rustfmt.toml`, and multi-agent audit checks.
+
+Cross-product calls always use the real Azure HTTP protocols and Bearer tokens — never shared memory or private APIs. Every product binds to `127.0.0.1` by default, and flags (`--in-memory`, `--location`, `--bind`, `--test-clock`, `--fault-injection`, `--seed`) mean the same thing everywhere.
+
+## The `az*` family
+
+| Repository | What it owns | Depends on |
+| --- | --- | --- |
+| [`monk-eee/azuniverse`](https://github.com/monk-eee/azuniverse) | Shared platform crates, optional `azuniverse` host binary, UI, reusable CI | Nothing in the family |
+| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | `azuniverse-*` (pinned) |
+| [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | `azuniverse-*` (pinned) |
+| *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | `azuniverse-*` (pinned) |
+
+## Crates
+
+| Crate | Responsibility | Source |
+| --- | --- | --- |
+| `azuniverse-clock` | `Clock` trait, `SystemClock`, `TestClock` (`set`, `advance`, `freeze`, `resume`) | Extract from Azuifer |
+| `azuniverse-store` | SQLite WAL plumbing, migrations, lock file, writer actor + read pool | Extract from Azuifer, then upgrade |
+| `azuniverse-runtime` | CLI skeleton (`serve`, `status`, `doctor`, `reset`, `conformance export`), admin HTTP server, graceful shutdown | Extract from Azuifer |
+| `azuniverse-trace` | `x-ms-request-id`, `x-ms-client-request-id`, `traceparent`, credential redaction, bounded request log | Extract from Azuifer, extend |
+| `azuniverse-faults` | Deterministic per-route fault injection (`429`/`500`/`503`, `Retry-After`, latency, reset) | Extract from Azuifer |
+| `azuniverse-seed` | Generic TOML seed loader with product-owned schema and idempotent apply | Extract from Azuifer |
+| `azuniverse-tls` | Local CA under data dir, leaf certs with SANs, PEM/PFX export, `--tls-generate` | New (for Azcipher) |
+| `azuniverse-identity` | Bearer challenge middleware (`off`/`basic`/`jwks`), local token issuer, JWKS, managed-identity endpoint | New (for Azcipher) |
+| `azuniverse-events` | Event Grid + CloudEvents 1.0 envelopes, outbound publisher, retry/backoff, dead-letter | New (for Event Grid) |
+| `azuniverse-discovery` | Local service registry (`endpoints`, ports, connection strings) + `azuniverse env` | New |
+| `azuniverse-testkit` | Shared cassette format, pre-disk sanitisers, structural matchers, SDK & fuzz helpers | Extract from Azuifer, extend |
+| `azuniverse-bench` | Startup, RSS, and 1/8/32-client p50/p99 load harness (including Azurite comparison) | New |
+| `azuniverse-ui` | Feature-gated embedded web UI served under `/ui` on loopback admin port | New |
+
+## Port registry
+
+Every port can be overridden. Defaults are assigned in blocks of 10 so products never collide.
+
+| Product | Default ports | Notes |
+| --- | --- | --- |
+| Azuifer | `10000` Blob, `10001` Queue, `10002` Table, `10003` DFS, `10004` Files, `10005` admin | Azurite-compatible defaults |
+| Azuniverse | `10010` admin + UI, `10011` identity / token endpoint | Shared host |
+| Azcipher | `10020` vault (HTTPS), `10021` admin | Key Vault |
+| Event Grid product | `10030` delivery/API, `10031` admin | Reserved |
+| Future products | `10040+` in blocks of 10 | Reserved |
+
+## Roadmap
+
+| Release | Milestone |
 | --- | --- |
-| [Azuniverse](https://github.com/monk-eee/azuniverse) | Shared libraries, optional host and reusable tooling |
-| [Azuifer](https://github.com/monk-eee/azuifer) | Azure Storage emulator |
-| [Azcipher](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator |
+| **`v0.1.0`** | Extract `clock`, `runtime`, `trace`, `faults`, `seed`, `testkit` from Azuifer with zero behaviour change; reusable CI workflows |
+| **`v0.2.0`** | `store` writer actor + read pool (target >= 4x throughput at 32 clients), `tls`, `identity` (`DefaultAzureCredential` spike + local issuer), `bench` |
+| **`v0.3.0`** | `azuniverse` host binary (`serve`, `up`, `env`, `ca export`), `discovery`, shared clock, optional `/ui` |
+| **`v0.4.0`** | `events` crate + opt-in Azuifer `BlobCreated`/`BlobDeleted` publishing |
 
-These are intended dependency relationships, not an assertion that either
-product already uses Azuniverse. Product upgrades will use exact version pins
-and independently reviewed extraction PRs.
+See the [platform specification](docs/specs/azuniverse.md) for the full design, extraction checklist, and success targets.
 
-## Working locally
+## Run checks locally
 
-Start with [onboarding](ONBOARDING.md). Current checks need only Python 3.10+
-in an isolated environment; they need no Azure account, private feed or Rust
-installation. [Contributing](CONTRIBUTING.md#validation) owns the commands.
-The [repository CI](.github/workflows/ci.yml) runs those checks on Linux, macOS
-and Windows when this checkout is hosted on GitHub.
+Current repository checks use Python 3.10+ (stdlib only):
 
-The [reusable Rust workflow](.github/workflows/rust.yml),
-[toolchain pin](rust-toolchain.toml), [format settings](rustfmt.toml) and
-[dependency policy](deny.toml) prepare for the first extraction. They do not
-constitute a tested Cargo workspace. There is intentionally no placeholder
-crate, successful no-op Rust job, download command or installation claim.
+```sh
+uv run scripts/audit-docs.py
+uv run scripts/audit-file-size.py
+uv run scripts/test_audits.py
+```
 
-## Design and delivery
+See [Contributing](CONTRIBUTING.md#validation) for virtualenv and `pre-commit` instructions, and [AGENTS.md](AGENTS.md#tests-and-completion) for the Cargo workspace merge gates.
 
-Read the [platform specification](docs/specs/azuniverse.md) and
-[ADR index](docs/adr.d/README.md) before proposing a boundary.
-Extract working product behavior one crate at a time; do not build speculative
-frameworks or move service logic into the core. The first intended extraction
-is the clock. Persistence extraction and the writer/read-pool upgrade are
-separate changes.
+## Project docs
 
-## License and participation
+| Start here | What you'll find |
+| --- | --- |
+| [Platform specification](docs/specs/azuniverse.md) | Full `v0.1.0`–`v0.4.0` design, crates, identity, storage concurrency, and extraction plan |
+| [Onboarding](ONBOARDING.md) | How the family fits together and where to start |
+| [Architecture decision records](docs/adr.d/README.md) | Design choices, alternatives, and verification criteria |
+| [Contributing](CONTRIBUTING.md) | Validation commands, DCO sign-off, and extraction PR rules |
+| [Convention adoption](docs/conventions.md) | How Azuniverse adopts and adapts Azuifer's repo conventions |
+| [Releases](docs/releases.md) | Planned crate publishing, native archives, SBOM/provenance, GHCR, and Homebrew |
+| [Changelog](CHANGELOG.md) | Release history and unreleased changes |
+| [Code of conduct](CODE_OF_CONDUCT.md) | Community standards and private reporting |
+| [Security policy](SECURITY.md) | How to report a security issue privately |
+| [Agent instructions](AGENTS.md) | Rust, safety, and multi-agent engineering rules |
 
-Licensed under either [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your
-option (`MIT OR Apache-2.0`). Retain upstream notices when moving product code.
-Contributions require DCO sign-off; see [Contributing](CONTRIBUTING.md).
-Participation follows the [Code of Conduct](CODE_OF_CONDUCT.md).
-Report vulnerabilities privately using the [security policy](SECURITY.md).
+Azuniverse is a personal open-source project and is not affiliated with, endorsed by, or supported by Microsoft. "Azure" and service names are used only to describe compatibility. Licensed under either the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE), at your option.

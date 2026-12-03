@@ -1,282 +1,280 @@
-# Azuniverse platform specification: v0.1.0-v0.4.0
+# Azuniverse — Platform Specification (`v0.1.0` – `v0.4.0`)
 
-- **Repository:** `monk-eee/azuniverse`
-- **License:** `MIT OR Apache-2.0`
-- **Status:** Draft v1, transcribed from the supplied platform proposal.
-  This replaces the earlier Cosmos DB emulator direction; Cosmos is parked.
-- **Implementation status:** repository foundation only. Everything below
-  describing crates, endpoints, host commands or releases is a target unless
-  separately backed by code and reviewed evidence.
+**Repository:** `monk-eee/azuniverse`
+**License:** `MIT OR Apache-2.0`
+**Status:** Draft v1 (replaces the earlier Cosmos DB emulator spec; Cosmos is parked)
+**One-line goal:** The shared Rust core that every `az*` emulator is built on, so that each product only has to implement its own Azure service, and all of them behave the same way: same CLI, same admin port, same test clock, same identity, same recordings.
 
-> Personal open-source project. Not affiliated with, endorsed by, or supported
-> by Microsoft. "Azure" and service names describe compatibility only.
+> Personal open-source project. Not affiliated with, endorsed by, or supported by Microsoft. "Azure" and service names are used only to describe compatibility.
 
-The goal is a shared Rust core so each `az*` product implements only its Azure
-service while sharing CLI, administration, time, identity and recordings.
-This document preserves the supplied proposal, with the current source-size
-policy reconciled in [the adoption record](../conventions.md).
+---
 
 ## 1. Why this exists
 
-Azuifer has working clock, SQLite plumbing, admin/metrics, CLI, seeding,
-fault injection and recordings. Azcipher needs related infrastructure plus
-TLS and identity. Extract proven implementations rather than fork them.
+Azuifer (Storage) already contains roughly a platform's worth of non-storage code: clock, SQLite plumbing, admin/metrics server, CLI conventions, seeding, fault injection, and a recording harness. Azcipher (Key Vault) needs all of it plus TLS and identity. Copying it twice creates two diverging codebases; extracting it once creates a platform.
 
-Azuniverse is a set of `azuniverse-*` library crates, an optional host for
-shared services, and reusable CI/governance. It is not an emulator, mandatory
-runtime or product monorepo. No blobs, secrets, queues or other Azure service
-semantics belong in platform code.
+### What Azuniverse is
 
-## 2. Repository layout and design rules
+1. **A set of library crates** (`azuniverse-*`) that products depend on.
+2. **An optional host binary** (`azuniverse`) that runs the shared services (identity endpoint, local CA, UI, discovery) and can launch products together.
+3. **Shared CI and governance** (reusable workflows, lint/deny configs, file-size gates).
 
-| Repository | Responsibility | Intended dependency |
+### What Azuniverse is not
+
+- **Not an emulator.** It contains **no Azure service logic** (no blobs, secrets, or queues).
+- **Not a requirement.** Every product must still run alone as a single binary with zero Azuniverse processes running.
+- **Not a monorepo.** Products live in their own repos and pin Azuniverse versions.
+
+---
+
+## 2. Repository layout (3 repos)
+
+| Repo | Contents | Depends on |
 | --- | --- | --- |
-| `monk-eee/azuniverse` | Platform crates, optional host, UI, reusable CI | No family product |
-| `monk-eee/azuifer` | Storage: Blob, DFS, Files, Queue, Table | Exact platform pins |
-| `monk-eee/azcipher` | Key Vault: Secrets, Keys, Certificates | Exact platform pins |
-| Future Event Grid product, name undecided | Event delivery for Blob events | Exact platform pins |
+| `monk-eee/azuniverse` | Platform crates, `azuniverse` host binary, UI, reusable CI | Nothing in the family |
+| `monk-eee/azuifer` | Storage emulator (Blob, DFS, Files, Queue, Table) | `azuniverse-*` (pinned) |
+| `monk-eee/azcipher` | Key Vault emulator (Secrets, Keys, Certificates) | `azuniverse-*` (pinned) |
+| *(future)* Event Grid product, name TBD | Event delivery for Blob events | `azuniverse-*` (pinned) |
 
-Non-negotiable rules:
+### Design rules (non-negotiable)
 
-1. No service logic in the core. A platform type must not encode a product operation.
-2. Extract working product behavior, not speculative generic frameworks.
-   Generic helpers follow the rule of three; explicitly shared clock, runtime
-   and identity contracts can be designed up front.
-3. Products pin exact versions, such as `=0.2.3`, or a specific Git tag before
-   crates.io publication. Every upgrade is a deliberate product PR.
-4. Cross-product calls use real Azure HTTP protocols and Bearer tokens,
-   never shared memory or private APIs. Integration is opt-in.
-5. Same flags, same meaning: `--in-memory`, `--location`, `--bind`,
-   `--test-clock`, `--fault-injection` and `--seed`.
-6. Bind to `127.0.0.1` by default; broader binding requires explicit configuration.
+1. **No service logic in the core.** If a type mentions a blob, secret, or queue, it does not belong here.
+2. **Extract, don't invent.** Code moves into Azuniverse only after it exists and works in a product. Generic helpers follow the rule of three; the platform contracts in §3 (clock, runtime, identity) are designed up front because every product needs them.
+3. **Products pin exact versions** (`=0.2.3` or a git tag until crates.io publish). Upgrading Azuniverse is a deliberate PR in each product, never automatic.
+4. **Cross-product calls use the real Azure protocols.** Azuifer talks to Azcipher the way Azure Storage talks to Key Vault (HTTP + Bearer token), never through shared memory or private APIs. Every integration is opt-in.
+5. **Same flags, same meaning, everywhere.** `--in-memory`, `--location`, `--bind`, `--test-clock`, `--fault-injection`, `--seed` behave identically in every product.
+6. **Localhost-safe by default.** Everything binds to `127.0.0.1` unless the user explicitly says otherwise.
 
-## 3. Planned crates
+---
 
-These are responsibilities, not a requirement to create empty packages now.
+## 3. Crates
 
-| Crate | Responsibility | Origin |
+| Crate | Responsibility | Source |
 | --- | --- | --- |
-| `azuniverse-clock` | `Clock`, `SystemClock`, set/advance/freeze/resume `TestClock`; injectable time | Extract Azuifer's clock implementation; verify current paths at extraction |
-| `azuniverse-store` | SQLite WAL, migrations, lock file, disk/memory and later writer/read pool | Extract, then improve separately |
-| `azuniverse-runtime` | CLI skeleton, admin HTTP, graceful shutdown, structured logs | Extract |
-| `azuniverse-trace` | Request/client IDs, `traceparent`, bounded request log | Extract and extend |
-| `azuniverse-faults` | Deterministic scoped fault rules and seeded RNG | Extract |
-| `azuniverse-seed` | Generic TOML loading, product-owned schema, idempotent application | Extract |
-| `azuniverse-tls` | Persisted local CA, SAN leaf certificates, PEM/PFX export and TLS flags | New, driven by Azcipher |
-| `azuniverse-identity` | Bearer challenge/validation, issuer, JWKS and managed identity | New, driven by Azcipher |
-| `azuniverse-events` | Event Grid/CloudEvents envelopes, outbound publisher, retry, dead-letter | New, driven by event product |
-| `azuniverse-discovery` | Product names, endpoints, ports and connection-string registry | New |
-| `azuniverse-testkit` | Sanitized cassettes, structural matching, SDK and property/fuzz helpers | Extract and extend |
-| `azuniverse-bench` | Startup, RSS, p50/p99, 1/8/32-client load and endpoint comparison | New |
-| `azuniverse-ui` | Embedded feature-gated UI and public admin API routes | New |
+| `azuniverse-clock` | `Clock` trait, `SystemClock`, `TestClock` (set, advance, freeze, resume), injectable everywhere time is read | Extract from Azuifer (`src/clock.rs`) |
+| `azuniverse-store` | SQLite plumbing: WAL setup, migrations, lock file, `:memory:` vs disk, **writer actor + read pool** (see §4) | Extract from Azuifer, then improve |
+| `azuniverse-runtime` | CLI skeleton (`serve`, `status`, `doctor`, `reset`, `conformance export`), admin HTTP server (`/healthz`, `/readyz`, `/status`, `/metrics`), graceful shutdown, structured logging | Extract from Azuifer |
+| `azuniverse-trace` | `x-ms-request-id`, `x-ms-client-request-id`, `traceparent` handling, credential redaction, bounded in-memory request log that feeds the UI | Extract from Azuifer, extend |
+| `azuniverse-faults` | Fault injection rules: status codes (`429`, `500`, `503`), `Retry-After`, latency, connection reset; per-route, per-percentage, seeded for determinism | Extract from Azuifer |
+| `azuniverse-seed` | Generic TOML seed loader (product supplies the schema), idempotent apply, `--seed` flag wiring | Extract from Azuifer |
+| `azuniverse-tls` | Local CA (persisted under the data dir), leaf issuance with SANs, trust-store export (`PEM`, `PFX`), `--tls-generate`, `--tls-cert/--tls-key`, `--tls-pfx` | New (needed by Azcipher) |
+| `azuniverse-identity` | Bearer challenge middleware, token validation modes (`off`, `basic`, `jwks`), local token issuer, JWKS document, managed-identity endpoint (see §5) | New (needed by Azcipher) |
+| `azuniverse-events` | Event envelope types (Event Grid schema + CloudEvents 1.0), outbound publisher trait, retry/backoff, dead-letter to disk | New (needed by Event Grid product) |
+| `azuniverse-discovery` | Service registry: each running product announces name, endpoints, ports, and connection strings to the admin API; `azuniverse env` prints them | New |
+| `azuniverse-testkit` | Recording format (cassettes), sanitisers (secrets, tokens, account keys), structural matchers for nondeterministic fields, SDK test helpers, property/fuzz harness helpers | Extract from Azuifer, extend |
+| `azuniverse-bench` | Shared load harness: startup time, RSS, p50/p99 latency at 1/8/32 parallel clients, comparison runner against another endpoint (e.g. Azurite) | New |
+| `azuniverse-ui` | Embedded web UI assets + admin API routes (feature-gated, see §7) | New |
 
-Forbid unsafe code in every crate; deny unwrap/expect outside tests.
-The source-size watch band is 1,000-1,999 lines; 2,000 or more is a hard
-failure. Report growth and decompose by responsibility, not arbitrary line
-counts. These thresholds supersede the supplied draft's older 800/1,500 rule.
+Each crate follows the repository safety and structure rules: `#![forbid(unsafe_code)]`, `clippy::unwrap_used` and `clippy::expect_used` denied outside tests, and source files kept under the `1,000–1,999`-line watch band (`2,000`-line hard ceiling; split by responsibility rather than chasing line counts).
 
-The target runtime commands are `serve`, `status`, `doctor`, `reset` and
-`conformance export`. Admin routes include `/healthz`, `/readyz`, `/status`
-and `/metrics`. TLS options include `--tls-generate`, `--tls-cert`,
-`--tls-key` and `--tls-pfx`. Their final contracts require bounded designs.
+---
 
-## 4. Storage concurrency
+## 4. Storage concurrency (fixing the known bottleneck)
 
-The proposal identifies Azuifer's single `Mutex<Connection>` as a bottleneck;
-reconfirm that baseline against the source revision used for extraction.
+Azuifer currently serialises every request through a single `Mutex<Connection>`. The platform store fixes this once, for everyone.
 
-- One writer task owns a write connection. Closures arrive over a bounded
-  channel and execute in order, preserving explicit single-writer atomicity.
-- N read-only reader connections use WAL; default to CPU count with a minimum
-  of two. Validate the memory-mode locking and concurrency trade-offs before
-  promising the same behavior as an on-disk WAL database.
-- A write returns after commit; a subsequent read on any reader sees it.
-- The proposed shared-cache in-memory URI is
-  `file:azuniverse-<uuid>?mode=memory&cache=shared`, keeping all connections on
-  the same database. Named in-memory SQLite does not imply on-disk WAL support.
-- Products chunk long operations only where Azure permits. Atomic recursive
-  operations stay one transaction and document O(subtree) cost.
+### Model
 
-Azuifer adopts the writer/read pool in a separate post-extraction PR with
-before/after benchmarks. Behavior must not change.
+- **One writer task** owns the only write connection. Write operations are sent to it as closures over a bounded channel and executed in order. This keeps SQLite's single-writer rule explicit and gives products the same atomicity they have today.
+- **N reader connections** (default `num_cpus`, min 2) in WAL mode serve read-only operations concurrently.
+- **Read-your-writes:** a write returns only after commit, so a subsequent read on any reader sees it.
+- **`:memory:` mode** uses a shared-cache named in-memory database (`file:azuniverse-<uuid>?mode=memory&cache=shared`) so readers and the writer see the same data.
+- **Long operations** (DFS recursive rename/delete) are chunked by the product where Azure semantics allow; where Azure requires atomicity they stay a single write transaction and are documented as `O(subtree)`.
+
+### Adoption rule
+
+Azuifer adopts the new store in a **separate PR after extraction**, with before/after numbers from `azuniverse-bench`. Behaviour must not change; only throughput.
+
+---
 
 ## 5. Identity
 
-Target: official SDK `DefaultAzureCredential` usage needs no changes to
-credential construction, with documented environment-only configuration.
+Goal: official Azure SDKs using `DefaultAzureCredential` work against the emulators **without code changes to how credentials are created**.
 
-### Bearer challenge and validation
+### 5.1 Bearer challenge middleware
 
-Unauthenticated requests receive `401` with a product-supplied service-correct
-`WWW-Authenticate` challenge and authorization/resource/scope values.
+- Unauthenticated request → `401` with the service-correct `WWW-Authenticate` header (product supplies `authorization` and `resource`/`scope` values).
+- Validation modes:
+  - `off`: no auth checks (fast local dev).
+  - `basic` (default): any well-formed JWT accepted; claims (`oid`, `tid`, `appid`, `roles`) extracted for logging and optional RBAC.
+  - `jwks`: signature, `iss`, `aud`, `exp`, `nbf` validated against a JWKS URI (the local issuer by default).
+- Tokens are **never logged**; the request log shows a hash and the claims only.
 
-| Mode | Intended behavior |
-| --- | --- |
-| `off` | No authentication checks |
-| `basic` (default) | Accept well-formed JWTs; extract `oid`, `tid`, `appid`, `roles` |
-| `jwks` | Validate signature, issuer, audience, expiry and not-before against configured JWKS |
+### 5.2 Local token issuer
 
-Basic mode is not production authentication. Never log tokens; show a hash
-and permitted claims only, with privacy review of those claims.
+- Signs JWTs with a persisted local key; exposes `/.well-known/openid-configuration` and `/jwks`.
+- Supports `client_credentials` for `ClientSecretCredential` pointed at the local authority.
 
-### Local issuer
+### 5.3 Managed-identity endpoint (spike first)
 
-Sign JWTs with a persisted local key. Expose
-`/.well-known/openid-configuration` and `/jwks`, and support
-`client_credentials` for `ClientSecretCredential` using the local authority.
+- Emulate the **App Service-style** managed-identity contract: `IDENTITY_ENDPOINT` + `IDENTITY_HEADER` environment variables; `GET {endpoint}?resource=...&api-version=2019-08-01` with header `X-IDENTITY-HEADER` returns `access_token`, `expires_on`, `resource`, `token_type`.
+- `azuniverse env` prints the two variables so a developer can `export` them and have `DefaultAzureCredential` pick up the local identity.
+- **Spike acceptance:** .NET, Python, JS, Java, and Go `DefaultAzureCredential` acquire a token from the local endpoint with only environment variables set. Record which SDKs need extra settings. If any SDK refuses, document it rather than patching around it.
+- The IMDS address (`169.254.169.254`) is out of scope: binding it needs admin rights and network changes.
 
-### Managed identity: spike before commitment
+### 5.4 Optional RBAC helper
 
-Emulate App Service-style `IDENTITY_ENDPOINT` and `IDENTITY_HEADER`.
-`GET {endpoint}?resource=...&api-version=2019-08-01` with `X-IDENTITY-HEADER`
-returns `access_token`, `expires_on`, `resource` and `token_type`.
+A minimal role model products may opt into: role names mapped to allowed operations, roles taken from the token `roles` claim or the seed file. Default is off. Products own their role tables; Azuniverse only provides the evaluation helper.
 
-The future `azuniverse env` prints those variables. Spike acceptance requires
-.NET, Python, JS, Java and Go `DefaultAzureCredential` token acquisition with
-environment variables only. Record additional settings or refusal per SDK;
-never patch SDKs to hide a gap. Binding IMDS `169.254.169.254` is out of scope.
+---
 
-Optional RBAC maps product-owned roles to operations using token/seed roles.
-It is off by default; the platform supplies evaluation, not product role tables.
+## 6. Test clock, faults, recordings
 
-## 6. Clock, faults and recordings
+### Test clock
 
-`--test-clock <ISO8601>` starts frozen. Planned admin controls:
-`POST /clock/set`, `/clock/advance?by=PT1H`, `/clock/freeze` and `/clock/resume`.
-A future host coordinates one clock across launched products through their
-admin APIs so expiry tests align.
+- `--test-clock <ISO8601>` starts frozen at that instant.
+- Admin API: `POST /clock/set`, `POST /clock/advance?by=PT1H`, `POST /clock/freeze`, `POST /clock/resume`.
+- When products are launched together by `azuniverse up`, one clock drives all of them (via the admin API) so cross-service expiry tests line up.
 
-Fault injection is off unless `--fault-injection` is passed. Rules from flags,
-seed or admin API describe route, method, percentage, status, Retry-After,
-latency and connection reset. Include 429/500/503 scenarios and a reproducible
-`--fault-seed`.
+### Fault injection
 
-Use one cassette format: request, response, timing, API version and SDK
-name/version. Sanitize secrets, tokens, account keys, SAS signatures and
-certificate private keys **before any disk write**. Match inherently variable
-IDs, ETags, timestamps and signatures structurally; RSA-PSS/ECDSA checks
-include shape/length and verification with the key, not byte equality.
-The future `conformance export` derives product tables from scoped results.
+- Off unless `--fault-injection` is passed.
+- Rules via flag, seed file, or admin API: `{ route, method, percent, status, retry_after, latency_ms, reset }`.
+- Seeded RNG (`--fault-seed`) so CI failures are reproducible.
 
-## 7. Optional UI
+### Recordings (`azuniverse-testkit`)
 
-Serve embedded assets under `/ui` on the admin port; no Node runtime.
-Use a Cargo `ui` feature, enabled in release builds. Refuse UI on a
-non-loopback admin bind unless `--ui-allow-remote` is explicit.
+- One cassette format for every product (request, response, timing, api-version, SDK name/version).
+- **Sanitisers run before anything is written to disk:** secret values, tokens, account keys, SAS signatures, certificate private keys.
+- **Structural matchers** for fields that legitimately differ run-to-run: request IDs, ETags, timestamps, RSA-PSS/ECDSA signatures (verified by length and by verifying with the key, not byte equality).
+- `conformance export` builds the per-product conformance table from cassette results.
 
-Initial panels: sanitized live request inspection/filtering, clock controls,
-fault rules, coordinated data-directory checkpoints, and discovered services
-with connection strings. The UI uses only the public admin API.
-Design authorization, sanitization and checkpoint consistency before delivery.
+---
 
-## 8. Optional host
+## 7. UI (optional)
 
-The following are proposed commands, not runnable quick-start instructions:
+- Served on the admin port under `/ui`, assets embedded in the binary (no Node runtime at run time).
+- **Feature-gated** (`--features ui`, on in release builds) and **localhost-only**: refuses to serve if the admin port is bound to a non-loopback address unless `--ui-allow-remote` is given.
+- v1 panels:
+  1. **Request inspector:** live request log, filter by product/status/route, view sanitised request and response.
+  2. **Clock:** show, set, advance, freeze.
+  3. **Faults:** toggle rules on and off.
+  4. **Checkpoints:** snapshot and restore the data directory for all running products.
+  5. **Services:** discovery view with endpoints and copy-able connection strings.
+- The UI only uses the public admin API; anything the UI can do, a script can do.
 
-```text
+---
+
+## 8. Host binary: `azuniverse`
+
+```sh
+# Run the shared services only (identity, CA, UI, discovery)
 azuniverse serve
+
+# Launch products together with one clock and one identity
 azuniverse up --with azuifer,azcipher --in-memory
+
+# Print environment for SDKs (connection strings, IDENTITY_ENDPOINT, CA path)
 azuniverse env --shell bash
-azuniverse ca export --format pem
+
+# Export the local CA for trust stores
+azuniverse ca export --format pem > azuniverse-ca.pem
 ```
 
-`serve` runs shared identity/CA/UI/discovery. `up` supervises separate product
-binaries found on PATH; it never embeds their service code. Downloading pinned
-releases with `--fetch` remains an open, later option, not default behavior.
+`azuniverse up` finds product binaries on `PATH` (or downloads pinned releases with `--fetch`) and supervises them. It never embeds product code.
+
+---
 
 ## 9. Port registry
 
-Every port is overridable; reserve blocks of ten for future products.
+One registry so products never collide. Every port can be overridden.
 
 | Product | Ports | Notes |
 | --- | --- | --- |
-| Azuifer | 10000 Blob, 10001 Queue, 10002 Table, 10003 DFS, 10004 Files, 10005 admin | Preserve existing defaults |
-| Azuniverse | 10010 admin/UI, 10011 identity | Planned |
-| Azcipher | 10020 vault HTTPS, 10021 admin | Target replaces earlier 8443/8444 draft; not an applied migration |
-| Event Grid product | 10030 API/delivery, 10031 admin | Reserved |
-| Future products | 10040 onward, blocks of ten | Reserved |
+| Azuifer | `10000` Blob, `10001` Queue, `10002` Table, `10003` DFS, `10004` Files, `10005` admin | Unchanged (Azurite-compatible) |
+| Azuniverse | `10010` admin + UI, `10011` identity / token endpoint | Shared host |
+| Azcipher | `10020` vault (HTTPS), `10021` admin | Moves from 8443/8444 in the earlier draft |
+| Event Grid product | `10030` delivery/API, `10031` admin | Reserved |
+| Future products | `10040+` in blocks of 10 | Reserved |
+
+---
 
 ## 10. Versioning, release and publishing
 
-Use SemVer: while `0.x`, a minor bump may break; patches never do.
-Declare MSRV in Cargo metadata and test it in CI. Plan release-plz using
-conventional commits for changelogs.
+- SemVer. While `0.x`, a minor bump may break; patch never does.
+- MSRV declared in `Cargo.toml` and tested in CI.
+- Release via `release-plz` (changelog from conventional commits, not PR titles).
+- **crates.io:** crates.io forbids git dependencies, so every `azuniverse-*` crate a product uses must be published before that product can publish. Reserve the crate names early.
+- Binaries: GitHub Releases (all platforms + SBOM + provenance), `cargo-binstall` metadata, GHCR image for the host binary, Homebrew tap (`monk-eee/tap`).
+- Licence metadata must say `MIT OR Apache-2.0` everywhere, including container labels. See [the release plan](../releases.md).
 
-Publish required platform crates before their consumers; crates.io packages
-cannot depend on unpublished Git-only platform code. Reserve names early
-through an intentional publishing plan. Target GitHub native releases with
-SBOM/provenance, cargo-binstall metadata, a GHCR host image and
-`monk-eee/tap` Homebrew distribution. All license metadata, including OCI
-labels, says `MIT OR Apache-2.0`. See [the release plan](../releases.md).
+---
 
 ## 11. Shared CI and governance
 
-Target reusable fmt, clippy, tests, cargo-deny/advisory checking, a dedicated
-cargo-audit policy where needed, file-size checks, fuzz smoke and nightly scoped
-mutation testing. Reuse shared dependency, formatting, lint and contributor
-rules without importing machine-local configuration.
+- Reusable GitHub workflows: fmt, clippy, test, `cargo-deny`, `cargo-audit`, file-size gate, fuzz smoke, nightly mutation testing.
+- **Fix before reuse:** verify and fix the nightly mutation shard flag (`--shard 0/1` vs `1/1`) against the pinned `cargo-mutants` release before enabling mutation CI.
+- Shared `deny.toml`, `rustfmt.toml`, and `AGENTS.md` conventions across the family.
+- Every Azuniverse PR runs the **downstream check**: build and test the latest Azuifer and Azcipher against the PR. A red downstream blocks merge.
+- PR checklists must be complete before merge; phases merge in order.
 
-The supplied draft requests mutation shard `0/1` instead of Azuifer's `1/1`.
-Treat that as a reported defect to verify against the pinned cargo-mutants
-version before enabling a campaign, not as a tested fix from this bootstrap.
-
-Every platform PR must ultimately build/test Azuifer and Azcipher against
-the proposed platform revision. A failing applicable downstream blocks merge;
-an unintegrated consumer is an explicit adoption gap, not a passing test.
-Complete PR checklists and merge dependent phases in order.
+---
 
 ## 12. Azuifer extraction plan
 
-This is a refactor, not a product feature:
+Azuifer's users must see **no change**. The extraction is a refactor, not a feature.
 
-1. Propose an Azuifer adoption ADR with boundaries and rollback.
-2. Extract one crate at a time: clock, runtime, trace, faults, seed, testkit,
-   store. Release/tag it and switch Azuifer to an exact pin in coordinated PRs.
-3. For each extraction, require unchanged wire fixtures, existing data opening
-   unchanged, empty help-output diff, identical flags/ports and benchmarks
-   within +/-5%.
-4. Land writer/read-pool adoption separately with independent benchmark evidence.
-5. Preserve Azuifer's CI, release artifacts, image name and install methods.
+1. **ADR** in Azuifer: "Adopt Azuniverse platform crates" (scope, rules in §2, rollback plan).
+2. **Extraction PRs**, one crate at a time (`clock` → `runtime` → `trace` → `faults` → `seed` → `testkit` → `store`). Each PR:
+   - moves code into Azuniverse, tags a release, and switches Azuifer to the pinned version;
+   - must show: all wire fixtures pass unchanged, existing on-disk data opens unchanged, `--help` output diff is empty, port and flag behaviour identical, benchmark within ±5%.
+3. **Store upgrade PR** (writer actor + read pool) lands separately with benchmark evidence.
+4. CI, release artefacts, image name, and install methods for Azuifer stay exactly as they are.
+
+---
 
 ## 13. Roadmap
 
-| Target | Scope |
-| --- | --- |
-| v0.1.0 | Extract clock/runtime/trace/faults/seed/testkit; adopt in Azuifer unchanged; reusable CI; verify mutation-shard fix |
-| v0.2.0 | Store writer/read pool and measurements; TLS; identity after SDK spike; benchmark harness |
-| v0.3.0 | Host serve/up/env/CA commands, discovery, optional UI and shared clock |
-| v0.4.0 | Event Grid and CloudEvents envelopes/publisher, retry/dead-letter; opt-in Azuifer Blob events |
+### `v0.1.0` — Extracted core
 
-The v0.4.0 product integration proposes `BlobCreated`/`BlobDeleted` publishing
-through `--events-endpoint`. No service-specific event production belongs
-in the shared core.
+- `clock`, `runtime`, `trace`, `faults`, `seed`, `testkit` extracted from Azuifer.
+- Azuifer on Azuniverse with zero behaviour change (evidence per §12).
+- Reusable CI workflows; mutation shard fix.
+
+### `v0.2.0` — Store, TLS and identity (unblocks Azcipher)
+
+- `store` with writer actor + read pool; Azuifer benchmark before/after published.
+- `tls` local CA and `--tls-generate`.
+- `identity`: challenge middleware, `off`/`basic`/`jwks`, local issuer, managed-identity endpoint (after spike passes).
+- `bench` harness, including Azurite vs Azuifer comparison.
+
+### `v0.3.0` — Host binary and UI
+
+- `azuniverse serve`, `up`, `env`, `ca export`.
+- `discovery` and the v1 UI panels.
+- Shared clock across products launched by `up`.
+
+### `v0.4.0` — Events
+
+- `events` crate (Event Grid schema + CloudEvents), publisher trait, retry, and dead-letter.
+- Azuifer opt-in `BlobCreated`/`BlobDeleted` publishing (`--events-endpoint`), feeding the Event Grid product.
+
+---
 
 ## 14. Success measures
 
-| Measure | Target, not current result |
+| Measure | Target |
 | --- | --- |
-| Azuifer behavior after extraction | No change: fixtures pass and help diff is empty |
-| 32-client store throughput | At least 4x measured single-mutex baseline |
-| New product bootstrap | At most one day for CLI/admin/clock/faults/recordings using a template |
-| DefaultAzureCredential | Five SDKs with env-only configuration, or explicit documented gaps |
-| Product startup | Under 100 ms |
+| Azuifer behaviour change after extraction | None (all fixtures green, empty help diff) |
+| Azuifer throughput at 32 parallel clients after store upgrade | ≥ 4× the single-mutex baseline |
+| New product bootstrap (CLI, admin, clock, faults, recordings working) | ≤ 1 day using a template repo |
+| `DefaultAzureCredential` against local identity | Works in 5 SDKs with env vars only (or gaps documented) |
+| Startup time per product | < 100 ms |
 
-Benchmarks need recorded hardware, build profile, workload and repeated
-measurements; a single fast run does not establish a target.
+---
 
 ## 15. Risks and open questions
 
 | Risk | Mitigation |
 | --- | --- |
-| Platform becomes a dumping ground | Service-independent boundary and reviewer checklist |
-| Version skew | Exact pins, real downstream checks and eventual README compatibility table |
-| Managed-identity SDK refusal | Spike first, document gaps, no SDK patches |
-| UI leaks on shared machines | Loopback default, explicit remote opt-in, sanitization |
-| Public project approval/scope | Confirm applicable approvals for platform/products before public launch; retain disclaimer |
+| Platform becomes a dumping ground | §2 rules; reviewer checklist item "does this mention a service?" |
+| Version skew between products | Exact pins; downstream CI check; compatibility table in README |
+| Managed-identity emulation does not satisfy every SDK | Spike first; document per-SDK gaps; never patch SDKs |
+| UI exposes data on a shared machine | Loopback-only default; no secrets shown unsanitised |
+| Employment / outside-activities position | Confirm the personal-project approval covers the platform and each new product **before** public launch; keep the disclaimer in every README |
 
-Open decisions:
+**Open questions**
 
-1. Should `up` download products or launch installed ones only? Proposed:
-   launch only; `--fetch` later.
-2. Does a `cargo generate` product template belong in v0.3.0 or later?
-3. What is the Event Grid product name?
+1. Does `azuniverse up` download products, or only launch ones already installed? (Proposed: launch only; `--fetch` later.)
+2. Template repo (`cargo generate`) for new products: `v0.3` or later?
+3. Event Grid product name.
