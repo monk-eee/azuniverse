@@ -15,7 +15,7 @@ Azuniverse is **not** an emulator and **not** a monorepo. It contains zero Azure
 
 ## Status
 
-**Early build-out (`v0.1.0` in progress).** Repository conventions, architecture decisions, and cross-platform CI are in place; core platform crates are now being extracted from [Azuifer](https://github.com/monk-eee/azuifer) one crate at a time, starting with `azuniverse-clock` and `azuniverse-trace`. No binaries or crates.io releases are published yet.
+**Early build-out (`v0.1.0` in progress).** Repository conventions, architecture decisions, and cross-platform CI are in place. The Cargo workspace exists with its first crate, [`azuniverse-clock`](crates/azuniverse-clock) ([ADR-0003](docs/adr.d/0003-workspace-and-clock-crate.md)), which no product consumes yet. The remaining platform crates are still being extracted from [Azuifer](https://github.com/monk-eee/azuifer) one crate at a time. No binaries or crates.io releases are published yet.
 
 ## Architecture
 

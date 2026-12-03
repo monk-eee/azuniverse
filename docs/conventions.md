@@ -17,20 +17,20 @@ This is a scoped adaptation, not a claim that every reference feature exists her
 | Security reporting and participation policy | [Security](../SECURITY.md), [Conduct](../CODE_OF_CONDUCT.md) |
 | LF text and ignored build/local outputs | [Attributes](../.gitattributes), [Ignore rules](../.gitignore) |
 | Pinned Rust 2024 development baseline | [Toolchain](../rust-toolchain.toml), [Formatting](../rustfmt.toml) |
+| Cargo workspace with inherited metadata, MSRV, lints and committed lockfile | [Root manifest](../Cargo.toml), [ADR-0003](adr.d/0003-workspace-and-clock-crate.md) |
 | Public-source dependency and license policy | [deny.toml](../deny.toml) |
 | Stdlib-only portable documentation/ADR audits and regressions | [Docs audit](../scripts/audit-docs.py), [Tests](../scripts/test_audits.py) |
 | Informational large-file review and hard ceiling | [File-size audit](../scripts/audit-file-size.py) |
 | Isolated local pre-commit hooks | [Hook configuration](../.pre-commit-config.yaml) |
 | Cross-platform CI, SHA-pinned actions, read-only default permissions | [Repository CI](../.github/workflows/ci.yml) |
-| Callable fmt/clippy/test/dependency CI | [Reusable Rust workflow](../.github/workflows/rust.yml) |
-| Grouped GitHub Actions maintenance | [Dependabot](../.github/dependabot.yml) |
+| Fmt/clippy/test/dependency CI, called from repository CI | [Reusable Rust workflow](../.github/workflows/rust.yml) |
+| Grouped GitHub Actions and weekly Cargo minor/patch maintenance | [Dependabot](../.github/dependabot.yml) |
 | Evidence-focused PR checklist and governor extension | [PR template](../.github/PULL_REQUEST_TEMPLATE.md), [Governor](../.github/governor.md) |
 | Conventional commits and unreleased changelog | [Contributing](../CONTRIBUTING.md), [Changelog](../CHANGELOG.md) |
 
 "Adopted" means files and rules are present, not that hosted settings are
-configured or every prepared toolchain has been exercised. The Rust workflow
-is callable only and checks the caller's workspace; this repository cannot
-run it meaningfully until extraction creates Cargo manifests and a lockfile.
+configured or every prepared toolchain has been exercised. Repository CI now
+calls the Rust workflow for the workspace; no hosted run is claimed here.
 
 ## Deliberate adaptations
 
@@ -41,9 +41,9 @@ run it meaningfully until extraction creates Cargo manifests and a lockfile.
 - Replace the old 800-line rule and the draft specification's 1,500-line ceiling
   with the current 1,000-1,999 informational band and 2,000-line hard ceiling.
   Growth alerts prompt responsibility review, not threshold-driven fragmentation.
-- Keep MSRV separate from the development toolchain. Azuifer pins 1.100.0;
-  this foundation carries that development pin, but does not claim that a
-  platform MSRV has been tested without platform code.
+- Keep MSRV separate from the development toolchain. The workspace declares
+  MSRV 1.100, equal to the 1.100.0 development pin, so one toolchain run
+  covers both; a separate MSRV job is needed once they diverge.
 - Keep the documentation audit's generic link/anchor/ADR behavior, not its
   product-specific conformance assertions. Adapted functions retain attribution
   in the [script](../scripts/audit-docs.py).
@@ -54,12 +54,13 @@ run it meaningfully until extraction creates Cargo manifests and a lockfile.
 
 These are explicit delivery prerequisites, not silently passing jobs:
 
-1. **First crate:** extract working code, introduce the Cargo workspace,
-   inherited `MIT OR Apache-2.0` metadata, repository/readme metadata,
-   MSRV, unsafe/unwrap/expect lints, exact internal dependency versions and
-   lockfile. Wire the reusable Rust gate into PR/main CI and test both MSRV
-   and the pinned toolchain. Add weekly grouped Cargo minor/patch Dependabot
-   updates; major bumps remain separately reviewed.
+1. **First crate:** done for the clock in
+   [ADR-0003](adr.d/0003-workspace-and-clock-crate.md): Cargo workspace,
+   inherited metadata, MSRV, lints, lockfile, repository CI calling the Rust
+   gate and weekly grouped Cargo minor/patch Dependabot updates (major bumps
+   remain separately reviewed). Still pending: exact internal dependency
+   versions once a second crate depends on another, and the remaining
+   planned crates.
 2. **Downstream evidence:** design real Azuifer and Azcipher builds/tests
    against each platform PR. Test the changed crates, not a product's unchanged
    dependency graph. Define behavior for products not yet consuming the
