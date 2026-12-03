@@ -1,6 +1,6 @@
 # ADR-0003: Introduce the Cargo workspace and extract the clock crate
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

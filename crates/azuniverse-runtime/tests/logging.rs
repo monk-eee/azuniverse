@@ -1,0 +1,50 @@
+//! The global subscriber can be installed once per process, so this file
+//! holds the only test that installs it.
+
+use std::error::Error;
+use std::path::PathBuf;
+
+use azuniverse_runtime::{LogFormat, LogSettings, LoggingError, init_logging};
+
+fn temp_log() -> PathBuf {
+    std::env::temp_dir().join(format!("azuniverse-runtime-{}.log", std::process::id()))
+}
+
+#[test]
+fn json_logs_append_to_a_file_and_reinitialization_is_an_error() -> Result<(), Box<dyn Error>> {
+    let missing_dir = std::env::temp_dir()
+        .join(format!("azuniverse-runtime-missing-{}", std::process::id()))
+        .join("out.log");
+    let unopenable = init_logging(&LogSettings {
+        file: Some(missing_dir),
+        ..LogSettings::default()
+    });
+    assert!(matches!(unopenable, Err(LoggingError::OpenFile(_))));
+
+    let path = temp_log();
+    let _ = std::fs::remove_file(&path);
+    let settings = LogSettings {
+        format: LogFormat::Json,
+        file: Some(path.clone()),
+        ..LogSettings::default()
+    };
+    init_logging(&settings)?;
+    tracing::info!(listener = "admin", "listening");
+    tracing::debug!("filtered out at the default level");
+
+    let again = init_logging(&settings);
+    assert!(matches!(again, Err(LoggingError::AlreadyInitialized(_))));
+
+    let written = std::fs::read_to_string(&path)?;
+    std::fs::remove_file(&path)?;
+    let lines: Vec<serde_json::Value> = written
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?;
+    assert_eq!(lines.len(), 1, "{written}");
+    let line = &lines[0];
+    assert_eq!(line["level"], "INFO");
+    assert_eq!(line["fields"]["message"], "listening");
+    assert_eq!(line["fields"]["listener"], "admin");
+    Ok(())
+}
