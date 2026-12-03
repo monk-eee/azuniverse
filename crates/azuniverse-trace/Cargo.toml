@@ -8,7 +8,7 @@ repository = "https://github.com/monk-eee/azuniverse"
 description = "Credential redaction, request correlation, and bounded request recording"
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
 
