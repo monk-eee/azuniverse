@@ -5,8 +5,9 @@
 
 Read the [specification](docs/specs/azuniverse.md),
 [ADR index](docs/adr.d/README.md) and [convention adoption record](docs/conventions.md).
-The repository currently has documentation and tooling, not platform
-implementations. A proposed interface, roadmap item or green documentation
+The repository has documentation, tooling and one platform crate,
+[`azuniverse-clock`](crates/azuniverse-clock), which no product consumes yet.
+A proposed interface, roadmap item or green documentation
 check is not evidence that a crate or host feature works.
 
 ## Before writing
@@ -41,9 +42,9 @@ check is not evidence that a crate or host feature works.
 
 ## Rust and safety
 
-- Use the [pinned toolchain](rust-toolchain.toml), Rust 2024 edition, a declared
-  and CI-tested MSRV, and workspace-inherited metadata and lint policy when
-  the first Cargo workspace lands. Commit its lockfile.
+- Use the [pinned toolchain](rust-toolchain.toml), Rust 2024 edition, the
+  declared MSRV, and the workspace-inherited metadata and lint policy in the
+  [root manifest](Cargo.toml). Commit the lockfile.
 - Forbid unsafe code in every crate. Deny `clippy::unwrap_used` and
   `clippy::expect_used` outside tests; do not use `panic!()` or `todo!()` on
   normal execution paths. Scope and explain any lint exception.
@@ -86,8 +87,8 @@ Test outcomes rather than internal call counts; reserve mocks for real external
 boundaries. Fuzz and mutation results measure test strength, not Azure parity.
 Keep ordinary checks offline.
 
-Run the [current validation commands](CONTRIBUTING.md#validation). After the
-first workspace lands, the Rust merge gate must also include:
+Run the [current validation commands](CONTRIBUTING.md#validation). The Rust
+merge gate is:
 
 ```sh
 cargo fmt --all -- --check
@@ -96,8 +97,9 @@ cargo test --locked --workspace --all-features
 cargo deny --all-features --locked check
 ```
 
-The [reusable workflow](.github/workflows/rust.yml) defines these Rust checks
-but is not yet a PR build for this repository. Do not report unrun checks as
+[Repository CI](.github/workflows/ci.yml) runs these checks through the
+[reusable workflow](.github/workflows/rust.yml) on every PR and push to `main`.
+Do not report unrun checks as
 passed. The [adoption record](docs/conventions.md#pending-before-platform-code-or-release)
 lists the remaining gates, including downstream testing, MSRV, fuzzing,
 mutation, coverage and release verification.
