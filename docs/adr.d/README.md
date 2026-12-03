@@ -21,3 +21,4 @@ Coordinate number reservations when branches proceed in parallel.
 | --- | --- |
 | [ADR-0001: Adopt Azuifer repository conventions](0001-adopt-azuifer-conventions.md) | Proposed |
 | [ADR-0002: Extract a service-independent platform without changing products](0002-extract-service-independent-platform.md) | Proposed |
+| [ADR-0003: Introduce the Cargo workspace and extract the clock crate](0003-workspace-and-clock-crate.md) | Proposed |
