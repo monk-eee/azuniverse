@@ -70,7 +70,7 @@ Cross-product calls always use the real Azure HTTP protocols and Bearer tokens â
 | --- | --- | --- |
 | [Repository checks](.github/workflows/ci.yml) | PRs, pushes to `main`, `workflow_dispatch` | Docs/ADR, source-size and package-input audits + Python tests on Linux/macOS/Windows; reusable Rust gate (`fmt`, `clippy -D warnings`, `cargo test`, `cargo-deny`); LLVM coverage (`coverage.lcov`) |
 | [Reusable Rust checks](.github/workflows/rust.yml) | `workflow_call` | Workspace `cargo metadata --locked`, `fmt`, `clippy -D warnings`, `cargo test --locked --workspace --all-features` across Linux/macOS/Windows, and `cargo-deny` |
-| [Release](.github/workflows/release.yml) | `v*` tags, manual `workflow_dispatch` preview | Runs repo audits + full Rust gate, packages source archive + dual licenses, generates and verifies the Cargo SPDX 2.3 SBOM against `Cargo.lock`, signs GitHub build provenance, and publishes the GitHub Release (`workflow_dispatch` previews without publishing) |
+| [Release](.github/workflows/release.yml) | `v*` tags, manual `workflow_dispatch` preview | Runs docs and file-size audits, audit tests and the full Rust gate; packages the source archive with dual licenses, verifies the Cargo SPDX 2.3 SBOM, signs build provenance, and publishes the GitHub Release (manual runs only preview) |
 | [Nightly quality](.github/workflows/quality.yml) | Daily schedule, `workflow_dispatch` | Scoped `cargo-mutants` mutation testing (0-indexed `--shard 0/1`), rotating across workspace crates |
 
 ## Port registry

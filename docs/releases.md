@@ -8,7 +8,8 @@ SPDX SBOM, and signed build-provenance conventions.
 
 1. **Preview first:** Run **Release** manually (`workflow_dispatch`) from
    `main` to build a `release-preview` artifact bundle without creating a GitHub
-   Release. The workflow runs all repository audits and the full 3-OS
+   Release. The workflow runs the docs and file-size audits, audit unit
+   tests, and the full 3-OS
    [reusable Rust gate](../.github/workflows/rust.yml) first.
 2. **Check the version:** Confirm `[workspace.package].version` in
    [Cargo.toml](../Cargo.toml), [Cargo.lock](../Cargo.lock), and
