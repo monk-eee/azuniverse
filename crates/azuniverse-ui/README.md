@@ -55,6 +55,3 @@ markup.
 `ui` is on by default and embeds the assets. Build with
 `--no-default-features` to leave them out. `router` then returns
 `UiError::Disabled`, and the host can report that the UI wasn't built.
-
-This crate is standalone until the root workspace adopts it, and its own
-`Cargo.lock` isn't committed.

@@ -1,15 +1,12 @@
 [package]
 name = "azuniverse-ui"
-version = "0.3.0"
-edition = "2024"
-rust-version = "1.100"
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/monk-eee/azuniverse"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 readme = "README.md"
 description = "Embedded, loopback-only admin web UI for the Azuniverse admin API"
-
-# Standalone until the workspace manifest adopts this crate.
-[workspace]
 
 [features]
 default = ["ui"]
@@ -23,9 +20,5 @@ axum = { version = "0.8", default-features = false }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
+[lints]
+workspace = true
