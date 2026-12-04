@@ -198,18 +198,38 @@ impl Validator {
         Arc::clone(&self.keys.read().unwrap_or_else(PoisonError::into_inner))
     }
 
+    /// A `jwks` validator whose keys arrive later from a remote document.
+    pub(crate) fn remote(
+        config: ValidatorConfig,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, ConfigError> {
+        if config.issuers.is_empty() {
+            return Err(ConfigError::JwksRequiresIssuer);
+        }
+        Ok(Self {
+            config: ValidatorConfig {
+                mode: ValidationMode::Jwks,
+                ..config
+            },
+            keys: RwLock::new(Arc::new(KeySet::default())),
+            clock,
+        })
+    }
+
+    pub(crate) fn configured_audience(&self, audience: &str) -> bool {
+        self.config
+            .audiences
+            .iter()
+            .any(|accepted| normalize(accepted) == normalize(audience))
+    }
+
     /// Validates `token` against the configured audiences.
     ///
     /// # Errors
     ///
     /// Returns [`Rejected`] with a token-free reason.
     pub fn validate(&self, token: &str) -> Result<Principal, Rejected> {
-        self.validate_with(token, |audience| {
-            self.config
-                .audiences
-                .iter()
-                .any(|accepted| normalize(accepted) == normalize(audience))
-        })
+        self.validate_with(token, |audience| self.configured_audience(audience))
     }
 
     /// Validates `token`, accepting an audience when `accept_audience`
@@ -231,6 +251,17 @@ impl Validator {
         if mode == ValidationMode::Jwks {
             jwt.verify(&self.current_keys())?;
         }
+        self.accept_verified(jwt, accept_audience)
+    }
+
+    /// The issuer, audience and time checks for a parsed token whose signature
+    /// the caller has already verified (or, in `basic`, deliberately not).
+    pub(crate) fn accept_verified(
+        &self,
+        jwt: Jwt<'_>,
+        accept_audience: impl Fn(&str) -> bool,
+    ) -> Result<Principal, Rejected> {
+        let mode = self.config.mode;
         let claims = &jwt.claims;
         let issuer = claims.iss.as_deref().unwrap_or_default();
         let issuer_ok = if self.config.issuers.is_empty() {
