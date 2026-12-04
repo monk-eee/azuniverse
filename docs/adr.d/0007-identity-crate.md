@@ -1,6 +1,6 @@
 # ADR-0007: Extract bearer validation and add a local issuer for the identity crate
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
