@@ -5,12 +5,14 @@
 
 Read the [specification](docs/specs/azuniverse.md),
 [ADR index](docs/adr.d/README.md) and [convention adoption record](docs/conventions.md).
-The workspace currently contains ten platform crates on `main`
+The workspace currently contains thirteen platform crates on `main`
 (`azuniverse-clock`, `azuniverse-runtime`, `azuniverse-seed`,
 `azuniverse-trace`, `azuniverse-store`, `azuniverse-faults`,
-`azuniverse-testkit`, `azuniverse-http`, `azuniverse-identity` and
-`azuniverse-tls`); no product
-consumes them yet. A proposed interface, roadmap item, or green docs check is
+`azuniverse-testkit`, `azuniverse-http`, `azuniverse-identity`, `azuniverse-tls`,
+`azuniverse-bench`, `azuniverse-discovery` and `azuniverse-events`).
+The `azuniverse-ui` integration PR is in progress, and the optional `azuniverse`
+host binary is planned next. No product consumes the crates yet, and no release
+tag has been published. A proposed interface, roadmap item, or green docs check is
 not evidence that an unbuilt crate or downstream integration works.
 
 ## Before writing
