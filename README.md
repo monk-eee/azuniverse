@@ -8,20 +8,24 @@
 [![Release](https://github.com/monk-eee/azuniverse/actions/workflows/release.yml/badge.svg?event=push)](https://github.com/monk-eee/azuniverse/actions/workflows/release.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
 
-**The shared Rust core behind the `az*` local Azure emulator family.** Azuniverse gives every emulator the same CLI, admin port, test clock, fault injection, local identity, TLS CA, and recording harness so each product only implements its own Azure service.
+**The shared Rust platform behind the `az*` local Azure emulator family.** Its libraries provide common CLI and admin server building blocks, a test clock, fault injection, local identity, a TLS CA, and a recording harness so each product can focus on its own Azure service.
 
-Azuniverse is **not** an emulator and **not** a monorepo. It contains zero Azure service logic (no blobs, queues, or secrets), and every product still runs as a single standalone binary with no Azuniverse process required.
+Azuniverse is **not** an emulator and **not** a monorepo. It contains no Azure service logic (no blobs, queues, or secrets). Products are designed to run as standalone binaries; they don't require an Azuniverse process.
 
 [Status](#status) | [Architecture](#architecture) | [Crates](#crates) | [CI & release pipelines](#ci-and-release-pipelines) | [Port registry](#port-registry) | [Roadmap](#roadmap) | [Project docs](#project-docs)
 
 ## Status
 
 **Active build-out (targeting Azuifer `v0.4.0` + Microsoft Oxidizer platform).**
-Fourteen platform libraries are on `main` (see the [crate matrix](#crates)).
+All 15 workspace packages are on `main`: fourteen platform libraries and the
+optional [`azuniverse` host binary](crates/azuniverse)
+([ADR-0010](docs/adr.d/0010-host-binary.md)).
 They use the Microsoft Oxidizer stack verified in Azuifer `v0.4.0`
 ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)).
-The optional `azuniverse` host binary is in progress and not yet on `main`.
-No product consumes the crates yet, and no release tag has been published.
+Azuifer and Azcipher do not yet consume the crates or register with the host.
+Azuniverse has no release tag or crates.io publication. The five-SDK
+`DefaultAzureCredential` managed-identity spike remains open
+([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)).
 
 ## Architecture
 
@@ -29,20 +33,20 @@ No product consumes the crates yet, and no release tag has been published.
   <img src="assets/high_level_architecture.jpg" alt="Azuniverse high-level architecture across Azuifer, Azcipher, and shared platform crates" width="760">
 </p>
 
-1. **Library crates (`azuniverse-*`)** that products depend on with exact version pins.
-2. **Optional host binary (`azuniverse`)** that runs shared local services (identity endpoint, local CA, discovery, optional UI) and can launch products together with one clock (`azuniverse up --with azuifer,azcipher --in-memory`).
+1. **Library crates (`azuniverse-*`)** for products to adopt with exact version pins.
+2. **Optional host binary (`azuniverse`)** that runs a local token issuer, CA, discovery, and optional admin UI. `up` launches compatible executables already on `PATH`; clock changes fan out only to registered products. This flow has been tested with a stand-in, not with Azuifer or Azcipher.
 3. **Shared CI and governance** — reusable workflows, `deny.toml`, `rustfmt.toml`, and multi-agent audit checks.
 
-Cross-product calls always use the real Azure HTTP protocols and Bearer tokens — never shared memory or private APIs. Every product binds to `127.0.0.1` by default, and flags (`--in-memory`, `--location`, `--bind`, `--test-clock`, `--fault-injection`, `--seed`) mean the same thing everywhere.
+The [platform contract](docs/specs/azuniverse.md#2-repository-layout-3-repos) requires cross-product calls to use Azure protocols, not shared memory or private APIs. It defines loopback defaults and consistent CLI flags (`--in-memory`, `--location`, `--bind`, `--test-clock`, `--fault-injection`, `--seed`).
 
 ## The `az*` family
 
-| Repository | What it owns | Depends on |
+| Repository | What it owns | Azuniverse dependency |
 | --- | --- | --- |
 | [`monk-eee/azuniverse`](https://github.com/monk-eee/azuniverse) | Shared platform crates, optional `azuniverse` host binary, UI, reusable CI | Nothing in the family |
-| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | `azuniverse-*` (pinned) |
-| [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | `azuniverse-*` (pinned) |
-| *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | `azuniverse-*` (pinned) |
+| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | Not yet adopted |
+| [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | Not yet adopted |
+| *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | Planned |
 
 ## Crates
 
@@ -59,10 +63,10 @@ Cross-product calls always use the real Azure HTTP protocols and Bearer tokens �
 | [`azuniverse-identity`](crates/azuniverse-identity) | On `main` | Bearer challenge, `off`/`basic`/`jwks` validation, remote JWKS over `azuniverse-http`, local ES256 issuer, experimental managed-identity endpoint, optional RBAC |
 | [`azuniverse-tls`](crates/azuniverse-tls) | On `main` | Local development CA and rustls server identity loading (PEM/PFX) |
 | [`azuniverse-events`](crates/azuniverse-events) | On `main` | Event Grid and CloudEvents 1.0 envelopes, opt-in outbound delivery, bounded retries, metadata-only dead letters |
-| [`azuniverse-discovery`](crates/azuniverse-discovery) | On `main` | Local service registry and shell environment formatters; no host command or routes yet |
+| [`azuniverse-discovery`](crates/azuniverse-discovery) | On `main` | Local service registry and shell environment formatters used by the host |
 | [`azuniverse-bench`](crates/azuniverse-bench) | On `main` | Bounded parallel load harness, latency percentiles, startup/RSS measurements, and baseline comparisons |
 | [`azuniverse-ui`](crates/azuniverse-ui) | On `main` | Feature-gated embedded web UI under `/ui` for a loopback admin server |
-| `azuniverse` | In progress | Optional host binary for shared local services |
+| [`azuniverse`](crates/azuniverse) | On `main` | Optional host binary: `serve`, `up`, `env`, and `ca export` |
 
 ## CI and release pipelines
 
@@ -86,6 +90,9 @@ Every port can be overridden. Defaults are assigned in blocks of 10 so products 
 | Future products | `10040+` in blocks of 10 | Reserved |
 
 ## Roadmap
+
+These are design milestones, not published releases. Current package status is
+in the [crate matrix](#crates).
 
 | Release | Milestone |
 | --- | --- |

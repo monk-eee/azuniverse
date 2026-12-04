@@ -1,6 +1,7 @@
 # ADR-0010: Add the optional `azuniverse` host binary
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Implementation:** [PR #22](https://github.com/monk-eee/azuniverse/pull/22)
 
 ## Context
 
@@ -9,9 +10,10 @@ an optional `azuniverse` binary. It runs shared local services and launches
 products together. [§7](../specs/azuniverse.md#7-ui-optional) requires the
 admin UI to use only a public admin API on the admin port, and
 [§9](../specs/azuniverse.md#9-port-registry) reserves ports `10010` (admin and
-UI) and `10011` (identity). The platform crates now cover the identity issuer,
-local CA, discovery registry, test clock, faults, request log and UI, but no
-process composes them, and no product registers with a host yet.
+UI) and `10011` (identity). Before this decision, the platform crates covered
+the identity issuer, local CA, discovery registry, test clock, faults, request
+log and UI, but no process composed them. No product registers with the host
+yet.
 
 ## Decision and scope
 

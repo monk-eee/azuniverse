@@ -5,15 +5,17 @@
 
 Read the [specification](docs/specs/azuniverse.md),
 [ADR index](docs/adr.d/README.md) and [convention adoption record](docs/conventions.md).
-The workspace currently contains fourteen platform libraries on `main`
+The workspace has 15 packages on `main`: fourteen platform libraries
 (`azuniverse-clock`, `azuniverse-runtime`, `azuniverse-seed`,
 `azuniverse-trace`, `azuniverse-store`, `azuniverse-faults`,
 `azuniverse-testkit`, `azuniverse-http`, `azuniverse-identity`, `azuniverse-tls`,
-`azuniverse-bench`, `azuniverse-discovery`, `azuniverse-events` and `azuniverse-ui`).
-The optional `azuniverse` host binary is in progress and not yet on `main`.
-No product consumes the crates yet, and no release
-tag has been published. A proposed interface, roadmap item, or green docs check is
-not evidence that an unbuilt crate or downstream integration works.
+`azuniverse-bench`, `azuniverse-discovery`, `azuniverse-events` and `azuniverse-ui`)
+and the optional [`azuniverse` host binary](crates/azuniverse).
+No product consumes the crates yet, and Azuniverse has no release tag or
+crates.io publication. The five-SDK `DefaultAzureCredential` managed-identity
+spike in [ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria) is
+still open. A merged package or green docs check is not evidence that a
+downstream integration works.
 
 ## Before writing
 

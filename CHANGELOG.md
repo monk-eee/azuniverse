@@ -5,11 +5,12 @@ a patch release never does.
 
 ## Unreleased
 
-The fourteen libraries below are on `main`; no product consumes them and no
-release tag has been published. The optional `azuniverse` host binary is in
-progress and not yet on `main`.
+All 15 workspace packages below are on `main`: fourteen libraries and the
+optional `azuniverse` host binary. Azuifer and Azcipher do not yet consume the
+libraries or register with the host. Azuniverse has no release tag or
+crates.io publication.
 
-### Platform crates
+### Platform packages
 - `azuniverse-clock`: `Clock` trait, `SystemClock`, `TestClock` (`set`, `advance`, `freeze`, `resume`, `reset`), Unix-millisecond conversions, and RFC 3339 / ISO-8601 duration parsers ([ADR-0003](docs/adr.d/0003-workspace-and-clock-crate.md)).
 - `azuniverse-runtime`: shared `clap` CLI flags & subcommand skeleton, loopback bind-safety guard, `axum` admin server (`/healthz`, `/readyz`, `/status`, optional `/metrics`, non-shadowing product routes), watch-based shutdown latch, logging initializer, and std-only admin client ([ADR-0004](docs/adr.d/0004-runtime-crate.md)).
 - `azuniverse-seed`: bounded TOML loader with byte-offset-only errors, symlink-safe contained payload reader with per-item/total budgets, and `SeedApplier` idempotent apply contract ([ADR-0005](docs/adr.d/0005-seed-crate.md)).
@@ -18,17 +19,18 @@ progress and not yet on `main`.
 - `azuniverse-faults`: bounded FIFO fault rules, hit-count auto-expiry, seeded deterministic probability, latency & reset decisions, and resumable snapshots.
 - `azuniverse-testkit`: sanitized cassette recording, structural replay comparison, and scoped conformance evidence.
 - `azuniverse-http`: ring-only outbound HTTP over `fetch`, bounded `GetPolicy` (body cap, timeouts, opt-in retries) and coalesced `Refresh` ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)).
-- `azuniverse-identity`: bearer challenges, `off`/`basic`/`jwks` validation, remote JWKS over `azuniverse-http`, local ES256 issuer, experimental managed-identity endpoint and optional RBAC ([ADR-0007](docs/adr.d/0007-identity-crate.md)).
+- `azuniverse-identity`: bearer challenges, `off`/`basic`/`jwks` validation, remote JWKS over `azuniverse-http`, local ES256 issuer, experimental managed-identity endpoint and optional RBAC. The five-SDK `DefaultAzureCredential` spike remains open ([ADR-0007](docs/adr.d/0007-identity-crate.md)).
 - `azuniverse-tls`: local development CA and rustls server identity loading.
 - `azuniverse-bench`: bounded parallel workload runner, latency percentiles, startup/RSS measurements, and baseline comparison reports.
-- `azuniverse-discovery`: local service registry and shell environment formatters; no host command or routes yet.
+- `azuniverse-discovery`: local service registry and shell environment formatters used by the host.
 - `azuniverse-events`: Event Grid and CloudEvents 1.0 envelopes, opt-in HTTP publishing with bounded retries, and metadata-only dead letters ([ADR-0009](docs/adr.d/0009-events-crate.md)).
 - `azuniverse-ui`: embedded assets for a feature-gated `/ui` on a loopback admin server.
+- `azuniverse`: optional host with `serve`, `env`, and `ca export` for local shared services, plus `up` to launch compatible executables from `PATH`. Product launch and clock fan-out were tested with a stand-in, not a downstream emulator ([ADR-0010](docs/adr.d/0010-host-binary.md)).
 - Microsoft Oxidizer platform alignment with Azuifer `v0.4.0`: `tick` clock, `arty`/`anyspawn` runtime spine, component health, `data_privacy`/`observed` privacy and events ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)).
 
 ### CI, governance & releases
 - Cross-platform `Repository checks` workflow (docs, source-size and package audits plus their tests), reusable 3-OS `Rust checks` + `cargo-deny`, and LLVM coverage (`coverage.lcov`).
-- All fourteen library archives include a crate-local README and both license texts.
+- The package audit checks that all fifteen workspace packages have a package-local README and both license texts.
 - `Release` workflow (`v*` tags + manual `workflow_dispatch` preview) with Cargo SPDX 2.3 SBOM verification against `Cargo.lock`, `SHA256SUMS`, and signed GitHub build provenance.
 - Documented [crates.io bootstrap order, package checks, and credential setup](docs/releases.md#cratesio-first-release); no registry upload workflow is enabled.
 - `Nightly quality` workflow running scoped `cargo-mutants` with the fixed 0-indexed `--shard 0/1` flag.

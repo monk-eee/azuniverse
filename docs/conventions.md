@@ -47,17 +47,19 @@ keeping Azure service semantics out of the platform core.
 
 ## Still ahead
 
-1. **Remaining workspace work:** Fourteen libraries, including `azuniverse-ui`,
-   are on `main` (see the [crate matrix](../README.md#crates)). The optional
-   `azuniverse` host binary is in progress and not yet on `main`.
-   No product consumes the crates yet, and no release tag has been published.
-2. **Downstream product checks:** Run real Azuifer and Azcipher builds/tests
-   against platform PRs once those products adopt their first pinned crates.
-3. **crates.io & host binary publishing:** Finish the first registry release
+All 15 workspace packages are on `main`: fourteen libraries and the optional
+`azuniverse` host binary (see the [crate matrix](../README.md#crates)).
+No product consumes the crates yet, and Azuniverse has no release tag or
+crates.io publication.
+
+1. **Downstream adoption and verification:** Run real Azuifer and Azcipher
+   builds and tests once those products adopt pinned crates. The five-SDK
+   `DefaultAzureCredential` managed-identity spike in
+   [ADR-0007](adr.d/0007-identity-crate.md#verification-criteria) remains open.
+2. **crates.io & host binary distribution:** Finish the first registry release
    using the package and credential gates in [Releases](releases.md). Add
-   `release-plz` automation after bootstrap, and six-target native archives,
-   `cargo-binstall`, GHCR multi-arch images, and `monk-eee/tap` Homebrew
-   formulas once the host binary is ready.
-4. **Fuzzing & separate MSRV lane:** Add Bolero fuzz targets for wire/protocol
+   `release-plz` automation after bootstrap and package the host for native
+   distribution.
+3. **Optional fuzzing & separate MSRV lane:** Add Bolero fuzz targets for wire/protocol
    parsers and split MSRV CI once `rust-version` diverges from the pinned
    development toolchain.
