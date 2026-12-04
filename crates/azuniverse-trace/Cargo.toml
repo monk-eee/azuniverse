@@ -1,0 +1,19 @@
+[package]
+name = "azuniverse-trace"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Credential redaction, request correlation, and bounded request recording"
+
+[dependencies]
+base64 = "0.23"
+serde = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

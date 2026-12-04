@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/azuniverse-clock", "crates/azuniverse-runtime", "crates/azuniverse-seed"]
+members = [
+    "crates/azuniverse-clock",
+    "crates/azuniverse-runtime",
+    "crates/azuniverse-seed",
+    "crates/azuniverse-trace",
+]
 
 [workspace.package]
 version = "0.1.0"

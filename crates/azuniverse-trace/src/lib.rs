@@ -1,0 +1,12 @@
+//! Service-independent credential redaction, request correlation, and request recording.
+
+mod correlation;
+mod redact;
+mod request_log;
+
+pub use correlation::{ClientRequestId, ClientRequestIdError, RequestId, RequestIdError};
+pub use correlation::{Traceparent, TraceparentError};
+pub use redact::Redactor;
+pub use request_log::{
+    Entry, Filter, MAX_ENTRIES, MAX_TEXT, Report, RequestLog, RequestLogError, Seen,
+};
