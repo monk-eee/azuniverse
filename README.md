@@ -23,7 +23,9 @@ optional [`azuniverse` host binary](crates/azuniverse)
 They use the Microsoft Oxidizer stack verified in Azuifer `v0.4.0`
 ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)).
 Azuifer and Azcipher do not yet consume the crates or register with the host.
-Azuniverse has no release tag or crates.io publication. The five-SDK
+All 15 workspace packages are published at `0.1.0` on
+[crates.io](https://crates.io/users/monk-eee); no GitHub `v0.1.0` release tag
+has been pushed yet. The five-SDK
 `DefaultAzureCredential` managed-identity spike remains open
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)).
 

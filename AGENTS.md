@@ -11,8 +11,9 @@ The workspace has 15 packages on `main`: fourteen platform libraries
 `azuniverse-testkit`, `azuniverse-http`, `azuniverse-identity`, `azuniverse-tls`,
 `azuniverse-bench`, `azuniverse-discovery`, `azuniverse-events` and `azuniverse-ui`)
 and the optional [`azuniverse` host binary](crates/azuniverse).
-No product consumes the crates yet, and Azuniverse has no release tag or
-crates.io publication. The five-SDK `DefaultAzureCredential` managed-identity
+No product consumes the crates yet. All 15 packages are published at `0.1.0`
+on crates.io, and no GitHub `v0.1.0` release tag has been pushed yet. The
+five-SDK `DefaultAzureCredential` managed-identity
 spike in [ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria) is
 still open. A merged package or green docs check is not evidence that a
 downstream integration works.

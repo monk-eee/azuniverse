@@ -47,19 +47,20 @@ keeping Azure service semantics out of the platform core.
 
 ## Still ahead
 
-All 15 workspace packages are on `main`: fourteen libraries and the optional
-`azuniverse` host binary (see the [crate matrix](../README.md#crates)).
-No product consumes the crates yet, and Azuniverse has no release tag or
-crates.io publication.
+All 15 workspace packages are on `main` and published at `0.1.0` on crates.io:
+fourteen libraries and the optional `azuniverse` host binary (see the
+[crate matrix](../README.md#crates)). No product consumes the crates yet, and
+no GitHub `v0.1.0` release tag has been pushed yet.
 
 1. **Downstream adoption and verification:** Run real Azuifer and Azcipher
    builds and tests once those products adopt pinned crates. The five-SDK
    `DefaultAzureCredential` managed-identity spike in
    [ADR-0007](adr.d/0007-identity-crate.md#verification-criteria) remains open.
-2. **crates.io & host binary distribution:** Finish the first registry release
-   using the package and credential gates in [Releases](releases.md). Add
-   `release-plz` automation after bootstrap and package the host for native
-   distribution.
+2. **Trusted Publishing, GitHub Releases & host binary distribution:** Register
+   crates.io Trusted Publishing (GitHub OIDC) for `publish-crates.yml` on each
+   published crate, tag `v0.1.0` for GitHub Releases, adopt `release-plz`
+   automation, and package the host for native distribution. See
+   [Releases](releases.md).
 3. **Optional fuzzing & separate MSRV lane:** Add Bolero fuzz targets for wire/protocol
    parsers and split MSRV CI once `rust-version` diverges from the pinned
    development toolchain.
