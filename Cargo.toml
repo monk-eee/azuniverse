@@ -4,6 +4,7 @@ members = [
     "crates/azuniverse-bench",
     "crates/azuniverse-clock",
     "crates/azuniverse-discovery",
+    "crates/azuniverse-events",
     "crates/azuniverse-faults",
     "crates/azuniverse-http",
     "crates/azuniverse-identity",

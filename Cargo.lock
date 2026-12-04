@@ -357,6 +357,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "azuniverse-events"
+version = "0.1.0"
+dependencies = [
+ "anyspawn",
+ "azuniverse-clock",
+ "azuniverse-http",
+ "http",
+ "layered",
+ "recoverable",
+ "seatbelt",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "azuniverse-faults"
 version = "0.1.0"
 dependencies = [
