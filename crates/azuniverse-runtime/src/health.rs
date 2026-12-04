@@ -259,5 +259,8 @@ mod tests {
             assert_eq!(a.worst(b), worst);
             assert_eq!(b.worst(a), worst);
         }
+        assert_eq!(Healthy.to_string(), "healthy");
+        assert_eq!(Degraded.to_string(), "degraded");
+        assert_eq!(Unhealthy.to_string(), "unhealthy");
     }
 }

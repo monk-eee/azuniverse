@@ -19,7 +19,12 @@ fn json_logs_append_to_a_file_and_reinitialization_is_an_error() -> Result<(), B
         file: Some(missing_dir),
         ..LogSettings::default()
     });
-    assert!(matches!(unopenable, Err(LoggingError::OpenFile(_))));
+    let open_err = match unopenable {
+        Err(error @ LoggingError::OpenFile(_)) => error,
+        other => return Err(format!("expected OpenFile error, got {other:?}").into()),
+    };
+    assert_eq!(open_err.to_string(), "could not open the log file");
+    assert!(open_err.source().is_some());
 
     let path = temp_log();
     let _ = std::fs::remove_file(&path);
@@ -33,7 +38,12 @@ fn json_logs_append_to_a_file_and_reinitialization_is_an_error() -> Result<(), B
     tracing::debug!("filtered out at the default level");
 
     let again = init_logging(&settings);
-    assert!(matches!(again, Err(LoggingError::AlreadyInitialized(_))));
+    let init_err = match again {
+        Err(error @ LoggingError::AlreadyInitialized(_)) => error,
+        other => return Err(format!("expected AlreadyInitialized error, got {other:?}").into()),
+    };
+    assert_eq!(init_err.to_string(), "logging is already initialized");
+    assert!(init_err.source().is_some());
 
     let written = std::fs::read_to_string(&path)?;
     std::fs::remove_file(&path)?;

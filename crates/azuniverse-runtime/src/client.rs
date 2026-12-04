@@ -120,7 +120,13 @@ impl std::error::Error for ClientError {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+    use std::net::TcpListener;
+    use std::thread;
+
     use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
     fn uptime_uses_the_largest_needed_unit() {
@@ -140,5 +146,68 @@ mod tests {
                 "{url}"
             );
         }
+    }
+
+    #[test]
+    fn admin_get_enforces_exact_max_response_bytes_boundary() -> TestResult {
+        assert_eq!(MAX_ADMIN_RESPONSE_BYTES, 1_048_576);
+        let head = b"HTTP/1.0 200 OK\r\n\r\n";
+        let max_len = usize::try_from(MAX_ADMIN_RESPONSE_BYTES)?;
+        let exact_body_len = max_len - head.len();
+
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let server = thread::spawn(move || -> io::Result<()> {
+            for extra in [0usize, 1usize] {
+                let (mut stream, _) = listener.accept()?;
+                let mut req = [0u8; 512];
+                let _ = stream.read(&mut req)?;
+                let body = vec![b'a'; exact_body_len + extra];
+                let _ = stream.write_all(head);
+                let _ = stream.write_all(&body);
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+                let _ = stream.read(&mut req);
+            }
+            Ok(())
+        });
+
+        let ok = admin_get(&url, "/status")?;
+        assert_eq!(ok.status, 200);
+        assert_eq!(ok.body.len(), exact_body_len);
+
+        let too_large = admin_get(&url, "/status");
+        assert!(matches!(too_large, Err(ClientError::TooLarge)));
+
+        match server.join() {
+            Ok(result) => result?,
+            Err(_) => return Err("server thread panicked".into()),
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn client_error_display_and_source_match_variants() {
+        assert_eq!(
+            ClientError::InvalidUrl.to_string(),
+            "the admin URL must be http://host[:port]"
+        );
+        assert!(ClientError::InvalidUrl.source().is_none());
+
+        assert_eq!(
+            ClientError::Malformed.to_string(),
+            "malformed admin response"
+        );
+        assert!(ClientError::Malformed.source().is_none());
+
+        assert_eq!(
+            ClientError::TooLarge.to_string(),
+            "admin response is too large"
+        );
+        assert!(ClientError::TooLarge.source().is_none());
+
+        let io_err = ClientError::from(io::Error::new(io::ErrorKind::ConnectionRefused, "refused"));
+        assert_eq!(io_err.to_string(), "admin request failed: refused");
+        assert!(io_err.source().is_some());
     }
 }
