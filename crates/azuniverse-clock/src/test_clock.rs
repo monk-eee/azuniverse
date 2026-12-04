@@ -3,9 +3,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use crate::{
-    Clock, PORTABLE_MAX_MILLIS, PORTABLE_MIN_MILLIS, SystemClock, portable_from_millis,
-    to_unix_millis,
+    Clock, PORTABLE_MAX_MILLIS, PORTABLE_MIN_MILLIS, portable_from_millis, to_unix_millis,
 };
+
+/// The operating-system time source every public constructor runs on.
+fn system_source() -> Arc<dyn Clock> {
+    Arc::new(tick::SimpleClock::new_system())
+}
 
 /// A controllable clock for tests and `--test-clock` mode.
 ///
@@ -45,18 +49,27 @@ struct State {
 impl TestClock {
     /// A running clock that follows system time with a zero offset.
     pub fn new_system() -> Self {
-        Self::with_source(Arc::new(SystemClock), Initial::System)
+        Self::with_source(system_source(), Initial::System)
     }
 
     /// A running clock that reads `at` now and then moves with system time.
     pub fn at(at: SystemTime) -> Self {
-        Self::with_source(Arc::new(SystemClock), Initial::Running(to_unix_millis(at)))
+        Self::with_source(system_source(), Initial::Running(to_unix_millis(at)))
     }
 
     /// A frozen clock at `at`, truncated to the millisecond, that moves only
     /// when changed explicitly or resumed.
     pub fn frozen(at: SystemTime) -> Self {
-        Self::with_source(Arc::new(SystemClock), Initial::Frozen(to_unix_millis(at)))
+        Self::with_source(system_source(), Initial::Frozen(to_unix_millis(at)))
+    }
+
+    /// A running clock whose base is `control`'s time instead of system time,
+    /// so a test drives "real" time with [`tick::ClockControl::advance`] and
+    /// the offset operations still apply on top. `reset` returns to a zero
+    /// offset over `control`'s time.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn controlled(control: &tick::ClockControl) -> Self {
+        Self::with_source(Arc::new(control.to_simple_clock()), Initial::System)
     }
 
     fn with_source(source: Arc<dyn Clock>, initial: Initial) -> Self {

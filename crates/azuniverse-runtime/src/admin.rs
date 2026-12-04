@@ -14,6 +14,7 @@ use serde_json::{Map, Value};
 use tokio::net::TcpListener;
 
 use crate::Shutdown;
+use crate::health::HealthRegistry;
 
 const PROMETHEUS_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -54,6 +55,7 @@ pub struct Admin {
     status_fields: Option<StatusFields>,
     metrics: Option<MetricsRenderer>,
     clock: Option<Arc<dyn Clock>>,
+    health: Option<HealthRegistry>,
     extension: Option<Router>,
 }
 
@@ -68,8 +70,19 @@ impl Admin {
             status_fields: None,
             metrics: None,
             clock: None,
+            health: None,
             extension: None,
         }
+    }
+
+    /// Consults component probes. `/healthz` answers 503 `unhealthy` while
+    /// liveness is unhealthy; `/readyz` answers `ready` only when the
+    /// [`Readiness`] flag is set **and** readiness is not unhealthy (degraded
+    /// still serves); `/status` gains a `health` object. Without a registry
+    /// the endpoints behave exactly as before.
+    pub fn with_health(mut self, health: HealthRegistry) -> Self {
+        self.health = Some(health);
+        self
     }
 
     /// Uses a readiness flag shared with the product.
@@ -84,8 +97,8 @@ impl Admin {
     }
 
     /// Adds product fields to `/status`. The shared fields `product`,
-    /// `version`, `admin_url`, `ready`, `uptime_seconds` and `clock_unix_ms`
-    /// take precedence over product fields of the same name.
+    /// `version`, `admin_url`, `ready`, `uptime_seconds`, `clock_unix_ms` and
+    /// `health` take precedence over product fields of the same name.
     pub fn with_status_fields(mut self, fields: StatusFields) -> Self {
         self.status_fields = Some(fields);
         self
@@ -125,9 +138,10 @@ impl Admin {
             status_fields: self.status_fields,
             metrics: self.metrics,
             clock: self.clock,
+            health: self.health,
         });
         let core = Router::new()
-            .route("/healthz", get(|| async { "ok\n" }))
+            .route("/healthz", get(healthz))
             .route("/readyz", get(readyz))
             .route("/status", get(status));
         let core = if state.metrics.is_some() {
@@ -152,6 +166,31 @@ struct AdminState {
     status_fields: Option<StatusFields>,
     metrics: Option<MetricsRenderer>,
     clock: Option<Arc<dyn Clock>>,
+    health: Option<HealthRegistry>,
+}
+
+impl AdminState {
+    fn live(&self) -> bool {
+        self.health
+            .as_ref()
+            .is_none_or(|health| health.liveness().status.is_serving())
+    }
+
+    fn ready(&self) -> bool {
+        self.readiness.is_ready()
+            && self
+                .health
+                .as_ref()
+                .is_none_or(|health| health.readiness().status.is_serving())
+    }
+}
+
+async fn healthz(State(admin): State<Arc<AdminState>>) -> Response {
+    if admin.live() {
+        (StatusCode::OK, "ok\n").into_response()
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "unhealthy\n").into_response()
+    }
 }
 
 /// Binds the admin listener. Pass a loopback address unless the operator
@@ -182,7 +221,7 @@ pub async fn serve_admin(
 }
 
 async fn readyz(State(admin): State<Arc<AdminState>>) -> Response {
-    if admin.readiness.is_ready() {
+    if admin.ready() {
         (StatusCode::OK, "ready\n").into_response()
     } else {
         (StatusCode::SERVICE_UNAVAILABLE, "not ready\n").into_response()
@@ -198,13 +237,16 @@ async fn status(State(admin): State<Arc<AdminState>>) -> Response {
     body.insert("product".into(), admin.product.clone().into());
     body.insert("version".into(), admin.version.clone().into());
     body.insert("admin_url".into(), admin.admin_url.clone().into());
-    body.insert("ready".into(), admin.readiness.is_ready().into());
+    body.insert("ready".into(), admin.ready().into());
     body.insert(
         "uptime_seconds".into(),
         admin.started.elapsed().as_secs().into(),
     );
     if let Some(clock) = &admin.clock {
         body.insert("clock_unix_ms".into(), clock.now_millis().into());
+    }
+    if let Some(health) = &admin.health {
+        body.insert("health".into(), health.readiness().to_json());
     }
     (
         [(
@@ -219,7 +261,7 @@ async fn status(State(admin): State<Arc<AdminState>>) -> Response {
 async fn metrics(State(admin): State<Arc<AdminState>>) -> Response {
     let uptime = admin.started.elapsed();
     let body = match admin.metrics.clone() {
-        Some(render) => tokio::task::spawn_blocking(move || render(uptime))
+        Some(render) => crate::exec::spawn_blocking(move || render(uptime))
             .await
             .unwrap_or_default(),
         None => String::new(),

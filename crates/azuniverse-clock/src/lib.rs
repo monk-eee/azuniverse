@@ -8,7 +8,10 @@
 //! `--test-clock <ISO8601>` and clock-advance requests.
 //!
 //! The crate knows nothing about HTTP, services or persistence. Semantics are
-//! extracted from Azuifer's `src/clock.rs` (`MIT OR Apache-2.0`).
+//! extracted from Azuifer's `src/clock.rs` (`MIT OR Apache-2.0`). Time is read
+//! through Microsoft Oxidizer's [`tick`], as in Azuifer v0.4.0's
+//! `azuifer-core` clock; the `test-util` feature exposes
+//! [`TestClock::controlled`] over a [`tick::ClockControl`].
 //!
 //! ```
 //! use azuniverse_clock::{Clock, TestClock, parse_duration, parse_instant};
@@ -32,6 +35,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use iso8601::{ParseError, parse_duration, parse_instant};
 pub use test_clock::TestClock;
+pub use tick;
 
 /// Earliest instant a [`TestClock`] reports: `1601-01-01T00:00:00Z`, in Unix
 /// milliseconds. It is representable as a [`SystemTime`] on every supported
@@ -53,13 +57,21 @@ pub trait Clock: Send + Sync {
     }
 }
 
-/// Real wall-clock time.
+/// Real wall-clock time, read through [`tick::SimpleClock::new_system`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> SystemTime {
-        SystemTime::now()
+        tick::SimpleClock::new_system().system_time()
+    }
+}
+
+/// A `tick` clock: operating-system time, or, with the `test-util` feature,
+/// time driven by a [`tick::ClockControl`].
+impl Clock for tick::SimpleClock {
+    fn now(&self) -> SystemTime {
+        self.system_time()
     }
 }
 

@@ -10,9 +10,11 @@ use axum::Router;
 use axum::routing::{get, post};
 use azuniverse_clock::{Clock, TestClock, from_unix_millis};
 use azuniverse_runtime::{
-    Admin, AdminResponse, Readiness, Shutdown, admin_get, bind_admin, serve_admin,
+    Admin, AdminResponse, ComponentReport, HealthProbe, HealthRegistry, Readiness, Shutdown,
+    admin_get, bind_admin, serve_admin,
 };
 use serde_json::{Map, Value, json};
+use std::sync::Mutex;
 use tokio::task::JoinHandle;
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
@@ -171,4 +173,82 @@ async fn shutdown_stops_serving_and_returns_cleanly() -> TestResult {
     let after = tokio::task::spawn_blocking(move || admin_get(&url, "/healthz")).await?;
     assert!(after.is_err(), "listener still answering: {after:?}");
     Ok(())
+}
+
+/// A probe whose report the test changes between requests.
+struct Switch(Mutex<ComponentReport>);
+
+impl HealthProbe for Switch {
+    fn check(&self) -> ComponentReport {
+        self.0
+            .lock()
+            .map(|report| report.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
+    }
+}
+
+#[tokio::test]
+async fn component_health_gates_liveness_and_readiness_and_appears_in_status() -> TestResult {
+    let registry = HealthRegistry::new();
+    registry.register_bound("admin");
+    let probe = Arc::new(Switch(Mutex::new(ComponentReport::healthy("store"))));
+    registry.register(probe.clone());
+    let set = |report: ComponentReport| {
+        if let Ok(mut current) = probe.0.lock() {
+            *current = report;
+        }
+    };
+    let admin = Admin::new("demo", "1").with_health(registry);
+    let readiness = admin.readiness();
+    let server = Running::start(admin).await?;
+
+    assert_eq!(server.get("/healthz").await?.status, 200);
+    assert_eq!(
+        server.get("/readyz").await?.status,
+        503,
+        "the flag still gates readiness"
+    );
+    readiness.set_ready(true);
+    assert_eq!(server.get("/readyz").await?.body, "ready\n");
+
+    set(ComponentReport::degraded("store", "slow disk"));
+    assert_eq!(
+        server.get("/healthz").await?.status,
+        200,
+        "degraded still serves"
+    );
+    assert_eq!(server.get("/readyz").await?.status, 200);
+    let status = status_json(&server.get("/status").await?)?;
+    assert_eq!(status.get("ready"), Some(&json!(true)));
+    assert_eq!(
+        status.get("health"),
+        Some(&json!({ "status": "degraded", "components": [
+            { "name": "admin", "status": "healthy", "detail": null },
+            { "name": "store", "status": "degraded", "detail": "slow disk" },
+        ] }))
+    );
+
+    set(ComponentReport::unhealthy("store", "database locked"));
+    let live = server.get("/healthz").await?;
+    assert_eq!((live.status, live.body.as_str()), (503, "unhealthy\n"));
+    let ready = server.get("/readyz").await?;
+    assert_eq!((ready.status, ready.body.as_str()), (503, "not ready\n"));
+    let status = status_json(&server.get("/status").await?)?;
+    assert_eq!(status.get("ready"), Some(&json!(false)));
+
+    set(ComponentReport::healthy("store"));
+    assert_eq!(
+        server.get("/readyz").await?.status,
+        200,
+        "recovers without restart"
+    );
+    server.stop().await
+}
+
+#[tokio::test]
+async fn admin_without_a_registry_reports_no_health_object() -> TestResult {
+    let server = Running::start(Admin::new("demo", "1")).await?;
+    let status = status_json(&server.get("/status").await?)?;
+    assert!(!status.contains_key("health"));
+    server.stop().await
 }

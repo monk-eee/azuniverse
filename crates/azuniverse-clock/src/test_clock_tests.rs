@@ -7,11 +7,40 @@ type TestResult = Result<(), OutOfRangeError>;
 
 const START: i64 = 1_700_000_000_000;
 
-/// A manually driven stand-in for wall time, plus a clock reading it.
-fn driven(initial: Initial) -> Result<(TestClock, TestClock), OutOfRangeError> {
-    let wall = TestClock::frozen(from_unix_millis(START)?);
-    let clock = TestClock::with_source(Arc::new(wall.clone()), initial);
+/// Wall time driven by a `tick::ClockControl`, plus a clock reading it.
+fn driven(initial: Initial) -> Result<(tick::ClockControl, TestClock), OutOfRangeError> {
+    let wall = tick::ClockControl::new_at(from_unix_millis(START)?);
+    let clock = TestClock::with_source(Arc::new(wall.to_simple_clock()), initial);
     Ok((wall, clock))
+}
+
+#[test]
+fn controlled_clock_follows_its_tick_control_plus_the_offset() -> TestResult {
+    let control = tick::ClockControl::new_at(from_unix_millis(START)?);
+    let clock = TestClock::controlled(&control);
+    assert_eq!(clock.now_millis(), START);
+    control.advance(Duration::from_millis(1));
+    assert_eq!(clock.now_millis(), START + 1);
+    clock.advance(Duration::from_millis(10));
+    assert_eq!(clock.now_millis(), START + 11);
+    clock.freeze();
+    control.advance(Duration::from_secs(60));
+    assert_eq!(clock.now_millis(), START + 11, "frozen ignores the control");
+    clock.reset();
+    assert_eq!(
+        clock.now_millis(),
+        START + 60_001,
+        "reset follows the control again"
+    );
+    Ok(())
+}
+
+#[test]
+fn system_clock_reads_tick_system_time() {
+    let before = to_unix_millis(SystemTime::now());
+    let read = crate::SystemClock.now_millis();
+    let after = to_unix_millis(SystemTime::now());
+    assert!((before..=after).contains(&read));
 }
 
 #[test]

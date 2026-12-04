@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use anyspawn::Spawner;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
@@ -65,6 +66,7 @@ struct Inner {
     permits: Arc<Semaphore>,
     reader_count: usize,
     lock: Mutex<Option<File>>,
+    spawner: Spawner,
 }
 
 impl Store {
@@ -80,7 +82,25 @@ impl Store {
         schema: Schema,
         options: StoreOptions,
     ) -> Result<Self, StoreError> {
-        tokio::task::spawn_blocking(move || open_blocking(location, schema, options))
+        Self::open_with(location, schema, options, Spawner::new_tokio(None)).await
+    }
+
+    /// Like [`Self::open`], handing blocking work (opening, migrations, reads
+    /// and joining the writer) to `spawner`, such as a product's
+    /// `azuniverse_runtime::exec::spawner()`. The writer always runs on its
+    /// own OS thread.
+    ///
+    /// # Errors
+    ///
+    /// As for [`Self::open`].
+    pub async fn open_with(
+        location: Location,
+        schema: Schema,
+        options: StoreOptions,
+        spawner: Spawner,
+    ) -> Result<Self, StoreError> {
+        let task = spawner.clone();
+        task.spawn_blocking(move || open_blocking(location, schema, options, spawner))
             .await
             .map_err(|_| StoreError::Panicked)?
     }
@@ -127,15 +147,17 @@ impl Store {
             .await
             .map_err(|_| StoreError::Closed)?;
         let inner = Arc::clone(&self.inner);
-        tokio::task::spawn_blocking(move || {
-            let mut db = lock(&inner.readers).pop().ok_or(StoreError::Closed)?;
-            let result = catch_unwind(AssertUnwindSafe(|| run_read(&mut db, op)));
-            lock(&inner.readers).push(db);
-            drop(permit);
-            result.unwrap_or(Err(StoreError::Panicked))
-        })
-        .await
-        .map_err(|_| StoreError::Panicked)?
+        let spawner = self.inner.spawner.clone();
+        spawner
+            .spawn_blocking(move || {
+                let mut db = lock(&inner.readers).pop().ok_or(StoreError::Closed)?;
+                let result = catch_unwind(AssertUnwindSafe(|| run_read(&mut db, op)));
+                lock(&inner.readers).push(db);
+                drop(permit);
+                result.unwrap_or(Err(StoreError::Panicked))
+            })
+            .await
+            .map_err(|_| StoreError::Panicked)?
     }
 
     /// The number of reader connections.
@@ -162,10 +184,13 @@ impl Store {
         drop(lock(&inner.sender).take());
         let writer = lock(&inner.writer).take();
         if let Some(writer) = writer {
-            tokio::task::spawn_blocking(move || writer.join())
+            inner
+                .spawner
+                .spawn_blocking(move || writer.join().is_ok())
                 .await
                 .map_err(|_| StoreError::Panicked)?
-                .map_err(|_| StoreError::Panicked)?;
+                .then_some(())
+                .ok_or(StoreError::Panicked)?;
         }
         let all = u32::try_from(inner.reader_count).unwrap_or(u32::MAX);
         if let Ok(permits) = inner.permits.acquire_many(all).await {
@@ -182,6 +207,7 @@ fn open_blocking(
     location: Location,
     schema: Schema,
     options: StoreOptions,
+    spawner: Spawner,
 ) -> Result<Store, StoreError> {
     let reader_count = options.readers.map_or_else(
         || {
@@ -240,6 +266,7 @@ fn open_blocking(
             permits: Arc::new(Semaphore::new(reader_count)),
             reader_count,
             lock: Mutex::new(lock_file),
+            spawner,
         }),
     })
 }
