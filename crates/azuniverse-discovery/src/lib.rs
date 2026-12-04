@@ -1,6 +1,8 @@
 //! Service discovery data and explicit local environment export. No HTTP server,
 //! process launcher, or secret-bearing public snapshot is provided.
 
+#![forbid(unsafe_code)]
+
 mod environment;
 mod registry;
 

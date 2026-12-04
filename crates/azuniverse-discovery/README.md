@@ -1,6 +1,6 @@
 # Azuniverse discovery
 
-This standalone library implements the announcement registry and environment
+This workspace library implements the announcement registry and environment
 formatting described in the platform specification. It does not expose a server
 or implement the `azuniverse env` CLI.
 
