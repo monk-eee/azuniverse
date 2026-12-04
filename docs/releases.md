@@ -8,7 +8,8 @@ SPDX SBOM, and signed build-provenance conventions.
 
 1. **Preview first:** Run **Release** manually (`workflow_dispatch`) from
    `main` to build a `release-preview` artifact bundle without creating a GitHub
-   Release. The workflow runs all repository audits and the full 3-OS
+   Release. The workflow runs the docs and file-size audits, audit unit
+   tests, and the full 3-OS
    [reusable Rust gate](../.github/workflows/rust.yml) first.
 2. **Check the version:** Confirm `[workspace.package].version` in
    [Cargo.toml](../Cargo.toml), [Cargo.lock](../Cargo.lock), and
@@ -33,18 +34,22 @@ GitHub build-provenance attestations are not operating-system code signatures.
 ## crates.io first release
 
 The GitHub workflow above does not upload to crates.io. The order below is for
-the 13-library workspace at the events merge and the initial `0.1.0` package
+the 14-library workspace and the initial `0.1.0` package
 version. Before approving a release, confirm the manifest, dependency graph,
 crate ownership/name availability, version pins and changelog at the selected
-commit. If UI or the host has since joined the workspace, review its package
-separately and recalculate the order before including it.
+commit. The host binary is in progress and not included below; review its
+distribution plan separately once it joins the workspace.
 
 | Stage | Publish in this order | Workspace dependencies |
 | --- | --- | --- |
-| 1 | `azuniverse-bench`, `azuniverse-clock`, `azuniverse-discovery`, `azuniverse-faults`, `azuniverse-http`, `azuniverse-seed`, `azuniverse-store`, `azuniverse-testkit`, `azuniverse-tls`, `azuniverse-trace` | None |
+| 1 | `azuniverse-bench`, `azuniverse-clock`, `azuniverse-discovery`, `azuniverse-faults`, `azuniverse-http`, `azuniverse-seed`, `azuniverse-store`, `azuniverse-testkit`, `azuniverse-tls`, `azuniverse-trace`, `azuniverse-ui` | None |
 | 2 | `azuniverse-runtime`, `azuniverse-identity`, `azuniverse-events` | Runtime needs clock; identity and events need clock and HTTP |
 
 ### Package checks
+
+Run the [package-input audit](../scripts/audit-packages.py) with Python 3.11+
+to check the README, metadata, license copies and dependency versions offline.
+This does not inspect Cargo's generated archives or contact the registry.
 
 Run these commands from the workspace root for every package, substituting
 its name for `azuniverse-clock`. No registry write credentials are needed.

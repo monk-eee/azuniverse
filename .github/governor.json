@@ -9,6 +9,10 @@
     {
       "name": "source-size",
       "command": ["python", "scripts/audit-file-size.py"]
+    },
+    {
+      "name": "crate-packages",
+      "command": ["python", "scripts/audit-packages.py"]
     }
   ]
 }
