@@ -1,6 +1,6 @@
 # ADR-0006: Extract guarded SQLite storage and add a writer thread with a WAL reader pool
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
