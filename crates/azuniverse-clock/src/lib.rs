@@ -156,6 +156,14 @@ mod tests {
     }
 
     #[test]
+    fn out_of_range_error_describes_the_failure() {
+        assert_eq!(
+            OutOfRangeError.to_string(),
+            "instant is out of the representable range"
+        );
+    }
+
+    #[test]
     fn system_clock_reports_consistent_millis() {
         let clock = SystemClock;
         let before = to_unix_millis(SystemTime::now());

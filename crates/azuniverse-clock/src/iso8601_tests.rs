@@ -85,6 +85,47 @@ fn instants_outside_the_portable_range_are_rejected() {
 }
 
 #[test]
+fn fractions_count_toward_the_portable_range_in_whole_milliseconds() {
+    // Subtracting the fraction would push this below the minimum.
+    assert_eq!(
+        millis("1601-01-01T00:00:00.5Z"),
+        Ok(PORTABLE_MIN_MILLIS + 500)
+    );
+    assert_eq!(
+        millis("1601-01-01T00:00:00.001Z"),
+        Ok(PORTABLE_MIN_MILLIS + 1)
+    );
+    // Sub-millisecond digits must not be read as whole milliseconds.
+    assert_eq!(
+        millis("9999-12-31T23:59:59.000999999Z"),
+        Ok(PORTABLE_MAX_MILLIS - 999)
+    );
+    assert_eq!(
+        millis("9999-12-31T23:59:59.9999999Z"),
+        Ok(PORTABLE_MAX_MILLIS)
+    );
+    assert_eq!(
+        millis("1600-12-31T23:59:59.999999999Z"),
+        Err(ParseError::InstantOutOfRange)
+    );
+}
+
+#[test]
+fn fraction_digits_are_consumed_up_to_the_first_non_digit() {
+    assert_eq!(
+        parse_instant("1970-01-01T00:00:00.25+00:00"),
+        Ok(UNIX_EPOCH + Duration::from_millis(250))
+    );
+    assert_eq!(
+        millis("1970-01-01T00:00:00.12x"),
+        Err(ParseError::Syntax {
+            at: 22,
+            expected: "'Z' or a UTC offset"
+        })
+    );
+}
+
+#[test]
 fn malformed_instants_report_where_parsing_stopped() {
     for (input, at) in [
         ("", 0),

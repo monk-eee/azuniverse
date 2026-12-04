@@ -308,11 +308,10 @@ impl<'a> Cursor<'a> {
     }
 
     fn digits(&mut self) -> &'a [u8] {
-        let start = self.pos;
-        while self.peek().is_some_and(|byte| byte.is_ascii_digit()) {
-            self.pos += 1;
-        }
-        self.bytes.get(start..self.pos).unwrap_or_default()
+        let rest = self.bytes.get(self.pos..).unwrap_or_default();
+        let len = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        self.pos += len;
+        rest.get(..len).unwrap_or_default()
     }
 
     fn fixed(&mut self, width: usize, expected: &'static str) -> Result<i64, ParseError> {
