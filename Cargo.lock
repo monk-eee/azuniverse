@@ -302,6 +302,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "serde_core",
+ "serde_json",
  "serde_path_to_error",
  "serde_urlencoded",
  "sync_wrapper",
@@ -327,6 +328,27 @@ dependencies = [
  "sync_wrapper",
  "tower-layer",
  "tower-service",
+]
+
+[[package]]
+name = "azuniverse"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "azuniverse-clock",
+ "azuniverse-discovery",
+ "azuniverse-faults",
+ "azuniverse-identity",
+ "azuniverse-runtime",
+ "azuniverse-tls",
+ "azuniverse-trace",
+ "azuniverse-ui",
+ "clap",
+ "ohno",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

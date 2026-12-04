@@ -1,0 +1,172 @@
+use std::path::PathBuf;
+
+use azuniverse_discovery::Shell;
+use azuniverse_runtime::RuntimeArgs;
+use clap::{Args, Parser, Subcommand, ValueEnum};
+
+/// Registered admin + UI port (spec §9).
+pub const ADMIN_PORT: u16 = 10010;
+/// Registered identity / token endpoint port (spec §9).
+pub const IDENTITY_PORT: u16 = 10011;
+/// Data directory used without `--location` or `--in-memory`.
+pub const DEFAULT_LOCATION: &str = "azuniverse-data";
+
+/// Shared local services for the az* emulator family.
+#[derive(Parser, Debug)]
+#[command(name = "azuniverse", version, about)]
+pub struct Cli {
+    #[command(flatten)]
+    pub runtime: RuntimeArgs,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Command {
+    /// Run the shared services: admin API and UI, token issuer, local CA and discovery.
+    Serve(HostArgs),
+    /// Run the shared services and launch products from PATH under one clock and identity.
+    Up(UpArgs),
+    /// Print SDK environment variables from a running host.
+    Env(EnvArgs),
+    /// Manage the local certificate authority.
+    Ca {
+        #[command(subcommand)]
+        command: CaCommand,
+    },
+}
+
+#[derive(Args, Debug, Clone)]
+pub struct HostArgs {
+    /// Identity / token endpoint port; 0 picks an ephemeral port.
+    #[arg(long, default_value_t = IDENTITY_PORT)]
+    pub identity_port: u16,
+    /// Do not run the local token issuer.
+    #[arg(long)]
+    pub no_identity: bool,
+    /// Do not serve the admin UI under /ui.
+    #[arg(long)]
+    pub no_ui: bool,
+    /// Serve the admin UI on a non-loopback admin address and to any Host header.
+    #[arg(long)]
+    pub ui_allow_remote: bool,
+    /// Enable the experimental App Service-style managed-identity endpoint.
+    #[arg(long)]
+    pub managed_identity: bool,
+    /// Tenant id placed in issued tokens and the issuer URL.
+    #[arg(long, default_value = "azuniverse")]
+    pub tenant: String,
+    /// Gracefully stop when the supervising process closes standard input.
+    #[arg(long)]
+    pub shutdown_on_stdin_eof: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct UpArgs {
+    #[command(flatten)]
+    pub host: HostArgs,
+    /// Comma-separated product executables to launch from PATH, such as `azuifer,azcipher`.
+    #[arg(long, value_delimiter = ',', required = true)]
+    pub with: Vec<String>,
+    /// Seconds each product gets to exit after its standard input closes before it is killed.
+    #[arg(long, default_value_t = 10)]
+    pub shutdown_timeout_secs: u64,
+}
+
+#[derive(Args, Debug)]
+pub struct EnvArgs {
+    /// Output syntax.
+    #[arg(long, value_enum)]
+    pub shell: ShellArg,
+    /// Admin URL of the running host.
+    #[arg(long, default_value = "http://127.0.0.1:10010")]
+    pub admin_url: String,
+}
+
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellArg {
+    Bash,
+    Powershell,
+    Cmd,
+    Dotenv,
+}
+
+impl ShellArg {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bash => "bash",
+            Self::Powershell => "powershell",
+            Self::Cmd => "cmd",
+            Self::Dotenv => "dotenv",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Shell> {
+        Some(match name {
+            "bash" => Shell::Bash,
+            "powershell" => Shell::PowerShell,
+            "cmd" => Shell::Cmd,
+            "dotenv" => Shell::Dotenv,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CaCommand {
+    /// Write the public CA certificate from `--location` (never its private key).
+    Export {
+        /// Certificate format.
+        #[arg(long, value_enum)]
+        format: CaFormat,
+        /// Write to this new file instead of standard output; an existing path is refused.
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// PFX password; the bundle holds only the public certificate.
+        #[arg(long, default_value = "")]
+        password: String,
+    },
+}
+
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaFormat {
+    Pem,
+    Pfx,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn command_definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn shell_names_round_trip() {
+        for shell in [
+            ShellArg::Bash,
+            ShellArg::Powershell,
+            ShellArg::Cmd,
+            ShellArg::Dotenv,
+        ] {
+            assert!(ShellArg::parse(shell.name()).is_some());
+        }
+        assert!(ShellArg::parse("zsh").is_none());
+    }
+
+    #[test]
+    fn up_requires_products_and_splits_them() -> Result<(), clap::Error> {
+        assert!(Cli::try_parse_from(["azuniverse", "up"]).is_err());
+        let cli = Cli::try_parse_from(["azuniverse", "up", "--with", "a,b", "--in-memory"])?;
+        let Command::Up(up) = cli.command else {
+            return Err(clap::Error::new(clap::error::ErrorKind::InvalidSubcommand));
+        };
+        assert_eq!(up.with, ["a", "b"]);
+        assert_eq!(cli.runtime.in_memory, Some(true));
+        assert_eq!(up.host.identity_port, IDENTITY_PORT);
+        Ok(())
+    }
+}

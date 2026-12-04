@@ -1,0 +1,73 @@
+# azuniverse
+
+`azuniverse` is the optional local host for the az* emulator family. It runs
+shared services that products would otherwise duplicate, and it can launch
+products together under one clock and one identity. It doesn't contain
+product code or Azure service behavior. Decision record:
+[ADR-0010](../../docs/adr.d/0010-host-binary.md).
+
+```sh
+# Shared services only: admin API and UI, token issuer, local CA, discovery
+azuniverse serve
+
+# Launch products from PATH together, in memory, with one controllable clock
+azuniverse up --with azuifer,azcipher --in-memory --test-clock
+
+# Print SDK environment variables from the running host
+azuniverse env --shell bash
+
+# Export the local CA's public certificate for trust stores
+azuniverse ca export --format pem > azuniverse-ca.pem
+```
+
+## Ports and defaults
+
+| Listener | Default | Notes |
+| --- | --- | --- |
+| Admin API and `/ui` | `127.0.0.1:10010` | `--admin-port` (`0` picks a free port) |
+| Token issuer | `127.0.0.1:10011` | `--identity-port`, or `--no-identity` |
+
+State lives under `--location` (default `azuniverse-data`), or in a temporary
+directory with `--in-memory`. Startup prints `admin: <url>`, then
+`identity: <url>`, then `ready` to standard output.
+
+## Admin API
+
+| Route | Notes |
+| --- | --- |
+| `GET /healthz`, `/readyz`, `/status` | Shared runtime endpoints |
+| `GET /ui` | Embedded UI, loopback only unless `--ui-allow-remote` |
+| `GET /requests` | Redacted log of token-issuer requests |
+| `GET /clock`, `POST /clock/set?at=`, `/clock/advance?by=`, `/clock/freeze`, `/clock/resume` | With `--test-clock`; changes fan out to registered products |
+| `GET`/`POST /faults`, `DELETE /faults/{id}` | With `--fault-injection`; applies to the token issuer |
+| `GET`/`POST /checkpoints`, `POST /checkpoints/{name}/restore` | Host clock and fault rules only |
+| `GET /discovery/services`, `POST /discovery/register`, `DELETE /discovery/register/{name}` | Products announce loopback admin URLs |
+| `POST /env` | Environment export for `azuniverse env`, loopback only |
+
+Every `POST` and `DELETE` needs the `x-azuniverse-ui` header. A cross-site
+browser page can't send that header without a CORS preflight.
+
+## Identity
+
+The issuer serves OpenID discovery, `/jwks` and `client_credentials` tokens
+signed with a P-256 key. The key is persisted under `--location`. Because the
+issuer accepts any client, it refuses a non-loopback bind. The
+managed-identity endpoint is experimental and runs only with
+`--managed-identity`. Its header secret is printed only by `azuniverse env`.
+
+## `up`
+
+`up` finds each `--with` name on `PATH` and starts it as
+`<name> serve --shutdown-on-stdin-eof`. It passes `--in-memory` or
+`--location <location>/<name>`, the test-clock and fault-injection flags, and
+the `AZUNIVERSE_ADMIN_URL` and `AZUNIVERSE_IDENTITY_URL` environment
+variables. It never downloads binaries.
+
+If any product exits, `up` stops the others and fails. On shutdown it closes
+each product's standard input, waits up to `--shutdown-timeout-secs`, then
+kills any product still running.
+
+## Features
+
+`ui` (default) embeds the admin UI. Build with `--no-default-features` to
+leave the UI out.

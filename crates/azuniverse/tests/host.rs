@@ -1,0 +1,391 @@
+//! Real `azuniverse` processes on loopback ports: exit codes, state and wire behavior.
+
+mod common;
+
+use std::fs;
+
+use common::{Host, SERVE, TestResult, UI, get, http, post, run};
+use serde_json::Value;
+#[test]
+fn health_status_ui_and_discovery_are_served_until_stdin_closes() -> TestResult {
+    let host = Host::start(SERVE, &[])?;
+    let health = get(&host.admin, "/healthz")?;
+    assert_eq!((health.status, health.body.as_str()), (200, "ok\n"));
+    assert_eq!(get(&host.admin, "/readyz")?.status, 200);
+
+    let status = get(&host.admin, "/status")?.json()?;
+    assert_eq!(status["product"], "azuniverse");
+    assert_eq!(status["ready"], true);
+    assert_eq!(status["identity_url"].as_str(), host.identity.as_deref());
+    assert_eq!(status["test_clock"], false);
+    assert_eq!(status["managed_identity"], false);
+    assert!(
+        status["ca_certificate"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("ca-cert.pem"))
+    );
+
+    let ui = get(&host.admin, "/ui")?;
+    assert_eq!(ui.status, 200);
+    assert!(ui.body.contains("Azuniverse admin"));
+    assert!(ui.headers.contains("content-security-policy"));
+
+    let services = get(&host.admin, "/discovery/services")?.json()?;
+    assert_eq!(services["services"][0]["name"], "azuniverse");
+    assert_eq!(
+        services["services"][0]["endpoints"][0]["url"].as_str(),
+        host.identity.as_deref()
+    );
+    // Opt-in features are off: their routes do not exist.
+    assert_eq!(get(&host.admin, "/clock")?.status, 404);
+    assert_eq!(get(&host.admin, "/faults")?.status, 404);
+
+    assert!(host.stop()?.success());
+    Ok(())
+}
+
+#[test]
+fn clock_controls_and_checkpoints_change_the_shared_clock() -> TestResult {
+    let mut args = SERVE.to_vec();
+    args.push("--test-clock=2026-01-01T00:00:00Z");
+    let host = Host::start(&args, &[])?;
+    let start = 1_767_225_600_000_i64;
+
+    let clock = get(&host.admin, "/clock")?.json()?;
+    assert_eq!(
+        (clock["unix_ms"].as_i64(), clock["frozen"].as_bool()),
+        (Some(start), Some(true))
+    );
+    assert_eq!(
+        get(&host.admin, "/status")?.json()?["clock_unix_ms"].as_i64(),
+        Some(start)
+    );
+
+    let refused = http(&host.admin, "POST", "/clock/advance?by=PT1H", &[], "")?;
+    assert_eq!(refused.status, 403, "mutations need the UI header");
+    assert_eq!(
+        get(&host.admin, "/clock")?.json()?["unix_ms"].as_i64(),
+        Some(start)
+    );
+
+    let advanced = post(&host.admin, "/clock/advance?by=PT1H", "{}")?.json()?;
+    assert_eq!(
+        advanced["clock"]["unix_ms"].as_i64(),
+        Some(start + 3_600_000)
+    );
+    assert_eq!(advanced["products"], Value::Array(Vec::new()));
+    assert_eq!(
+        post(&host.admin, "/clock/advance?by=P1M", "{}")?.status,
+        400
+    );
+
+    let set = post(&host.admin, "/clock/set?at=2030-01-01T00:00:00Z", "{}")?.json()?;
+    assert_eq!(set["clock"]["time"], "2030-01-01T00:00:00.000Z");
+    assert_eq!(
+        post(&host.admin, "/checkpoints", r#"{"name":"start"}"#)?.status,
+        201
+    );
+    assert_eq!(
+        post(&host.admin, "/checkpoints", r#"{"name":"../x"}"#)?.status,
+        400
+    );
+
+    let resumed = post(&host.admin, "/clock/resume", "{}")?.json()?;
+    assert_eq!(resumed["clock"]["frozen"], false);
+    let frozen = post(&host.admin, "/clock/freeze", "{}")?.json()?;
+    assert_eq!(frozen["clock"]["frozen"], true);
+    post(&host.admin, "/clock/advance?by=P1D", "{}")?;
+
+    let listed = get(&host.admin, "/checkpoints")?.json()?;
+    assert_eq!(listed["checkpoints"][0]["name"], "start");
+    let restored = post(&host.admin, "/checkpoints/start/restore", "{}")?.json()?;
+    assert_eq!(restored["clock"]["time"], "2030-01-01T00:00:00.000Z");
+    assert_eq!(restored["clock"]["frozen"], true);
+    assert_eq!(
+        post(&host.admin, "/checkpoints/missing/restore", "{}")?.status,
+        404
+    );
+
+    assert!(host.stop()?.success());
+    Ok(())
+}
+
+#[test]
+fn issuer_mints_tokens_and_faults_and_requests_cover_it() -> TestResult {
+    let mut args = SERVE.to_vec();
+    args.extend([
+        "--fault-injection",
+        "--fault-seed",
+        "7",
+        "--managed-identity",
+    ]);
+    let host = Host::start(&args, &[])?;
+    let identity = host.identity()?;
+
+    let discovery = get(identity, "/.well-known/openid-configuration")?.json()?;
+    assert_eq!(discovery["jwks_uri"], format!("{identity}/jwks"));
+    let jwks = get(identity, "/jwks")?.json()?;
+    let kid = jwks["keys"][0]["kid"].as_str().ok_or("no kid")?.to_owned();
+
+    let form = "grant_type=client_credentials&client_id=app&client_secret=s&scope=api%3A%2F%2Fdemo%2F.default";
+    let token = http(
+        identity,
+        "POST",
+        "/oauth2/v2.0/token",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        form,
+    )?
+    .json()?;
+    let access_token = token["access_token"].as_str().ok_or("no token")?;
+    assert_eq!(access_token.split('.').count(), 3);
+    assert!(token["expires_in"].as_u64().is_some_and(|ttl| ttl > 0));
+
+    // The managed-identity header comes only from the explicit environment export.
+    let dotenv = run(&["env", "--shell", "dotenv", "--admin-url", &host.admin])?;
+    assert!(
+        dotenv.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dotenv.stderr)
+    );
+    let dotenv = String::from_utf8(dotenv.stdout)?;
+    let header = dotenv
+        .lines()
+        .find_map(|line| line.strip_prefix("IDENTITY_HEADER="))
+        .ok_or("no IDENTITY_HEADER")?
+        .trim_matches(['"', '\''])
+        .to_owned();
+    let path = "/metadata/identity/oauth2/token?resource=https%3A%2F%2Fvault.azure.net&api-version=2019-08-01";
+    assert!(matches!(get(identity, path)?.status, 401 | 403));
+    let managed = http(identity, "GET", path, &[("X-IDENTITY-HEADER", &header)], "")?.json()?;
+    assert_eq!(managed["token_type"], "Bearer");
+    assert_eq!(managed["resource"], "https://vault.azure.net");
+
+    let reset = post(&host.admin, "/faults", r#"{"reset":true}"#)?;
+    assert_eq!(reset.status, 400);
+    let added = post(
+        &host.admin,
+        "/faults",
+        r#"{"path_prefix":"/jwks","status":503,"remaining":1,"retry_after_secs":2}"#,
+    )?;
+    assert_eq!(added.status, 201);
+    assert_eq!(
+        get(&host.admin, "/faults")?.json()?["rules"][0]["rule"]["status"],
+        503
+    );
+    let faulted = get(identity, "/jwks")?;
+    assert_eq!(faulted.status, 503);
+    assert!(faulted.headers.contains("retry-after: 2"));
+    assert_eq!(
+        get(identity, "/jwks")?.json()?["keys"][0]["kid"].as_str(),
+        Some(kid.as_str())
+    );
+    assert_eq!(
+        get(&host.admin, "/faults")?.json()?["rules"],
+        Value::Array(Vec::new())
+    );
+    assert_eq!(
+        http(&host.admin, "DELETE", "/faults/99", &[UI], "")?.status,
+        404
+    );
+
+    let log = get(&host.admin, "/requests?path_prefix=/jwks")?;
+    let report = log.json()?;
+    let statuses: Vec<_> = report["requests"]
+        .as_array()
+        .ok_or("no requests")?
+        .iter()
+        .filter_map(|entry| entry["status"].as_u64())
+        .collect();
+    assert_eq!(statuses, [200, 503, 200], "newest first");
+    let everything = get(&host.admin, "/requests?limit=1000")?.body;
+    let status = get(&host.admin, "/status")?.body;
+    for public in [&everything, &status] {
+        assert!(!public.contains(&header), "the identity header leaked");
+        assert!(!public.contains(access_token), "a token leaked");
+    }
+
+    assert!(host.stop()?.success());
+    Ok(())
+}
+
+#[test]
+fn env_prints_each_shell_and_needs_a_running_host() -> TestResult {
+    let mut args = SERVE.to_vec();
+    args.push("--managed-identity");
+    let host = Host::start(&args, &[])?;
+    let identity_endpoint = format!("{}/metadata/identity/oauth2/token", host.identity()?);
+    for (shell, prefix) in [
+        ("bash", "export IDENTITY_ENDPOINT='"),
+        ("powershell", "$env:IDENTITY_ENDPOINT = '"),
+        ("cmd", "set IDENTITY_ENDPOINT="),
+        ("dotenv", "IDENTITY_ENDPOINT="),
+    ] {
+        let output = run(&["env", "--shell", shell, "--admin-url", &host.admin])?;
+        assert!(output.status.success(), "{shell}");
+        let text = String::from_utf8(output.stdout)?;
+        let line = text
+            .lines()
+            .find(|line| line.starts_with(prefix))
+            .ok_or(shell)?;
+        assert!(line.contains(&identity_endpoint), "{shell}: {line}");
+        assert!(text.contains("IDENTITY_HEADER"), "{shell}");
+        assert!(text.contains("SSL_CERT_FILE"), "{shell}");
+        assert!(text.contains("ca-cert.pem"), "{shell}");
+    }
+    let refused = http(
+        &host.admin,
+        "POST",
+        "/env",
+        &[("content-type", "application/json")],
+        r#"{"shell":"bash"}"#,
+    )?;
+    assert_eq!(refused.status, 403);
+    assert!(host.stop()?.success());
+
+    let unreachable = run(&[
+        "env",
+        "--shell",
+        "bash",
+        "--admin-url",
+        "http://127.0.0.1:1",
+    ])?;
+    assert!(!unreachable.status.success());
+    assert!(String::from_utf8(unreachable.stderr)?.contains("not reachable"));
+    Ok(())
+}
+
+#[test]
+fn ca_export_reads_the_persisted_public_certificate() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let location = data.path().join("state");
+    let location_arg = location.to_str().ok_or("path")?;
+
+    let missing = run(&[
+        "ca",
+        "export",
+        "--format",
+        "pem",
+        "--location",
+        location_arg,
+    ])?;
+    assert!(!missing.status.success(), "no CA has been created yet");
+
+    let host = Host::start(
+        &[
+            "serve",
+            "--location",
+            location_arg,
+            "--admin-port",
+            "0",
+            "--identity-port",
+            "0",
+            "--shutdown-on-stdin-eof",
+        ],
+        &[],
+    )?;
+    assert!(host.stop()?.success());
+
+    let pem = run(&[
+        "ca",
+        "export",
+        "--format",
+        "pem",
+        "--location",
+        location_arg,
+    ])?;
+    assert!(
+        pem.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pem.stderr)
+    );
+    let pem = String::from_utf8(pem.stdout)?;
+    assert!(pem.starts_with("-----BEGIN CERTIFICATE-----"));
+    assert!(!pem.contains("PRIVATE KEY"));
+    assert_eq!(fs::read_to_string(location.join("ca-cert.pem"))?, pem);
+
+    let pfx_path = data.path().join("trust.pfx");
+    let pfx_arg = pfx_path.to_str().ok_or("path")?;
+    let pfx = run(&[
+        "ca",
+        "export",
+        "--format",
+        "pfx",
+        "--location",
+        location_arg,
+        "--output",
+        pfx_arg,
+    ])?;
+    assert!(pfx.status.success());
+    assert!(fs::metadata(&pfx_path)?.len() > 0);
+    let again = run(&[
+        "ca",
+        "export",
+        "--format",
+        "pfx",
+        "--location",
+        location_arg,
+        "--output",
+        pfx_arg,
+    ])?;
+    assert!(
+        !again.status.success(),
+        "an existing output is never overwritten"
+    );
+
+    // Restarting reuses the persisted CA.
+    let host = Host::start(
+        &[
+            "serve",
+            "--location",
+            location_arg,
+            "--admin-port",
+            "0",
+            "--no-identity",
+            "--shutdown-on-stdin-eof",
+        ],
+        &[],
+    )?;
+    assert!(host.stop()?.success());
+    assert_eq!(fs::read_to_string(location.join("ca-cert.pem"))?, pem);
+    Ok(())
+}
+
+#[test]
+fn unsafe_binds_are_refused_before_listening() -> TestResult {
+    let ui = run(&[
+        "serve",
+        "--in-memory",
+        "--bind",
+        "0.0.0.0",
+        "--admin-port",
+        "0",
+        "--no-identity",
+    ])?;
+    assert!(!ui.status.success());
+    assert!(String::from_utf8(ui.stderr)?.contains("--ui-allow-remote"));
+
+    let issuer = run(&[
+        "serve",
+        "--in-memory",
+        "--bind",
+        "0.0.0.0",
+        "--admin-port",
+        "0",
+        "--no-ui",
+    ])?;
+    assert!(!issuer.status.success());
+    assert!(String::from_utf8(issuer.stderr)?.contains("loopback"));
+
+    let clock = run(&[
+        "serve",
+        "--in-memory",
+        "--bind",
+        "0.0.0.0",
+        "--test-clock",
+        "--no-ui",
+        "--no-identity",
+    ])?;
+    assert!(!clock.status.success());
+    assert!(String::from_utf8(clock.stderr)?.contains("--test-clock requires loopback"));
+    Ok(())
+}
