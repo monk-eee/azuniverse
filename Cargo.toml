@@ -4,6 +4,7 @@ members = [
     "crates/azuniverse-clock",
     "crates/azuniverse-runtime",
     "crates/azuniverse-seed",
+    "crates/azuniverse-store",
     "crates/azuniverse-trace",
 ]
 
