@@ -12,6 +12,11 @@ a patch release never does.
 - `azuniverse-trace`: credential `Redactor`, `RequestId`/`ClientRequestId`/W3C `Traceparent` types, and bounded redacted `RequestLog`.
 - `azuniverse-store`: guarded SQLite WAL store with exclusive file locking, symlink & newer-schema refusal, dedicated writer thread, and WAL reader pool ([ADR-0006](docs/adr.d/0006-store-crate.md)).
 - `azuniverse-faults`: bounded FIFO fault rules, hit-count auto-expiry, seeded deterministic probability, latency & reset decisions, and resumable snapshots.
+- `azuniverse-testkit`: sanitized cassette recording, structural replay comparison, and scoped conformance evidence.
+- `azuniverse-http`: ring-only outbound HTTP over `fetch`, bounded `GetPolicy` (body cap, timeouts, opt-in retries) and coalesced `Refresh` ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)).
+- `azuniverse-identity`: bearer challenges, `off`/`basic`/`jwks` validation, remote JWKS over `azuniverse-http`, local ES256 issuer, experimental managed-identity endpoint and optional RBAC ([ADR-0007](docs/adr.d/0007-identity-crate.md)).
+- `azuniverse-tls`: local development CA and rustls server identity loading.
+- Microsoft Oxidizer platform alignment with Azuifer `v0.4.0`: `tick` clock, `arty`/`anyspawn` runtime spine, component health, `data_privacy`/`observed` privacy and events ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)).
 
 ### CI, governance & releases
 - Cross-platform `Repository checks` workflow (`audit-docs.py`, `audit-file-size.py`, `test_audits.py`), reusable 3-OS `Rust checks` + `cargo-deny`, and LLVM coverage (`coverage.lcov`).
