@@ -1,0 +1,24 @@
+[package]
+name = "azuniverse-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Embedded, loopback-only admin web UI for the Azuniverse admin API"
+
+[features]
+default = ["ui"]
+# Embeds the HTML, CSS and JavaScript assets and enables `router`.
+ui = []
+
+[dependencies]
+axum = { version = "0.8", default-features = false }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }
+
+[lints]
+workspace = true

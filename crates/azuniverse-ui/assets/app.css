@@ -1,0 +1,126 @@
+:root {
+  color-scheme: light dark;
+  --border: #8884;
+  --muted: #888;
+  --error: #c62828;
+  font-family: system-ui, sans-serif;
+  font-size: 15px;
+}
+
+body {
+  margin: 0 auto;
+  max-width: 72rem;
+  padding: 1rem;
+}
+
+header {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+h1 {
+  font-size: 1.4rem;
+  margin: 0;
+}
+
+h2 {
+  font-size: 1.2rem;
+}
+
+nav {
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 1rem 0;
+}
+
+nav button {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  cursor: pointer;
+  font: inherit;
+  padding: 0.5rem 0.75rem;
+}
+
+nav button[aria-pressed="true"] {
+  border-bottom-color: currentColor;
+  font-weight: 600;
+}
+
+.controls {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin: 0.5rem 0;
+}
+
+.block {
+  display: block;
+}
+
+textarea {
+  box-sizing: border-box;
+  display: block;
+  font-family: ui-monospace, monospace;
+  width: 100%;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+th,
+td {
+  border-bottom: 1px solid var(--border);
+  padding: 0.3rem 0.5rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+tbody tr[tabindex] {
+  cursor: pointer;
+}
+
+tbody tr[tabindex]:hover,
+tbody tr[tabindex]:focus {
+  background: #8882;
+}
+
+pre {
+  border: 1px solid var(--border);
+  max-height: 24rem;
+  overflow: auto;
+  padding: 0.5rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.message.error {
+  color: var(--error);
+}
+
+.service {
+  border: 1px solid var(--border);
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+}
+
+.service ul {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}
+
+.copy {
+  font-size: 0.8rem;
+  margin-left: 0.5rem;
+}
