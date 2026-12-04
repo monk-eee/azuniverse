@@ -1,47 +1,45 @@
-# Release plan
+# Release Azuniverse
 
-**No release artifacts or packages exist from this foundation.** This page
-records the prerequisites for adopting Azuifer's distribution conventions
-and the platform specification's crate publishing model.
+The [release workflow](../.github/workflows/release.yml) verifies and packages
+workspace releases for `monk-eee/azuniverse`, following Azuifer's checksum,
+SPDX SBOM, and signed build-provenance conventions.
 
-## Crates first
+## Preview and publish
 
-Use SemVer with exact product pins. During `0.x`, minor versions may break;
-patch versions must not. Declare and test an MSRV for each release.
-The planned release-plz workflow must derive the changelog from conventional
-commits and publish dependencies before dependent crates. Registry packages
-must not depend on Git-only packages. Reserve names intentionally rather
-than publishing empty crates.
+1. **Preview first:** Run **Release** manually (`workflow_dispatch`) from
+   `main` to build a `release-preview` artifact bundle without creating a GitHub
+   Release. The workflow runs all repository audits and the full 3-OS
+   [reusable Rust gate](../.github/workflows/rust.yml) first.
+2. **Check the version:** Confirm `[workspace.package].version` in
+   [Cargo.toml](../Cargo.toml), [Cargo.lock](../Cargo.lock), and
+   [CHANGELOG.md](../CHANGELOG.md).
+3. **Tag and publish:** Push a tag matching the workspace version (such as
+   `v0.1.0`). A tag/manifest mismatch fails the workflow immediately. On a valid
+   tag, the workflow packages the workspace source tarball, both license texts
+   (`LICENSE-MIT`, `LICENSE-APACHE`), a Cargo SPDX 2.3 SBOM verified against
+   every registry crate in `Cargo.lock`, and `SHA256SUMS`, signs GitHub build
+   provenance for every artifact, and publishes the GitHub Release. Versions
+   with a prerelease suffix (such as `0.1.0-rc.1`) publish as prereleases.
 
-Every package must declare `MIT OR Apache-2.0`, repository and readme metadata.
-Retain source notices when extracting Azuifer code. Link extraction releases
-to downstream behavior-preservation evidence and a rollback version.
+Verify any downloaded release artifact from the public repository:
 
-## Host distribution, when implemented
+```sh
+sha256sum --check SHA256SUMS
+gh attestation verify azuniverse-<version>-src.tar.gz --repo monk-eee/azuniverse
+```
 
-Follow Azuifer's six-target archive pattern: Linux, macOS and Windows on x64
-and ARM64. Validate a real host executable before packaging it. Test Linux
-portability and upgrades rather than assuming compilation proves either.
+GitHub build-provenance attestations are not operating-system code signatures.
 
-Tagged releases must match Cargo versions and pass merge/downstream gates
-before publication. Provide both license texts, checksums, a complete Cargo
-SBOM and signed build provenance. Verify SBOM coverage against the lockfile.
-Attestations are not macOS notarization or Windows Authenticode signatures.
+## Next distribution phases
 
-Plan cargo-binstall metadata, a Homebrew formula/tap and non-root
-multi-architecture GHCR images when a host exists. Container license labels
-must say `MIT OR Apache-2.0`. A manual preview should produce inspectable
-artifacts without publishing images or packages; publishing permissions
-belong only in dedicated jobs.
+- **crates.io (`v0.1.0`+):** Publish `azuniverse-*` crates in dependency order
+  (starting with leaf crates like `azuniverse-clock`) via `release-plz` so
+  downstream products can pin exact registry versions instead of git tags.
+- **Host binary & container (`v0.3.0`+):** Once the `azuniverse` host binary
+  exists, extend [release.yml](../.github/workflows/release.yml) with Azuifer's
+  six native target archives (Linux musl, macOS, Windows on x64 and ARM64),
+  `cargo-binstall` metadata, `monk-eee/tap` Homebrew formula, and non-root
+  multi-arch GHCR images labelled `MIT OR Apache-2.0`.
 
-## Before enabling publication
-
-- Confirm the personal-project disclaimer and applicable project approvals.
-- Configure protected tags and least-privilege publishing credentials or
-  trusted publishing, without committing secrets.
-- Exercise a preview and artifact/checksum/SBOM/provenance verification.
-- Require the relevant downstream compatibility checks and upgrade evidence.
-- Add install commands and release badges only after their targets exist.
-
-See the [specification](specs/azuniverse.md#10-versioning-release-and-publishing)
-and [adoption gaps](conventions.md#pending-before-platform-code-or-release).
+See [specification §10](specs/azuniverse.md#10-versioning-release-and-publishing)
+and [conventions](conventions.md#still-ahead).

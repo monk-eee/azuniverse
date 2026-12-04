@@ -5,17 +5,18 @@
 </p>
 
 [![CI](https://github.com/monk-eee/azuniverse/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/monk-eee/azuniverse/actions/workflows/ci.yml)
+[![Release](https://github.com/monk-eee/azuniverse/actions/workflows/release.yml/badge.svg?event=push)](https://github.com/monk-eee/azuniverse/actions/workflows/release.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](LICENSE-MIT)
 
 **The shared Rust core behind the `az*` local Azure emulator family.** Azuniverse gives every emulator the same CLI, admin port, test clock, fault injection, local identity, TLS CA, and recording harness so each product only implements its own Azure service.
 
 Azuniverse is **not** an emulator and **not** a monorepo. It contains zero Azure service logic (no blobs, queues, or secrets), and every product still runs as a single standalone binary with no Azuniverse process required.
 
-[Status](#status) | [Architecture](#architecture) | [The `az*` family](#the-az-family) | [Crates](#crates) | [Port registry](#port-registry) | [Roadmap](#roadmap) | [Project docs](#project-docs)
+[Status](#status) | [Architecture](#architecture) | [Crates](#crates) | [CI & release pipelines](#ci-and-release-pipelines) | [Port registry](#port-registry) | [Roadmap](#roadmap) | [Project docs](#project-docs)
 
 ## Status
 
-**Early build-out (`v0.1.0` in progress).** Repository conventions, architecture decisions, and cross-platform CI are in place. The Cargo workspace exists with its first crate, [`azuniverse-clock`](crates/azuniverse-clock) ([ADR-0003](docs/adr.d/0003-workspace-and-clock-crate.md)), which no product consumes yet. The remaining platform crates are still being extracted from [Azuifer](https://github.com/monk-eee/azuifer) one crate at a time. No binaries or crates.io releases are published yet.
+**Active build-out (`v0.1.0` & `v0.2.0` crates landing on `main`).** Six platform crates are built, tested, and merged in the Cargo workspace ([`azuniverse-clock`](crates/azuniverse-clock), [`azuniverse-runtime`](crates/azuniverse-runtime), [`azuniverse-seed`](crates/azuniverse-seed), [`azuniverse-trace`](crates/azuniverse-trace), [`azuniverse-store`](crates/azuniverse-store), and [`azuniverse-faults`](crates/azuniverse-faults)), with `azuniverse-testkit`, `azuniverse-identity`, and `azuniverse-tls` in progress. No product consumes the crates or publishes a release tag yet.
 
 ## Architecture
 
@@ -40,21 +41,30 @@ Cross-product calls always use the real Azure HTTP protocols and Bearer tokens â
 
 ## Crates
 
-| Crate | Responsibility | Source |
+| Crate | Status | Responsibility |
 | --- | --- | --- |
-| `azuniverse-clock` | `Clock` trait, `SystemClock`, `TestClock` (`set`, `advance`, `freeze`, `resume`) | Extract from Azuifer |
-| `azuniverse-store` | SQLite WAL plumbing, migrations, lock file, writer actor + read pool | Extract from Azuifer, then upgrade |
-| `azuniverse-runtime` | CLI skeleton (`serve`, `status`, `doctor`, `reset`, `conformance export`), admin HTTP server, graceful shutdown | Extract from Azuifer |
-| `azuniverse-trace` | `x-ms-request-id`, `x-ms-client-request-id`, `traceparent`, credential redaction, bounded request log | Extract from Azuifer, extend |
-| `azuniverse-faults` | Deterministic per-route fault injection (`429`/`500`/`503`, `Retry-After`, latency, reset) | Extract from Azuifer |
-| `azuniverse-seed` | Generic TOML seed loader with product-owned schema and idempotent apply | Extract from Azuifer |
-| `azuniverse-tls` | Local CA under data dir, leaf certs with SANs, PEM/PFX export, `--tls-generate` | New (for Azcipher) |
-| `azuniverse-identity` | Bearer challenge middleware (`off`/`basic`/`jwks`), local token issuer, JWKS, managed-identity endpoint | New (for Azcipher) |
-| `azuniverse-events` | Event Grid + CloudEvents 1.0 envelopes, outbound publisher, retry/backoff, dead-letter | New (for Event Grid) |
-| `azuniverse-discovery` | Local service registry (`endpoints`, ports, connection strings) + `azuniverse env` | New |
-| `azuniverse-testkit` | Shared cassette format, pre-disk sanitisers, structural matchers, SDK & fuzz helpers | Extract from Azuifer, extend |
-| `azuniverse-bench` | Startup, RSS, and 1/8/32-client p50/p99 load harness (including Azurite comparison) | New |
-| `azuniverse-ui` | Feature-gated embedded web UI served under `/ui` on loopback admin port | New |
+| [`azuniverse-clock`](crates/azuniverse-clock) | On `main` | `Clock` trait, `SystemClock`, `TestClock` (`set`, `advance`, `freeze`, `resume`), RFC 3339 / ISO-8601 parsers |
+| [`azuniverse-runtime`](crates/azuniverse-runtime) | On `main` | Shared CLI flags & subcommand skeleton, loopback admin HTTP (`/healthz`, `/readyz`, `/status`, `/metrics`), graceful shutdown, structured logging |
+| [`azuniverse-trace`](crates/azuniverse-trace) | On `main` | Credential `Redactor`, `x-ms-request-id` / `x-ms-client-request-id` / W3C `traceparent`, bounded redacted `RequestLog` |
+| [`azuniverse-faults`](crates/azuniverse-faults) | On `main` | Bounded FIFO fault rules, hit-count expiry, seeded deterministic probability, latency & reset decisions, resumable snapshots |
+| [`azuniverse-seed`](crates/azuniverse-seed) | On `main` | Generic bounded TOML loader, symlink-safe contained payload reader, `SeedApplier` idempotent apply contract |
+| [`azuniverse-store`](crates/azuniverse-store) | On `main` | Guarded SQLite WAL store: exclusive file lock, symlink & newer-schema refusal, dedicated writer thread + N WAL reader pool |
+| `azuniverse-testkit` | In progress | Shared cassette format, pre-disk sanitisers, structural matchers, conformance exporter |
+| `azuniverse-tls` | In progress | Persisted local CA, leaf certs with SANs, PEM/PFX export, `--tls-generate` |
+| `azuniverse-identity` | In progress | Bearer challenge (`off`/`basic`/`jwks`), local token issuer, JWKS, App Service managed-identity endpoint, optional RBAC |
+| `azuniverse-events` | Planned (`v0.4.0`) | Event Grid + CloudEvents 1.0 envelopes, outbound publisher, retry/backoff, dead-letter |
+| `azuniverse-discovery` | Planned (`v0.3.0`) | Local service registry (`endpoints`, ports, connection strings) + `azuniverse env` |
+| `azuniverse-bench` | Planned (`v0.2.0`) | Startup, RSS, and 1/8/32-client p50/p99 load harness (including Azurite comparison) |
+| `azuniverse-ui` | Planned (`v0.3.0`) | Feature-gated embedded web UI served under `/ui` on loopback admin port |
+
+## CI and release pipelines
+
+| Workflow | Trigger | What it verifies |
+| --- | --- | --- |
+| [Repository checks](.github/workflows/ci.yml) | PRs, pushes to `main`, `workflow_dispatch` | Docs/ADR & source-size audits + Python tests on Linux/macOS/Windows; reusable Rust gate (`fmt`, `clippy -D warnings`, `cargo test`, `cargo-deny`); LLVM coverage (`coverage.lcov`) |
+| [Reusable Rust checks](.github/workflows/rust.yml) | `workflow_call` | Workspace `cargo metadata --locked`, `fmt`, `clippy -D warnings`, `cargo test --locked --workspace --all-features` across Linux/macOS/Windows, and `cargo-deny` |
+| [Release](.github/workflows/release.yml) | `v*` tags, manual `workflow_dispatch` preview | Runs repo audits + full Rust gate, packages source archive + dual licenses, generates and verifies the Cargo SPDX 2.3 SBOM against `Cargo.lock`, signs GitHub build provenance, and publishes the GitHub Release (`workflow_dispatch` previews without publishing) |
+| [Nightly quality](.github/workflows/quality.yml) | Daily schedule, `workflow_dispatch` | Scoped `cargo-mutants` mutation testing (0-indexed `--shard 0/1`), rotating across workspace crates |
 
 ## Port registry
 
@@ -81,7 +91,16 @@ See the [platform specification](docs/specs/azuniverse.md) for the full design, 
 
 ## Run checks locally
 
-Current repository checks use Python 3.10+ (stdlib only):
+Rust workspace checks use the [pinned toolchain](rust-toolchain.toml) (Rust `1.100.0`, 2024 edition):
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-features
+cargo deny --all-features --locked check
+```
+
+Repository audits use Python 3.10+ (stdlib only):
 
 ```sh
 uv run scripts/audit-docs.py
@@ -89,18 +108,18 @@ uv run scripts/audit-file-size.py
 uv run scripts/test_audits.py
 ```
 
-See [Contributing](CONTRIBUTING.md#validation) for virtualenv and `pre-commit` instructions, and [AGENTS.md](AGENTS.md#tests-and-completion) for the Cargo workspace merge gates.
+See [Contributing](CONTRIBUTING.md#validation) for virtualenv, `cargo-llvm-cov`, and `pre-commit` instructions.
 
 ## Project docs
 
 | Start here | What you'll find |
 | --- | --- |
 | [Platform specification](docs/specs/azuniverse.md) | Full `v0.1.0`â€“`v0.4.0` design, crates, identity, storage concurrency, and extraction plan |
-| [Onboarding](ONBOARDING.md) | How the family fits together and where to start |
+| [Onboarding](ONBOARDING.md) | How the workspace is organized and where to start |
 | [Architecture decision records](docs/adr.d/README.md) | Design choices, alternatives, and verification criteria |
 | [Contributing](CONTRIBUTING.md) | Validation commands, DCO sign-off, and extraction PR rules |
 | [Convention adoption](docs/conventions.md) | How Azuniverse adopts and adapts Azuifer's repo conventions |
-| [Releases](docs/releases.md) | Planned crate publishing, native archives, SBOM/provenance, GHCR, and Homebrew |
+| [Releases](docs/releases.md) | Release preview, tagging, SPDX SBOM, checksums, and provenance verification |
 | [Changelog](CHANGELOG.md) | Release history and unreleased changes |
 | [Code of conduct](CODE_OF_CONDUCT.md) | Community standards and private reporting |
 | [Security policy](SECURITY.md) | How to report a security issue privately |

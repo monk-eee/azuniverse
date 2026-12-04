@@ -5,10 +5,11 @@
 
 Read the [specification](docs/specs/azuniverse.md),
 [ADR index](docs/adr.d/README.md) and [convention adoption record](docs/conventions.md).
-The repository has documentation, tooling and one platform crate,
-[`azuniverse-clock`](crates/azuniverse-clock), which no product consumes yet.
-A proposed interface, roadmap item or green documentation
-check is not evidence that a crate or host feature works.
+The workspace currently contains six platform crates on `main`
+(`azuniverse-clock`, `azuniverse-runtime`, `azuniverse-seed`,
+`azuniverse-trace`, `azuniverse-store`, and `azuniverse-faults`); no product
+consumes them yet. A proposed interface, roadmap item, or green docs check is
+not evidence that an unbuilt crate or downstream integration works.
 
 ## Before writing
 
@@ -98,11 +99,13 @@ cargo deny --all-features --locked check
 ```
 
 [Repository CI](.github/workflows/ci.yml) runs these checks through the
-[reusable workflow](.github/workflows/rust.yml) on every PR and push to `main`.
-Do not report unrun checks as
-passed. The [adoption record](docs/conventions.md#pending-before-platform-code-or-release)
-lists the remaining gates, including downstream testing, MSRV, fuzzing,
-mutation, coverage and release verification.
+[reusable workflow](.github/workflows/rust.yml) plus LLVM coverage on every PR
+and push to `main`. [Nightly quality](.github/workflows/quality.yml) runs
+scoped `cargo-mutants` (`--shard 0/1`), and [Release](.github/workflows/release.yml)
+verifies and packages tagged releases with SPDX SBOM, `SHA256SUMS`, and signed
+build provenance. Do not report unrun checks as passed. See the
+[adoption record](docs/conventions.md#still-ahead) for downstream and
+crates.io publishing gates.
 
 ## Governance and Git hygiene
 

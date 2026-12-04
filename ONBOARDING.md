@@ -2,57 +2,49 @@
 
 ## First-day mental model
 
-This repository is the intended shared foundation beneath the `az*` emulator
-family, not another emulator. Azuifer owns Storage behavior; Azcipher owns
-Key Vault behavior. Each product must remain a standalone binary even when
-Azuniverse eventually offers an optional host.
+Azuniverse is the shared Rust platform beneath the `az*` emulator family, not an
+emulator itself. Azuifer owns Azure Storage semantics; Azcipher owns Key Vault.
+Each product stays independently runnable as a single binary even once
+Azuniverse adds its optional host.
 
-**Today there is no platform runtime to start.** This checkout contains the
-specification, repository rules, audit scripts, CI definitions, artwork and a
-Cargo workspace with one library crate, [`azuniverse-clock`](crates/azuniverse-clock).
-No product consumes it yet, and the other planned crates do not exist.
-Read [README](README.md#status) before interpreting the architecture artwork
-or roadmap as a support claim.
+The Cargo workspace currently contains six platform library crates on `main`:
+[`azuniverse-clock`](crates/azuniverse-clock),
+[`azuniverse-runtime`](crates/azuniverse-runtime),
+[`azuniverse-seed`](crates/azuniverse-seed),
+[`azuniverse-trace`](crates/azuniverse-trace),
+[`azuniverse-store`](crates/azuniverse-store), and
+[`azuniverse-faults`](crates/azuniverse-faults). No product consumes them yet,
+and the optional `azuniverse` host binary is planned for `v0.3.0`. Check
+[README](README.md#status) for the current crate matrix.
 
 ## Read in this order
 
-1. [README](README.md): scope, family and current status.
-2. [Specification](docs/specs/azuniverse.md): intended contracts and phased delivery.
-3. [Convention adoption record](docs/conventions.md): which Azuifer practices
-   are active and which need actual platform code.
-4. [ADR index](docs/adr.d/README.md): decisions, review status and verification criteria.
-5. [Contributing](CONTRIBUTING.md#validation): isolated local setup and runnable checks.
-6. [AGENTS.md](AGENTS.md): engineering and safety constraints for people and agents.
+1. [README](README.md): scope, crate status, pipelines, and local checks.
+2. [Specification](docs/specs/azuniverse.md): target contracts, port registry, and roadmap.
+3. [ADR index](docs/adr.d/README.md): accepted and proposed design decisions with verification criteria.
+4. [Contributing](CONTRIBUTING.md#validation): Rust and Python validation commands.
+5. [AGENTS.md](AGENTS.md): engineering, safety, and multi-agent rules.
 
-## Where to start
+## Where the code lives
 
-| Area | Source |
+| Area | Where to look |
 | --- | --- |
-| Target architecture and extraction sequence | [Platform specification](docs/specs/azuniverse.md) |
-| Architecture rationale | [Decision records](docs/adr.d/README.md) |
-| Local Markdown and ADR validation | [Docs audit](scripts/audit-docs.py) |
-| Source-size watch band and ceiling | [File-size audit](scripts/audit-file-size.py) |
-| Audit regressions | [Script tests](scripts/test_audits.py) |
-| Clock crate and its tests | [azuniverse-clock](crates/azuniverse-clock), [ADR-0003](docs/adr.d/0003-workspace-and-clock-crate.md) |
-| Current cross-platform checks | [Repository CI](.github/workflows/ci.yml) |
-| Cargo fmt/clippy/test/deny gate, called from repository CI | [Reusable Rust workflow](.github/workflows/rust.yml) |
-| Release prerequisites, not installation instructions | [Release plan](docs/releases.md) |
+| Workspace manifest, lints & MSRV | [Cargo.toml](Cargo.toml), [rust-toolchain.toml](rust-toolchain.toml), [deny.toml](deny.toml) |
+| Clock & ISO-8601 parsing | [crates/azuniverse-clock](crates/azuniverse-clock), [ADR-0003](docs/adr.d/0003-workspace-and-clock-crate.md) |
+| CLI skeleton, admin HTTP, shutdown & logging | [crates/azuniverse-runtime](crates/azuniverse-runtime), [ADR-0004](docs/adr.d/0004-runtime-crate.md) |
+| Bounded TOML seed loader & idempotent apply | [crates/azuniverse-seed](crates/azuniverse-seed), [ADR-0005](docs/adr.d/0005-seed-crate.md) |
+| Credential redaction, correlation & request log | [crates/azuniverse-trace](crates/azuniverse-trace) |
+| Guarded SQLite WAL writer & reader pool | [crates/azuniverse-store](crates/azuniverse-store), [ADR-0006](docs/adr.d/0006-store-crate.md) |
+| Deterministic FIFO & seeded fault rules | [crates/azuniverse-faults](crates/azuniverse-faults) |
+| Docs/ADR & source-size audits | [audit-docs.py](scripts/audit-docs.py), [audit-file-size.py](scripts/audit-file-size.py), [test_audits.py](scripts/test_audits.py) |
+| CI, coverage, release & nightly quality | [ci.yml](.github/workflows/ci.yml), [rust.yml](.github/workflows/rust.yml), [release.yml](.github/workflows/release.yml), [quality.yml](.github/workflows/quality.yml) |
 
-The audit tools and the Cargo workspace's tests are the only executable
-entry points at this stage. They need no Azure credentials, cloud services or
-private feeds. Follow [Contributing](CONTRIBUTING.md#validation) to run them;
-there is no deployment environment, running admin endpoint or published
-package to configure.
+All checks run offline with no Azure credentials or private feeds.
 
 ## First contribution
 
-Review a proposed ADR against the specification, fix a documentation gap, or
-add a regression for an audit behavior. For platform work, first identify the
-working Azuifer implementation and the behavior-preservation evidence required
-by [the extraction plan](docs/specs/azuniverse.md#12-azuifer-extraction-plan).
-Do not create all planned crates as empty scaffolding.
-
-The reference material is the public
-[Azuifer repository](https://github.com/monk-eee/azuifer) at the revision
-recorded in [the adoption record](docs/conventions.md). Enterprise wikis,
-tenant access and private organizational knowledge are not prerequisites.
+Run the [local validation commands](CONTRIBUTING.md#validation) first. Pick an
+open crate or ADR, check the working reference implementation in
+[Azuifer](https://github.com/monk-eee/azuifer), and follow
+[the extraction plan](docs/specs/azuniverse.md#12-azuifer-extraction-plan).
+Keep platform crates completely free of Azure service semantics.

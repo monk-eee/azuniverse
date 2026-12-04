@@ -67,11 +67,14 @@ cargo test --locked --workspace --all-features
 cargo deny --all-features --locked check
 ```
 
-[CI](.github/workflows/ci.yml) runs the first three on all three platforms and
-`cargo deny` on Linux through the [reusable Rust workflow](.github/workflows/rust.yml).
-The [adoption record](docs/conventions.md#pending-before-platform-code-or-release)
-lists the downstream, MSRV, fuzzing, mutation and coverage gates still pending.
-Documentation-only changes do not need a Rust installation.
+[CI](.github/workflows/ci.yml) runs formatting, Clippy, and tests on Linux,
+macOS, and Windows plus `cargo-deny` and LLVM coverage (`coverage.lcov`) on
+Linux through the [reusable Rust workflow](.github/workflows/rust.yml). Run
+`cargo llvm-cov --workspace --all-features --locked` locally to inspect
+coverage. [Nightly quality](.github/workflows/quality.yml) runs scoped
+`cargo-mutants` (`--shard 0/1`), and [Release](.github/workflows/release.yml)
+verifies and packages release bundles. Documentation-only changes do not need a
+Rust installation.
 
 ## Extraction review
 

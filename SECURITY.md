@@ -2,32 +2,35 @@
 
 ## Private reporting
 
-Report suspected vulnerabilities through
-[GitHub private vulnerability reporting](https://github.com/monk-eee/azuniverse/security/advisories/new).
-The repository owner must enable this channel before inviting public reports.
-If the form is unavailable, do not disclose the issue publicly; request a
-private reporting channel from the maintainer without including vulnerability
-details. No response-time or support SLA is promised.
+Use [GitHub's private vulnerability reporting form](https://github.com/monk-eee/azuniverse/security/advisories/new)
+for suspected vulnerabilities in Azuniverse. Do not disclose a security issue in
+a public issue or pull request.
 
-Include the affected revision, impact and a minimal synthetic reproduction.
-Remove tokens, account keys, SAS signatures, secret values, private keys,
-real account names and identifying data from attachments.
+Include the affected crate or revision, the observed impact, and a minimal
+synthetic reproduction. Remove tokens, account keys, SAS signatures, secret
+values, private keys, real account names, and identifying data from attachments.
 
 ## Scope and support
 
-This checkout has no published platform releases or running host. Planned
-components are for local development and testing, not exposure to untrusted
-networks or production authentication. Product vulnerabilities belong with
-the relevant product maintainers.
+Azuniverse crates and planned local services are for local development and
+testing, not exposure to untrusted networks or production authentication. Report
+product-specific vulnerabilities to the relevant product maintainers.
 
-## Requirements for future components
+## Security invariants
 
-- Bind listeners to loopback unless explicitly configured otherwise.
-- Keep faults, remote UI access, outbound service integrations and destructive
-  operations opt-in. Do not change host networking or trust stores implicitly.
-- Sanitize recordings before disk writes, and never log raw tokens or keys.
-- Bound resource use and reject invalid configuration with explicit errors.
-- Do not use real cloud credentials in ordinary tests.
+- Bind listeners to loopback (`127.0.0.1`) by default; non-loopback binds,
+  faults, remote UI access, outbound integrations, and destructive operations
+  require explicit opt-in.
+- Sanitize recordings and logs before writing: never emit raw bearer tokens,
+  account keys, SAS signatures, or private keys.
+- Refuse symlinks and path traversal in seed and storage directories.
+- Bound request bodies, buffers, channels, and file reads; never use `unsafe`
+  Rust.
 
-The [release plan](docs/releases.md) lists future checksum, SBOM and provenance
-requirements. None is a claim that signed or verified release artifacts exist.
+## Release verification
+
+The [release workflow](.github/workflows/release.yml) checks that the SPDX 2.3
+SBOM covers every registry package and version pinned in `Cargo.lock` before
+creating `SHA256SUMS` and signing GitHub build provenance. See the
+[release guide](docs/releases.md) for verification commands. GitHub attestations
+are not operating-system code signatures.
