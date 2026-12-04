@@ -24,4 +24,5 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0003: Introduce the Cargo workspace and extract the clock crate](0003-workspace-and-clock-crate.md) | Accepted |
 | [ADR-0004: Extract the shared runtime crate](0004-runtime-crate.md) | Accepted |
 | [ADR-0005: Extract the seed loading and payload crate](0005-seed-crate.md) | Accepted |
-| [ADR-0006: Extract guarded SQLite storage and add a writer thread with a WAL reader pool](0006-store-crate.md) | Proposed |
+| [ADR-0006: Extract guarded SQLite storage and add a writer thread with a WAL reader pool](0006-store-crate.md) | Accepted |
+| [ADR-0007: Extract bearer validation and add a local issuer for the identity crate](0007-identity-crate.md) | Proposed |

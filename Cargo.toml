@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/azuniverse-clock",
     "crates/azuniverse-faults",
+    "crates/azuniverse-identity",
     "crates/azuniverse-runtime",
     "crates/azuniverse-seed",
     "crates/azuniverse-store",
