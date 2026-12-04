@@ -27,7 +27,9 @@
 //!
 //! Guards, schema checks and connection settings are extracted from Azuifer's
 //! `sqlite.rs`, `store/guard.rs` and `store/schema.rs` (`MIT OR Apache-2.0`);
-//! the writer thread and reader pool are new.
+//! the writer thread and reader pool are new. Blocking handoff goes through
+//! Microsoft Oxidizer's `anyspawn::Spawner` (Azuifer v0.4.0, ADR-0078), so a
+//! product can pass its own spawner to [`Store::open_with`].
 
 mod error;
 mod guard;
@@ -38,6 +40,6 @@ mod store;
 pub use error::StoreError;
 pub use guard::{require_database, require_directory, require_file_if_present};
 pub use open::{DiskLayout, Synchronous, inspect};
-pub use rusqlite;
 pub use schema::{Migration, Schema, user_version};
 pub use store::{Location, Store, StoreOptions};
+pub use {anyspawn, rusqlite};

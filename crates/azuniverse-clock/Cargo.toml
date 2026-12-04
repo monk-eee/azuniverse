@@ -10,5 +10,15 @@ readme.workspace = true
 keywords = ["clock", "time", "testing", "emulator"]
 categories = ["date-and-time", "development-tools::testing"]
 
+[features]
+# Exposes tick's ClockControl-backed constructors to downstream tests.
+test-util = ["tick/test-util"]
+
+[dependencies]
+tick.workspace = true
+
+[dev-dependencies]
+tick = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

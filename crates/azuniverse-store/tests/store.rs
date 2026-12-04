@@ -4,7 +4,9 @@ use std::error::Error;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::pin::pin;
-use std::task::{Context, Poll, Waker};
+use std::task::Poll;
+
+use future_assert::{FutureTestExt as _, poll_once};
 
 use azuniverse_store::rusqlite::{self, Transaction};
 use azuniverse_store::{
@@ -289,10 +291,6 @@ async fn thirty_two_mixed_tasks_in_memory_never_see_lock_errors() -> TestResult 
     stress(Location::Memory).await
 }
 
-fn poll_once<F: Future>(future: std::pin::Pin<&mut F>) -> Poll<F::Output> {
-    future.poll(&mut Context::from_waker(Waker::noop()))
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_full_queue_holds_callers_back_and_close_drains_it() -> TestResult {
     let store = Store::open(Location::Memory, SCHEMA, options(2, 1)).await?;
@@ -337,7 +335,7 @@ async fn a_full_queue_holds_callers_back_and_close_drains_it() -> TestResult {
     // waiting for queue space.
     let mut held = pin!(insert(&store, 0, 2));
     for _ in 0..1_000 {
-        if let Poll::Ready(result) = poll_once(held.as_mut()) {
+        if let Poll::Ready(result) = poll_once(&mut held) {
             return Err(format!("write was not held back: {result:?}").into());
         }
         assert_eq!(store.available_write_slots(), 0);
@@ -407,6 +405,37 @@ async fn panicking_operations_are_errors_and_the_store_keeps_working() -> TestRe
             "every reader is still pooled"
         );
     }
+    store.close().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closed_stores_refuse_work_on_the_first_poll() -> TestResult {
+    let store = Store::open(Location::Memory, SCHEMA, options(2, 4)).await?;
+    let handle = store.clone();
+    store.close().await?;
+    let write = handle
+        .write(|tx: &Transaction<'_>| {
+            tx.execute("INSERT INTO items (task, step) VALUES (1, 1)", [])
+        })
+        .unwrap_ready();
+    assert!(matches!(write, Err(StoreError::Closed)), "{write:?}");
+    let read = handle
+        .read(|tx: &Transaction<'_>| tx.query_row("SELECT 1", [], |row| row.get::<_, i64>(0)))
+        .unwrap_ready();
+    assert!(matches!(read, Err(StoreError::Closed)), "{read:?}");
+    assert_eq!(handle.available_write_slots(), 0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_supplied_spawner_serves_open_reads_and_close() -> TestResult {
+    let spawner = azuniverse_store::anyspawn::Spawner::new_tokio(tokio::runtime::Handle::current());
+    let store = Store::open_with(Location::Memory, SCHEMA, options(2, 4), spawner).await?;
+    insert(&store, 3, 0).await?;
+    assert_eq!(count(&store, Some(3)).await?, 1);
+    insert(&store, 3, 1).await?;
+    assert_eq!(count(&store, Some(3)).await?, 2);
     store.close().await?;
     Ok(())
 }

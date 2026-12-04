@@ -25,4 +25,5 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0004: Extract the shared runtime crate](0004-runtime-crate.md) | Accepted |
 | [ADR-0005: Extract the seed loading and payload crate](0005-seed-crate.md) | Accepted |
 | [ADR-0006: Extract guarded SQLite storage and add a writer thread with a WAL reader pool](0006-store-crate.md) | Accepted |
-| [ADR-0007: Extract bearer validation and add a local issuer for the identity crate](0007-identity-crate.md) | Proposed |
+| [ADR-0007: Extract bearer validation and add a local issuer for the identity crate](0007-identity-crate.md) | Accepted |
+| [ADR-0008: Adopt the Microsoft Oxidizer platform stack verified by Azuifer v0.4.0](0008-adopt-microsoft-oxidizer-platform.md) | Proposed |
