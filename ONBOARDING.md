@@ -7,13 +7,17 @@ emulator itself. Azuifer owns Azure Storage semantics; Azcipher owns Key Vault.
 Each product stays independently runnable as a single binary even once
 Azuniverse adds its optional host.
 
-The Cargo workspace currently contains six platform library crates on `main`:
+The Cargo workspace currently contains ten platform library crates on `main`:
 [`azuniverse-clock`](crates/azuniverse-clock),
 [`azuniverse-runtime`](crates/azuniverse-runtime),
 [`azuniverse-seed`](crates/azuniverse-seed),
 [`azuniverse-trace`](crates/azuniverse-trace),
-[`azuniverse-store`](crates/azuniverse-store), and
-[`azuniverse-faults`](crates/azuniverse-faults). No product consumes them yet,
+[`azuniverse-store`](crates/azuniverse-store),
+[`azuniverse-faults`](crates/azuniverse-faults),
+[`azuniverse-testkit`](crates/azuniverse-testkit),
+[`azuniverse-http`](crates/azuniverse-http),
+[`azuniverse-identity`](crates/azuniverse-identity), and
+[`azuniverse-tls`](crates/azuniverse-tls). No product consumes them yet,
 and the optional `azuniverse` host binary is planned for `v0.3.0`. Check
 [README](README.md#status) for the current crate matrix.
 
@@ -36,6 +40,10 @@ and the optional `azuniverse` host binary is planned for `v0.3.0`. Check
 | Credential redaction, correlation & request log | [crates/azuniverse-trace](crates/azuniverse-trace) |
 | Guarded SQLite WAL writer & reader pool | [crates/azuniverse-store](crates/azuniverse-store), [ADR-0006](docs/adr.d/0006-store-crate.md) |
 | Deterministic FIFO & seeded fault rules | [crates/azuniverse-faults](crates/azuniverse-faults) |
+| Cassettes, replay comparison & conformance evidence | [crates/azuniverse-testkit](crates/azuniverse-testkit) |
+| Ring-only outbound HTTP & bounded GETs | [crates/azuniverse-http](crates/azuniverse-http), [ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md) |
+| Bearer validation, remote JWKS & local issuer | [crates/azuniverse-identity](crates/azuniverse-identity), [ADR-0007](docs/adr.d/0007-identity-crate.md) |
+| Local CA & TLS identity loading | [crates/azuniverse-tls](crates/azuniverse-tls) |
 | Docs/ADR & source-size audits | [audit-docs.py](scripts/audit-docs.py), [audit-file-size.py](scripts/audit-file-size.py), [test_audits.py](scripts/test_audits.py) |
 | CI, coverage, release & nightly quality | [ci.yml](.github/workflows/ci.yml), [rust.yml](.github/workflows/rust.yml), [release.yml](.github/workflows/release.yml), [quality.yml](.github/workflows/quality.yml) |
 

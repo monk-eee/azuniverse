@@ -16,7 +16,7 @@ Azuniverse is **not** an emulator and **not** a monorepo. It contains zero Azure
 
 ## Status
 
-**Active build-out (targeting Azuifer `v0.4.0` + Microsoft Oxidizer platform).** Six platform crates are on `main` ([`azuniverse-clock`](crates/azuniverse-clock), [`azuniverse-runtime`](crates/azuniverse-runtime), [`azuniverse-seed`](crates/azuniverse-seed), [`azuniverse-trace`](crates/azuniverse-trace), [`azuniverse-store`](crates/azuniverse-store), and [`azuniverse-faults`](crates/azuniverse-faults)), with `azuniverse-testkit`, `azuniverse-identity`, `azuniverse-tls`, and full Microsoft Oxidizer (`arty`, `anyspawn`, `tick`, `data_privacy`, `observed`, `rallocator`, `fetch`, `seatbelt`, `uniflight`, `ohno`, `fundle`) alignment in flight. No product consumes the crates or publishes a release tag yet.
+**Active build-out (targeting Azuifer `v0.4.0` + Microsoft Oxidizer platform).** Ten platform crates are on `main`: [`azuniverse-clock`](crates/azuniverse-clock), [`azuniverse-runtime`](crates/azuniverse-runtime), [`azuniverse-seed`](crates/azuniverse-seed), [`azuniverse-trace`](crates/azuniverse-trace), [`azuniverse-store`](crates/azuniverse-store), [`azuniverse-faults`](crates/azuniverse-faults), [`azuniverse-testkit`](crates/azuniverse-testkit), [`azuniverse-http`](crates/azuniverse-http), [`azuniverse-identity`](crates/azuniverse-identity) and [`azuniverse-tls`](crates/azuniverse-tls), built on the Microsoft Oxidizer stack Azuifer `v0.4.0` verified ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)). `azuniverse-bench`, `azuniverse-discovery`, `azuniverse-events`, `azuniverse-ui` and the `azuniverse` host binary are not yet on `main`. No product consumes the crates yet, and no release tag has been published.
 
 ## Architecture
 
@@ -49,9 +49,10 @@ Cross-product calls always use the real Azure HTTP protocols and Bearer tokens â
 | [`azuniverse-faults`](crates/azuniverse-faults) | On `main` | Bounded FIFO fault rules, hit-count expiry, seeded deterministic probability, latency & reset decisions, resumable snapshots |
 | [`azuniverse-seed`](crates/azuniverse-seed) | On `main` | Generic bounded TOML loader, symlink-safe contained payload reader, `SeedApplier` idempotent apply contract |
 | [`azuniverse-store`](crates/azuniverse-store) | On `main` | Guarded SQLite WAL store: exclusive file lock, symlink & newer-schema refusal, dedicated writer thread + N WAL reader pool |
-| `azuniverse-testkit` | In progress | Shared cassette format, pre-disk sanitisers, structural matchers, conformance exporter |
-| `azuniverse-tls` | In progress | Persisted local CA, leaf certs with SANs, PEM/PFX export, `--tls-generate` |
-| `azuniverse-identity` | In progress | Bearer challenge (`off`/`basic`/`jwks`), local token issuer, JWKS, App Service managed-identity endpoint, optional RBAC |
+| [`azuniverse-testkit`](crates/azuniverse-testkit) | On `main` | Sanitized cassette recording, structural replay comparison, scoped conformance evidence |
+| [`azuniverse-http`](crates/azuniverse-http) | On `main` | Ring-only outbound HTTP (`fetch`), bounded `GetPolicy` retries/timeouts/body cap, coalesced `Refresh` |
+| [`azuniverse-identity`](crates/azuniverse-identity) | On `main` | Bearer challenge, `off`/`basic`/`jwks` validation, remote JWKS over `azuniverse-http`, local ES256 issuer, experimental managed-identity endpoint, optional RBAC |
+| [`azuniverse-tls`](crates/azuniverse-tls) | On `main` | Local development CA and rustls server identity loading (PEM/PFX) |
 | `azuniverse-events` | Planned (`v0.4.0`) | Event Grid + CloudEvents 1.0 envelopes, outbound publisher, retry/backoff, dead-letter |
 | `azuniverse-discovery` | Planned (`v0.3.0`) | Local service registry (`endpoints`, ports, connection strings) + `azuniverse env` |
 | `azuniverse-bench` | Planned (`v0.2.0`) | Startup, RSS, and 1/8/32-client p50/p99 load harness (including Azurite comparison) |

@@ -47,9 +47,9 @@ keeping Azure service semantics out of the platform core.
 
 ## Still ahead
 
-1. **Remaining crates:** `azuniverse-testkit`, `azuniverse-tls`,
-   `azuniverse-identity`, `azuniverse-bench`, `azuniverse-discovery`,
-   `azuniverse-ui`, `azuniverse-events`, and the optional `azuniverse` host binary.
+1. **Remaining crates:** `azuniverse-bench`, `azuniverse-discovery`,
+   `azuniverse-ui`, `azuniverse-events`, and the optional `azuniverse` host
+   binary. The ten crates on `main` are not yet consumed by any product.
 2. **Downstream product checks:** Run real Azuifer and Azcipher builds/tests
    against platform PRs once those products adopt their first pinned crates.
 3. **crates.io & host binary publishing:** Add `release-plz` crate publishing,
