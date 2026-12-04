@@ -5,10 +5,10 @@ a patch release never does.
 
 ## Unreleased
 
-All 15 workspace packages below are on `main`: fourteen libraries and the
-optional `azuniverse` host binary. Azuifer and Azcipher do not yet consume the
-libraries or register with the host. Azuniverse has no release tag or
-crates.io publication.
+All 15 workspace packages below are on `main` and published at `0.1.0` on
+crates.io (`monk-eee`): fourteen libraries and the optional `azuniverse` host
+binary. Azuifer and Azcipher do not yet consume the libraries or register with
+the host, and no GitHub `v0.1.0` release tag has been pushed yet.
 
 ### Platform packages
 - `azuniverse-clock`: `Clock` trait, `SystemClock`, `TestClock` (`set`, `advance`, `freeze`, `resume`, `reset`), Unix-millisecond conversions, and RFC 3339 / ISO-8601 duration parsers ([ADR-0003](docs/adr.d/0003-workspace-and-clock-crate.md)).
@@ -32,6 +32,6 @@ crates.io publication.
 - Cross-platform `Repository checks` workflow (docs, source-size and package audits plus their tests), reusable 3-OS `Rust checks` + `cargo-deny`, and LLVM coverage (`coverage.lcov`).
 - The package audit checks that all fifteen workspace packages have a package-local README and both license texts.
 - `Release` workflow (`v*` tags + manual `workflow_dispatch` preview) with Cargo SPDX 2.3 SBOM verification against `Cargo.lock`, `SHA256SUMS`, and signed GitHub build provenance.
-- Documented [crates.io bootstrap order, package checks, and credential setup](docs/releases.md#cratesio-first-release); no registry upload workflow is enabled.
+- Manual `Publish crates` workflow (`publish-crates.yml`, `dry_run: true` default) supporting GitHub OIDC Trusted Publishing and 3-stage topological publishing; documented in [crates.io publishing](docs/releases.md#cratesio-publishing). All 15 workspace packages are published at `0.1.0` on crates.io.
 - `Nightly quality` workflow running scoped `cargo-mutants` with the fixed 0-indexed `--shard 0/1` flag.
 - Contributor rules, ADR index, dual `MIT OR Apache-2.0` licensing, Dependabot, and multi-agent governor extension.

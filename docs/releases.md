@@ -31,14 +31,14 @@ gh attestation verify azuniverse-<version>-src.tar.gz --repo monk-eee/azuniverse
 
 GitHub build-provenance attestations are not operating-system code signatures.
 
-## crates.io first release
+## crates.io publishing
 
-The GitHub workflow above does not upload to crates.io. Azuniverse has no
-release tag or crates.io publication. The order below covers all 15 workspace
-packages at their initial `0.1.0` version: fourteen libraries and the optional
-host binary. Before approving a release, confirm the manifest, dependency
-graph, crate ownership/name availability, version pins and changelog at the
-selected commit.
+The GitHub workflow above does not upload to crates.io. All 15 workspace
+packages are published at `0.1.0` on [crates.io](https://crates.io/users/monk-eee)
+(fourteen libraries and the optional host binary); no GitHub `v0.1.0` release
+tag has been pushed yet. The stage order below applies to every workspace
+release. Before approving a release, confirm the manifest, dependency graph,
+version pins and changelog at the selected commit.
 
 | Stage | Publish in this order | Workspace dependencies |
 | --- | --- | --- |
