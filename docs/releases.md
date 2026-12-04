@@ -77,29 +77,37 @@ around missing registry versions.
 
 ### Authenticate and publish
 
-- **Bootstrap with the `monk-eee` account.** For the first version of each
-  crate, create a short-lived [scoped API token](https://crates.io/settings/tokens/new)
-  with **Publish new crates** and only the intended crate names. Inject it as
-  `CARGO_REGISTRY_TOKEN` from a secret manager or protected environment; never
-  put it in a command argument, file, log, or commit. After explicit release
-  approval, repeat the successful dry-run command without `--dry-run`, one
-  crate at a time. Verify each version in the registry before advancing or
-  resuming after a failed upload; registry uploads cannot be overwritten.
-  Remove the environment variable and revoke the bootstrap token afterward.
-- **Use [Trusted Publishing](https://crates.io/docs/trusted-publishing) for
-  subsequent versions.** Once each crate exists, register `monk-eee/azuniverse`
-  and the exact GitHub Actions workflow filename on its crates.io settings
-  page. Set the same protected GitHub environment in the registry and job.
-  Give only the publish job `id-token: write` and use the official
-  `rust-lang/crates-io-auth-action` to exchange OIDC for a short-lived token,
-  scoped to `CARGO_REGISTRY_TOKEN` on the publish step. Run only on an
-  approved release ref, never on a pull request. If Trusted Publishing is
-  not enforced and an API token is needed for an existing crate, use
-  **Publish updates** scoped to those crate names instead of a bootstrap token.
+Manual workflow [Publish crates](../.github/workflows/publish-crates.yml) runs
+the repository audits and 3-OS Rust checks first, then executes Stages 1 → 2 → 3
+inside the protected GitHub `release` environment (`dry_run: true` by default).
 
-No registry upload workflow is enabled. Keep GitHub Releases in `release.yml`
-when adopting `release-plz`; the registry publisher must not create a second
-GitHub Release for the same tag.
+- **Bootstrap `0.1.0` with the `monk-eee` account (one-time API token).**
+  crates.io requires a crate to exist before Trusted Publishing can be
+  configured. For the initial `0.1.0` publish, create a short-lived
+  [scoped API token](https://crates.io/settings/tokens/new) with
+  **Publish new crates** limited to the 15 `azuniverse*` names. Store it
+  temporarily as `CARGO_REGISTRY_TOKEN` in the GitHub `release` environment (or
+  inject it locally in your shell; never put it in a command argument, file,
+  log, chat, or commit), then run **Publish crates** with
+  `auth_mode: bootstrap_token` and `dry_run: false`. Immediately delete
+  `CARGO_REGISTRY_TOKEN` from GitHub and revoke the bootstrap token on crates.io
+  once `0.1.0` is live.
+- **Use [Trusted Publishing](https://crates.io/docs/trusted-publishing) (GitHub
+  OIDC) for all subsequent versions.** Once each crate exists, open its
+  crates.io **Settings → Trusted Publishing** page and register:
+  - Repository owner: `monk-eee`
+  - Repository name: `azuniverse`
+  - Workflow filename: `publish-crates.yml`
+  - Environment: `release`
+  Then enable **Enforce Trusted Publishing** to disable API tokens permanently.
+  Future releases run **Publish crates** with `auth_mode: oidc` and
+  `dry_run: false`; only the `publish` job holds `id-token: write`, and
+  `rust-lang/crates-io-auth-action` exchanges OIDC for a 30-minute token that is
+  automatically revoked on job completion.
+
+Keep GitHub Releases in [release.yml](../.github/workflows/release.yml) when
+adopting `release-plz`; the registry publisher must not create a second GitHub
+Release for the same tag.
 
 ## Next distribution phases
 
