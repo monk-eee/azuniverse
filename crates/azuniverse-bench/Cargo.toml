@@ -1,13 +1,11 @@
 [package]
 name = "azuniverse-bench"
-version = "0.2.0"
-edition = "2024"
-rust-version = "1.100"
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/monk-eee/azuniverse"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Bounded async load measurement and benchmark comparisons"
-
-[workspace]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -21,9 +19,5 @@ sysinfo = { version = "0.38", default-features = false, features = ["system"] }
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "test-util"] }
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
+[lints]
+workspace = true

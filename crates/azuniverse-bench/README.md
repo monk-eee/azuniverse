@@ -1,6 +1,6 @@
 # Azuniverse benchmark harness
 
-This standalone crate runs caller-supplied async workloads on Tokio. It does
+This workspace crate runs caller-supplied async workloads on Tokio. It does
 not start servers, infer readiness, choose endpoints, or send network traffic
 on its own. Use a multi-thread Tokio runtime when the benchmark requires OS
 thread parallelism.
