@@ -1,0 +1,19 @@
+[package]
+name = "azuniverse-discovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Local service announcements and SDK environment export"
+
+[dependencies]
+http = "1"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+dotenvy = "0.15"
+serde_json = "1"
+
+[lints]
+workspace = true

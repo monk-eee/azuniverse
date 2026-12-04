@@ -1,0 +1,206 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::RwLock,
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{DiscoveryError, Secret, endpoint_port, validate_value};
+
+const MAX_PRODUCTS: usize = 64;
+const MAX_ENTRIES: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndpointEntry {
+    pub name: String,
+    pub url: String,
+    pub port: u16,
+}
+
+/// Private input for registration. Deliberately does not implement `Serialize`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionStringEntry {
+    pub env: String,
+    value: Secret,
+}
+
+impl ConnectionStringEntry {
+    pub fn new(env: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            env: env.into(),
+            value: Secret(value.into()),
+        }
+    }
+}
+
+/// JSON registration input. Validate through `ServiceRegistry::register`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceAnnouncement {
+    pub name: String,
+    pub admin_url: String,
+    #[serde(default)]
+    pub endpoints: Vec<EndpointEntry>,
+    #[serde(default)]
+    pub connection_strings: Vec<ConnectionStringEntry>,
+}
+
+/// Public metadata only. Connection-string values never enter this type.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ServiceSnapshot {
+    pub name: String,
+    pub admin_url: String,
+    pub endpoints: Vec<EndpointEntry>,
+    pub connection_string_env: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ServicesSnapshot {
+    pub services: Vec<ServiceSnapshot>,
+}
+
+#[derive(Default)]
+pub struct ServiceRegistry {
+    services: RwLock<BTreeMap<String, ServiceAnnouncement>>,
+}
+
+impl ServiceRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Validates and atomically inserts or replaces one announcement. Returns whether it
+    /// replaced another. No different service may claim the same environment variable.
+    pub fn register(&self, mut announcement: ServiceAnnouncement) -> Result<bool, DiscoveryError> {
+        let env = validate(&announcement)?;
+        announcement
+            .endpoints
+            .sort_unstable_by(|a, b| a.name.cmp(&b.name));
+        announcement
+            .connection_strings
+            .sort_unstable_by(|a, b| a.env.cmp(&b.env));
+        let mut services = self
+            .services
+            .write()
+            .map_err(|_| DiscoveryError::RegistryPoisoned)?;
+        if services.len() >= MAX_PRODUCTS && !services.contains_key(&announcement.name) {
+            return Err(DiscoveryError::Capacity);
+        }
+        if services
+            .values()
+            .filter(|other| other.name != announcement.name)
+            .any(|other| {
+                other
+                    .connection_strings
+                    .iter()
+                    .any(|entry| env.contains(entry.env.as_str()))
+            })
+        {
+            return Err(DiscoveryError::DuplicateEnvironment);
+        }
+        Ok(services
+            .insert(announcement.name.clone(), announcement)
+            .is_some())
+    }
+
+    pub fn deregister(&self, name: &str) -> Result<bool, DiscoveryError> {
+        validate_name(name)?;
+        let mut services = self
+            .services
+            .write()
+            .map_err(|_| DiscoveryError::RegistryPoisoned)?;
+        Ok(services.remove(name).is_some())
+    }
+
+    pub fn snapshot(&self) -> Result<ServicesSnapshot, DiscoveryError> {
+        let services = self
+            .services
+            .read()
+            .map_err(|_| DiscoveryError::RegistryPoisoned)?;
+        Ok(ServicesSnapshot {
+            services: services
+                .values()
+                .map(|announcement| ServiceSnapshot {
+                    name: announcement.name.clone(),
+                    admin_url: announcement.admin_url.clone(),
+                    endpoints: announcement.endpoints.clone(),
+                    connection_string_env: announcement
+                        .connection_strings
+                        .iter()
+                        .map(|entry| entry.env.clone())
+                        .collect(),
+                })
+                .collect(),
+        })
+    }
+
+    pub(crate) fn connection_strings(&self) -> Result<BTreeMap<String, Secret>, DiscoveryError> {
+        let services = self
+            .services
+            .read()
+            .map_err(|_| DiscoveryError::RegistryPoisoned)?;
+        Ok(services
+            .values()
+            .flat_map(|service| {
+                service
+                    .connection_strings
+                    .iter()
+                    .map(|entry| (entry.env.clone(), entry.value.clone()))
+            })
+            .collect())
+    }
+}
+
+fn validate_name(name: &str) -> Result<(), DiscoveryError> {
+    if name.is_empty()
+        || name.len() > 64
+        || !name.as_bytes()[0].is_ascii_lowercase()
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return Err(DiscoveryError::InvalidName);
+    }
+    Ok(())
+}
+
+fn validate(announcement: &ServiceAnnouncement) -> Result<BTreeSet<String>, DiscoveryError> {
+    validate_name(&announcement.name)?;
+    endpoint_port(&announcement.admin_url)?;
+    if announcement.endpoints.len() > MAX_ENTRIES
+        || announcement.connection_strings.len() > MAX_ENTRIES
+    {
+        return Err(DiscoveryError::Capacity);
+    }
+    let mut names = BTreeSet::new();
+    for endpoint in &announcement.endpoints {
+        validate_name(&endpoint.name)?;
+        if endpoint_port(&endpoint.url)? != endpoint.port {
+            return Err(DiscoveryError::PortMismatch);
+        }
+        if !names.insert(&endpoint.name) {
+            return Err(DiscoveryError::DuplicateEndpoint);
+        }
+    }
+    let mut env = BTreeSet::new();
+    for entry in &announcement.connection_strings {
+        let name = &entry.env;
+        if name.is_empty()
+            || name.len() > 128
+            || !name.as_bytes()[0].is_ascii_uppercase()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+            || !name.ends_with("_CONNECTION_STRING")
+        {
+            return Err(DiscoveryError::InvalidEnvironmentName);
+        }
+        validate_value(&entry.value.0)?;
+        if !env.insert(name.clone()) {
+            return Err(DiscoveryError::DuplicateEnvironment);
+        }
+    }
+    Ok(env)
+}
