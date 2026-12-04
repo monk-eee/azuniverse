@@ -1,0 +1,26 @@
+[package]
+name = "azuniverse-identity"
+description = "Bearer challenges, JWT validation, a local token issuer and an experimental managed-identity endpoint for the az* emulator family"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["emulator", "jwt", "oauth", "jwks", "identity"]
+categories = ["authentication", "development-tools::testing"]
+
+[dependencies]
+azuniverse-clock = { path = "../azuniverse-clock", version = "=0.1.0" }
+axum = { version = "0.8", default-features = false, features = ["form", "http1", "query", "tokio"] }
+base64 = "0.23"
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+
+[lints]
+workspace = true
