@@ -1,0 +1,325 @@
+//! Starting the shared services: data directory, CA, issuer, admin API and listeners.
+
+use std::{
+    collections::BTreeMap,
+    io,
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use azuniverse_clock::{Clock, SystemClock, TestClock};
+use azuniverse_discovery::{
+    EndpointEntry, IdentityEnvironment, ServiceAnnouncement, ServiceRegistry,
+};
+use azuniverse_faults::{Faults, SavedRules};
+use azuniverse_identity::{
+    ClientPolicy, IssuerConfig, LocalIssuer, MANAGED_IDENTITY_PATH, ManagedIdentityConfig, Secret,
+    SigningKey,
+};
+use azuniverse_runtime::{
+    Admin, HealthRegistry, Readiness, RuntimeConfig, Shutdown, StatusFields, bind_admin, exec,
+    serve_admin,
+};
+use azuniverse_trace::{Redactor, RequestLog};
+use ohno::{AppError, IntoAppError as _};
+use serde::{Deserialize, Serialize};
+use serde_json::Map;
+use tokio::net::TcpListener;
+
+use crate::{admin_api, ca, cli::HostArgs, observe};
+
+pub(crate) const PRODUCT: &str = "azuniverse";
+const REQUEST_LOG_CAPACITY: usize = 1_000;
+const TOKEN_TTL: Duration = Duration::from_secs(3_600);
+const IDENTITY_KEY_NAME: &str = "identity-key.p8";
+
+/// Host-level state restored by a checkpoint.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Checkpoint {
+    pub clock: Option<ClockSnapshot>,
+    pub faults: Option<SavedRules>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct ClockSnapshot {
+    pub unix_ms: i64,
+    pub offset_ms: i64,
+    pub frozen: bool,
+}
+
+/// State shared by the admin API and the identity listener.
+pub struct HostState {
+    pub admin_loopback: bool,
+    pub clock: Option<TestClock>,
+    pub faults: Option<Faults>,
+    pub requests: RequestLog,
+    pub registry: ServiceRegistry,
+    pub checkpoints: Mutex<BTreeMap<String, Checkpoint>>,
+    pub identity_env: Option<IdentityEnvironment>,
+    pub ca_bundle: String,
+}
+
+/// The running shared services.
+pub struct Running {
+    pub admin_url: String,
+    pub identity_url: Option<String>,
+    pub location: Option<std::path::PathBuf>,
+    pub shutdown: Shutdown,
+    pub state: Arc<HostState>,
+    servers: Vec<exec::JoinHandle<io::Result<()>>>,
+    _data: ca::DataDir,
+}
+
+impl Running {
+    /// Stops the listeners and waits for in-flight requests to finish.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first server error.
+    pub async fn finish(self) -> Result<(), AppError> {
+        self.shutdown.trigger();
+        let mut result = Ok(());
+        for server in self.servers {
+            let outcome = server
+                .await
+                .into_app_err("a listener task failed")
+                .and_then(|served| served.into_app_err("a listener failed"));
+            if result.is_ok() {
+                result = outcome;
+            }
+        }
+        result
+    }
+}
+
+/// Validates options, prepares state and starts the admin and identity listeners.
+///
+/// # Errors
+///
+/// Fails for unsafe options, unusable data directories or bind errors.
+pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, AppError> {
+    if config.seed.is_some() {
+        return Err(ohno::app_err!(
+            "the host has no seed file; pass --seed to products instead"
+        ));
+    }
+    let ui_routes = ui_routes(config.admin_addr, args)?;
+    let identity_addr = SocketAddr::new(config.bind, args.identity_port);
+    if !args.no_identity && !config.bind.is_loopback() {
+        return Err(ohno::app_err!(
+            "the local token issuer accepts any client and needs a loopback --bind; \
+             pass --no-identity to run without it"
+        ));
+    }
+
+    let location = config.location.clone();
+    let identity_enabled = !args.no_identity;
+    let (data, ca_bundle, key) =
+        exec::spawn_blocking(move || prepare_data(location.as_deref(), identity_enabled))
+            .await
+            .into_app_err("data directory preparation stopped")??;
+
+    let test_clock = config.test_clock.to_clock();
+    let clock: Arc<dyn Clock> = match &test_clock {
+        Some(clock) => Arc::new(clock.clone()),
+        None => Arc::new(SystemClock),
+    };
+    let faults = config
+        .fault_injection
+        .then(|| Faults::new(config.fault_seed.unwrap_or(0)));
+
+    let admin_listener = bind_admin(config.admin_addr)
+        .await
+        .into_app_err_with(|| format!("could not bind the admin port {}", config.admin_addr))?;
+    let admin_url = format!("http://{}", admin_listener.local_addr()?);
+    let identity_listener = match key {
+        Some(_) => Some(
+            TcpListener::bind(identity_addr)
+                .await
+                .into_app_err_with(|| {
+                    format!("could not bind the identity port {identity_addr}")
+                })?,
+        ),
+        None => None,
+    };
+    let identity_url = match &identity_listener {
+        Some(listener) => Some(format!("http://{}", listener.local_addr()?)),
+        None => None,
+    };
+
+    let managed = match (&identity_url, args.managed_identity) {
+        (Some(_), true) => Some(ManagedIdentityConfig {
+            header_secret: Secret::generate()
+                .into_app_err("could not generate the identity header")?,
+            client_id: "azuniverse-managed-identity".to_owned(),
+            object_id: "00000000-0000-0000-0000-00000000a201".to_owned(),
+            roles: Vec::new(),
+        }),
+        (None, true) => return Err(ohno::app_err!("--managed-identity needs the token issuer")),
+        _ => None,
+    };
+    let identity_env = match (&identity_url, &managed) {
+        (Some(url), Some(managed)) => Some(
+            IdentityEnvironment::new(
+                format!("{url}{MANAGED_IDENTITY_PATH}"),
+                managed.header_secret.expose(),
+            )
+            .into_app_err("invalid managed-identity environment")?,
+        ),
+        _ => None,
+    };
+    let redactor = Redactor::new(
+        managed
+            .iter()
+            .map(|managed| managed.header_secret.expose().as_bytes()),
+    );
+    let requests = RequestLog::new(REQUEST_LOG_CAPACITY, redactor).into_app_err("request log")?;
+
+    let registry = ServiceRegistry::new();
+    let mut announcement = ServiceAnnouncement {
+        name: PRODUCT.to_owned(),
+        admin_url: admin_url.clone(),
+        endpoints: Vec::new(),
+        connection_strings: Vec::new(),
+    };
+    if let (Some(url), Some(listener)) = (&identity_url, &identity_listener) {
+        announcement.endpoints.push(EndpointEntry {
+            name: "identity".to_owned(),
+            url: url.clone(),
+            port: listener.local_addr()?.port(),
+        });
+    }
+    registry
+        .register(announcement)
+        .into_app_err("could not register the host in discovery")?;
+
+    let state = Arc::new(HostState {
+        admin_loopback: config.admin_addr.ip().is_loopback(),
+        clock: test_clock,
+        faults,
+        requests,
+        registry,
+        checkpoints: Mutex::new(BTreeMap::new()),
+        identity_env,
+        ca_bundle: ca_bundle.display().to_string(),
+    });
+
+    let shutdown = Shutdown::new();
+    let health = HealthRegistry::new();
+    let readiness = Readiness::new();
+    let mut servers = Vec::new();
+
+    if let (Some(listener), Some(key), Some(url)) = (identity_listener, key, &identity_url) {
+        let issuer = Arc::new(LocalIssuer::new(
+            key,
+            IssuerConfig {
+                base_url: url.clone(),
+                tenant: args.tenant.clone(),
+                token_ttl: TOKEN_TTL,
+                clients: ClientPolicy::AnyClient,
+                managed_identity: managed,
+            },
+            Arc::clone(&clock),
+        ));
+        let app = issuer.router().layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&state),
+            observe::identity,
+        ));
+        let stop = shutdown.clone();
+        servers.push(exec::spawn(async move {
+            axum::serve(listener, app)
+                .with_graceful_shutdown(async move { stop.wait().await })
+                .await
+        }));
+        health.register_bound("identity");
+    }
+
+    let mut admin = Admin::new(PRODUCT, env!("CARGO_PKG_VERSION"))
+        .with_health(health.clone())
+        .with_readiness(readiness.clone())
+        .with_clock(clock)
+        .with_status_fields(status_fields(
+            &state,
+            identity_url.clone(),
+            ui_routes.is_some(),
+        ))
+        .with_routes(admin_api::router(Arc::clone(&state)));
+    if let Some(ui) = ui_routes {
+        admin = admin.with_routes(ui);
+    }
+    servers.push(exec::spawn(serve_admin(
+        admin_listener,
+        admin,
+        shutdown.clone(),
+    )));
+    health.register_bound("admin");
+    readiness.set_ready(true);
+
+    Ok(Running {
+        admin_url,
+        identity_url,
+        location: config.location.clone(),
+        shutdown,
+        state,
+        servers,
+        _data: data,
+    })
+}
+
+type Prepared = (ca::DataDir, std::path::PathBuf, Option<SigningKey>);
+
+fn prepare_data(location: Option<&std::path::Path>, identity: bool) -> Result<Prepared, AppError> {
+    let data = ca::DataDir::open(location)?;
+    let ca_bundle = ca::prepare(&data.path)?;
+    let key = if !identity {
+        None
+    } else if location.is_some() {
+        Some(
+            SigningKey::load_or_generate(&data.path.join(IDENTITY_KEY_NAME))
+                .into_app_err("could not load the identity signing key")?,
+        )
+    } else {
+        Some(
+            SigningKey::generate()
+                .into_app_err("could not generate a signing key")?
+                .0,
+        )
+    };
+    Ok((data, ca_bundle, key))
+}
+
+#[cfg(feature = "ui")]
+fn ui_routes(admin: SocketAddr, args: &HostArgs) -> Result<Option<axum::Router>, AppError> {
+    if args.no_ui {
+        return Ok(None);
+    }
+    let options = azuniverse_ui::UiOptions {
+        allow_remote: args.ui_allow_remote,
+    };
+    azuniverse_ui::router(admin, options)
+        .map(Some)
+        .map_err(|error| ohno::app_err!("{error}; or pass --no-ui"))
+}
+
+#[cfg(not(feature = "ui"))]
+fn ui_routes(_admin: SocketAddr, _args: &HostArgs) -> Result<Option<axum::Router>, AppError> {
+    Ok(None)
+}
+
+fn status_fields(state: &Arc<HostState>, identity_url: Option<String>, ui: bool) -> StatusFields {
+    let state = Arc::clone(state);
+    Arc::new(move || {
+        let mut fields = Map::new();
+        fields.insert("identity_url".into(), identity_url.clone().into());
+        fields.insert("ca_certificate".into(), state.ca_bundle.clone().into());
+        fields.insert("ui".into(), ui.into());
+        fields.insert("test_clock".into(), state.clock.is_some().into());
+        fields.insert("fault_injection".into(), state.faults.is_some().into());
+        fields.insert(
+            "managed_identity".into(),
+            state.identity_env.is_some().into(),
+        );
+        fields
+    })
+}

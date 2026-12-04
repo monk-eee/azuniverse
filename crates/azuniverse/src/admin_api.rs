@@ -1,0 +1,465 @@
+//! The public admin API behind the UI panels. Mutations need [`MUTATION_HEADER`].
+
+use std::{sync::Arc, time::Duration};
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
+    http::{Method, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse as _, Response},
+    routing::{delete, get, post},
+};
+use azuniverse_clock::{parse_duration, parse_instant};
+use azuniverse_discovery::{EnvironmentOptions, ServiceAnnouncement};
+use azuniverse_faults::RuleSpec;
+use azuniverse_runtime::exec;
+use azuniverse_trace::Filter;
+use azuniverse_ui::{MUTATION_HEADER, is_loopback_host, paths};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    cli::ShellArg,
+    client,
+    host::{Checkpoint, ClockSnapshot, HostState, PRODUCT},
+    time_fmt::rfc3339_millis,
+};
+
+const MAX_BODY_BYTES: usize = 64 * 1024;
+const MAX_CHECKPOINTS: usize = 32;
+const MAX_REQUESTS: usize = 1_000;
+const FANOUT_TIMEOUT: Duration = Duration::from_secs(2);
+
+type Host = State<Arc<HostState>>;
+
+pub fn router(state: Arc<HostState>) -> Router {
+    let mut router = Router::new()
+        .route(paths::REQUESTS, get(requests))
+        .route(
+            paths::CHECKPOINTS,
+            get(list_checkpoints).post(create_checkpoint),
+        )
+        .route("/checkpoints/{name}/restore", post(restore_checkpoint))
+        .route(paths::SERVICES, get(services))
+        .route("/discovery/register", post(register))
+        .route("/discovery/register/{name}", delete(deregister))
+        .route("/env", post(env_export));
+    if state.clock.is_some() {
+        router = router
+            .route(paths::CLOCK, get(clock))
+            .route(paths::CLOCK_SET, post(clock_set))
+            .route(paths::CLOCK_ADVANCE, post(clock_advance))
+            .route(paths::CLOCK_FREEZE, post(clock_freeze))
+            .route(paths::CLOCK_RESUME, post(clock_resume));
+    }
+    if state.faults.is_some() {
+        router = router
+            .route(paths::FAULTS, get(list_faults).post(add_fault))
+            .route("/faults/{id}", delete(remove_fault));
+    }
+    router
+        .layer(middleware::from_fn(require_mutation_header))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .with_state(state)
+}
+
+fn error(status: StatusCode, message: impl ToString) -> Response {
+    (status, Json(json!({ "error": message.to_string() }))).into_response()
+}
+
+async fn require_mutation_header(request: Request, next: Next) -> Response {
+    let safe = matches!(*request.method(), Method::GET | Method::HEAD);
+    if safe || request.headers().contains_key(MUTATION_HEADER) {
+        next.run(request).await
+    } else {
+        error(
+            StatusCode::FORBIDDEN,
+            format!("mutating admin requests need the {MUTATION_HEADER} header"),
+        )
+    }
+}
+
+/// Whether `url` is a plain `http://` admin URL on this machine.
+pub fn is_loopback_admin_url(url: &str) -> bool {
+    client::authority(url).is_some_and(is_loopback_host)
+}
+
+// Clock.
+
+fn clock_json(host: &HostState) -> Value {
+    match &host.clock {
+        Some(clock) => {
+            let unix_ms = clock.now_millis();
+            json!({
+                "unix_ms": unix_ms,
+                "time": rfc3339_millis(unix_ms),
+                "frozen": clock.is_frozen(),
+                "offset_ms": clock.offset_millis(),
+            })
+        }
+        None => Value::Null,
+    }
+}
+
+async fn clock(State(host): Host) -> Response {
+    Json(clock_json(&host)).into_response()
+}
+
+#[derive(Deserialize)]
+struct SetQuery {
+    at: String,
+}
+
+#[derive(Deserialize)]
+struct AdvanceQuery {
+    by: String,
+}
+
+async fn clock_set(State(host): Host, Query(query): Query<SetQuery>) -> Response {
+    let Some(clock) = &host.clock else {
+        return error(StatusCode::NOT_FOUND, "the test clock is off");
+    };
+    match parse_instant(&query.at) {
+        Ok(at) => {
+            clock.set(at);
+            let path = format!(
+                "{}?at={}",
+                paths::CLOCK_SET,
+                rfc3339_millis(clock.now_millis())
+            );
+            clock_changed(host, path).await
+        }
+        Err(problem) => error(StatusCode::BAD_REQUEST, problem),
+    }
+}
+
+async fn clock_advance(State(host): Host, Query(query): Query<AdvanceQuery>) -> Response {
+    let Some(clock) = &host.clock else {
+        return error(StatusCode::NOT_FOUND, "the test clock is off");
+    };
+    match parse_duration(&query.by) {
+        Ok(by) => {
+            clock.advance(by);
+            let path = format!("{}?by={}", paths::CLOCK_ADVANCE, query.by);
+            clock_changed(host, path).await
+        }
+        Err(problem) => error(StatusCode::BAD_REQUEST, problem),
+    }
+}
+
+async fn clock_freeze(State(host): Host) -> Response {
+    if let Some(clock) = &host.clock {
+        clock.freeze();
+    }
+    clock_changed(host, paths::CLOCK_FREEZE.to_owned()).await
+}
+
+async fn clock_resume(State(host): Host) -> Response {
+    if let Some(clock) = &host.clock {
+        clock.resume();
+    }
+    clock_changed(host, paths::CLOCK_RESUME.to_owned()).await
+}
+
+/// Applies the same clock call to every registered product, one at a time.
+async fn clock_changed(host: Arc<HostState>, path: String) -> Response {
+    let targets: Vec<(String, String)> = host
+        .registry
+        .snapshot()
+        .map(|snapshot| snapshot.services)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|service| service.name != PRODUCT && is_loopback_admin_url(&service.admin_url))
+        .map(|service| (service.name, service.admin_url))
+        .collect();
+    let products = exec::spawn_blocking(move || {
+        targets
+            .into_iter()
+            .map(|(name, admin_url)| {
+                let headers = [(MUTATION_HEADER, "1"), ("content-type", "application/json")];
+                match client::send(&admin_url, "POST", &path, &headers, b"{}", FANOUT_TIMEOUT) {
+                    Ok(reply) => json!({ "service": name, "status": reply.status }),
+                    Err(problem) => json!({ "service": name, "error": problem.to_string() }),
+                }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    Json(json!({ "clock": clock_json(&host), "products": products })).into_response()
+}
+
+// Faults.
+
+async fn list_faults(State(host): Host) -> Response {
+    match host.faults.as_ref().map(|faults| faults.snapshot()) {
+        Some(Ok(saved)) => Json(json!({ "rules": saved.rules })).into_response(),
+        Some(Err(problem)) => error(StatusCode::INTERNAL_SERVER_ERROR, problem),
+        None => error(StatusCode::NOT_FOUND, "fault injection is off"),
+    }
+}
+
+async fn add_fault(State(host): Host, Json(rule): Json<RuleSpec>) -> Response {
+    let Some(faults) = &host.faults else {
+        return error(StatusCode::NOT_FOUND, "fault injection is off");
+    };
+    if rule.reset {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "connection resets are not supported by the host listeners",
+        );
+    }
+    match faults.add(rule) {
+        Ok(id) => (StatusCode::CREATED, Json(json!({ "id": id }))).into_response(),
+        Err(problem) => error(StatusCode::BAD_REQUEST, problem),
+    }
+}
+
+async fn remove_fault(State(host): Host, Path(id): Path<u64>) -> Response {
+    match host.faults.as_ref().map(|faults| faults.remove(id)) {
+        Some(Ok(true)) => StatusCode::NO_CONTENT.into_response(),
+        Some(Ok(false)) => error(StatusCode::NOT_FOUND, format!("no fault rule {id}")),
+        Some(Err(problem)) => error(StatusCode::INTERNAL_SERVER_ERROR, problem),
+        None => error(StatusCode::NOT_FOUND, "fault injection is off"),
+    }
+}
+
+// Requests.
+
+#[derive(Deserialize)]
+struct RequestQuery {
+    service: Option<String>,
+    status: Option<u16>,
+    path_prefix: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn requests(State(host): Host, Query(query): Query<RequestQuery>) -> Response {
+    let filter = Filter {
+        service: query.service.as_deref(),
+        status: query.status,
+        path_prefix: query.path_prefix.as_deref(),
+        limit: query.limit.unwrap_or(100).min(MAX_REQUESTS),
+        ..Filter::default()
+    };
+    match host.requests.read(&filter) {
+        Ok(report) => Json(report).into_response(),
+        Err(problem) => error(StatusCode::INTERNAL_SERVER_ERROR, problem),
+    }
+}
+
+// Checkpoints.
+
+fn valid_checkpoint_name(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+}
+
+async fn list_checkpoints(State(host): Host) -> Response {
+    match host.checkpoints.lock() {
+        Ok(checkpoints) => {
+            let names: Vec<_> = checkpoints
+                .keys()
+                .map(|name| json!({ "name": name }))
+                .collect();
+            Json(json!({ "checkpoints": names })).into_response()
+        }
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "checkpoint lock poisoned",
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct NewCheckpoint {
+    name: String,
+}
+
+async fn create_checkpoint(State(host): Host, Json(request): Json<NewCheckpoint>) -> Response {
+    if !valid_checkpoint_name(&request.name) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "checkpoint names are 1-64 letters, digits, '.', '_' or '-' and do not start with '.'",
+        );
+    }
+    let faults = match host
+        .faults
+        .as_ref()
+        .map(|faults| faults.snapshot())
+        .transpose()
+    {
+        Ok(faults) => faults,
+        Err(problem) => return error(StatusCode::INTERNAL_SERVER_ERROR, problem),
+    };
+    let checkpoint = Checkpoint {
+        clock: host.clock.as_ref().map(|clock| ClockSnapshot {
+            unix_ms: clock.now_millis(),
+            offset_ms: clock.offset_millis(),
+            frozen: clock.is_frozen(),
+        }),
+        faults,
+    };
+    let Ok(mut checkpoints) = host.checkpoints.lock() else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "checkpoint lock poisoned",
+        );
+    };
+    if checkpoints.len() >= MAX_CHECKPOINTS && !checkpoints.contains_key(&request.name) {
+        return error(
+            StatusCode::CONFLICT,
+            format!("at most {MAX_CHECKPOINTS} checkpoints are kept"),
+        );
+    }
+    checkpoints.insert(request.name.clone(), checkpoint);
+    (StatusCode::CREATED, Json(json!({ "name": request.name }))).into_response()
+}
+
+async fn restore_checkpoint(State(host): Host, Path(name): Path<String>) -> Response {
+    let checkpoint = match host.checkpoints.lock() {
+        Ok(checkpoints) => checkpoints.get(&name).cloned(),
+        Err(_) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "checkpoint lock poisoned",
+            );
+        }
+    };
+    let Some(checkpoint) = checkpoint else {
+        return error(StatusCode::NOT_FOUND, format!("no checkpoint {name}"));
+    };
+    if let (Some(faults), Some(saved)) = (&host.faults, checkpoint.faults)
+        && let Err(problem) = faults.restore(saved)
+    {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, problem);
+    }
+    if let (Some(clock), Some(saved)) = (&host.clock, checkpoint.clock) {
+        if saved.frozen {
+            clock.freeze();
+            match azuniverse_clock::from_unix_millis(saved.unix_ms) {
+                Ok(at) => clock.set(at),
+                Err(problem) => return error(StatusCode::INTERNAL_SERVER_ERROR, problem),
+            }
+        } else {
+            clock.resume();
+            clock.set_offset_millis(saved.offset_ms);
+        }
+    }
+    Json(json!({ "restored": name, "clock": clock_json(&host) })).into_response()
+}
+
+// Discovery and environment.
+
+async fn services(State(host): Host) -> Response {
+    match host.registry.snapshot() {
+        Ok(snapshot) => Json(snapshot).into_response(),
+        Err(problem) => error(StatusCode::INTERNAL_SERVER_ERROR, problem),
+    }
+}
+
+async fn register(State(host): Host, Json(announcement): Json<ServiceAnnouncement>) -> Response {
+    if announcement.name == PRODUCT {
+        return error(
+            StatusCode::CONFLICT,
+            "the host's own entry cannot be replaced",
+        );
+    }
+    if !is_loopback_admin_url(&announcement.admin_url) {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "admin_url must be an http:// URL on a loopback host",
+        );
+    }
+    match host.registry.register(announcement) {
+        Ok(replaced) => Json(json!({ "replaced": replaced })).into_response(),
+        Err(problem) => error(StatusCode::BAD_REQUEST, problem),
+    }
+}
+
+async fn deregister(State(host): Host, Path(name): Path<String>) -> Response {
+    if name == PRODUCT {
+        return error(
+            StatusCode::CONFLICT,
+            "the host's own entry cannot be removed",
+        );
+    }
+    match host.registry.deregister(&name) {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => error(StatusCode::NOT_FOUND, format!("no service {name}")),
+        Err(problem) => error(StatusCode::BAD_REQUEST, problem),
+    }
+}
+
+#[derive(Deserialize)]
+struct EnvRequest {
+    shell: String,
+}
+
+async fn env_export(State(host): Host, Json(request): Json<EnvRequest>) -> Response {
+    if !host.admin_loopback {
+        return error(
+            StatusCode::FORBIDDEN,
+            "environment export is only served on a loopback admin address",
+        );
+    }
+    let Some(shell) = ShellArg::parse(&request.shell) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "shell must be bash, powershell, cmd or dotenv",
+        );
+    };
+    let options = EnvironmentOptions {
+        identity: host.identity_env.clone(),
+        ca_bundle: Some(host.ca_bundle.clone()),
+    };
+    match host.registry.export(shell, &options) {
+        Ok(export) => (
+            [
+                (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            export.expose().to_owned(),
+        )
+            .into_response(),
+        Err(problem) => error(StatusCode::CONFLICT, problem),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_loopback_http_admin_urls_receive_fanout() {
+        for url in [
+            "http://127.0.0.1:10005",
+            "http://localhost:1",
+            "http://[::1]:2/",
+        ] {
+            assert!(is_loopback_admin_url(url), "{url}");
+        }
+        for url in [
+            "https://127.0.0.1:1",
+            "http://10.0.0.1:1",
+            "http://evil.example:1",
+            "http://127.0.0.1:1/admin",
+        ] {
+            assert!(!is_loopback_admin_url(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn checkpoint_names_are_plain_and_bounded() {
+        for name in ["a", "before-test_1.0", &"x".repeat(64)] {
+            assert!(valid_checkpoint_name(name), "{name}");
+        }
+        for name in ["", ".hidden", "a/b", "a b", &"x".repeat(65), "..", "é"] {
+            assert!(!valid_checkpoint_name(name), "{name}");
+        }
+    }
+}

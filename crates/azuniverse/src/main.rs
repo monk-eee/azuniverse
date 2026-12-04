@@ -1,0 +1,132 @@
+//! `azuniverse`: the optional host for the az* emulator family.
+//!
+//! It runs shared local services (admin API and UI, token issuer, local CA and
+//! discovery) and can launch products found on `PATH`. It never embeds
+//! product code or Azure service behavior.
+
+mod admin_api;
+mod ca;
+mod cli;
+mod client;
+mod host;
+mod observe;
+mod time_fmt;
+mod up;
+
+use std::{io::Write as _, path::PathBuf, process::ExitCode, time::Duration};
+
+use azuniverse_runtime::{
+    RuntimeConfig, RuntimeDefaults, boot, exec, init_logging, shutdown_on_signal,
+};
+use azuniverse_ui::MUTATION_HEADER;
+use clap::Parser as _;
+use ohno::{AppError, IntoAppError as _};
+
+use cli::{CaCommand, Cli, Command, EnvArgs, HostArgs};
+
+azuniverse_runtime::rallocator::rallocator!(backend = dynamic, default = system);
+
+const ENV_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn main() -> ExitCode {
+    match run(Cli::parse()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(problem) => {
+            eprintln!("azuniverse: {problem}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<(), AppError> {
+    let defaults = RuntimeDefaults {
+        admin_port: cli::ADMIN_PORT,
+        location: PathBuf::from(cli::DEFAULT_LOCATION),
+    };
+    match cli.command {
+        Command::Env(args) => print_env(&args),
+        Command::Ca {
+            command:
+                CaCommand::Export {
+                    format,
+                    output,
+                    password,
+                },
+        } => {
+            let config = cli.runtime.resolve(&defaults)?;
+            let location = config.location.ok_or_else(|| {
+                ohno::app_err!("ca export reads --location; --in-memory has no CA")
+            })?;
+            ca::export(&location, format, output.as_deref(), &password)
+        }
+        Command::Serve(args) => {
+            let config = cli.runtime.resolve(&defaults)?;
+            run_async(config, move |config| serve(config, args))
+        }
+        Command::Up(args) => {
+            let config = cli.runtime.resolve(&defaults)?;
+            run_async(config, move |config| up::run(config, args))
+        }
+    }
+}
+
+fn run_async<F, Fut>(config: RuntimeConfig, work: F) -> Result<(), AppError>
+where
+    F: FnOnce(RuntimeConfig) -> Fut + Send,
+    Fut: Future<Output = Result<(), AppError>>,
+{
+    init_logging(&config.log)?;
+    boot::disable_seismograph_recording();
+    boot::block_on(move |_| work(config))?
+}
+
+async fn serve(config: RuntimeConfig, args: HostArgs) -> Result<(), AppError> {
+    let running = host::start(&config, &args).await?;
+    announce(&running);
+    let signal = shutdown_on_signal(running.shutdown.clone(), args.shutdown_on_stdin_eof);
+    let watched = exec::spawn(signal);
+    running.shutdown.wait().await;
+    let finished = running.finish().await;
+    watched
+        .await
+        .into_app_err("the shutdown watcher stopped")?
+        .into_app_err("could not watch for shutdown")?;
+    finished
+}
+
+/// Prints the listener URLs that supervisors and tests read from standard output.
+fn announce(running: &host::Running) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "admin: {}", running.admin_url);
+    if let Some(identity) = &running.identity_url {
+        let _ = writeln!(out, "identity: {identity}");
+    }
+    let _ = writeln!(out, "ready");
+    let _ = out.flush();
+}
+
+fn print_env(args: &EnvArgs) -> Result<(), AppError> {
+    let body = serde_json::json!({ "shell": args.shell.name() }).to_string();
+    let headers = [(MUTATION_HEADER, "1"), ("content-type", "application/json")];
+    let reply = client::send(
+        &args.admin_url,
+        "POST",
+        "/env",
+        &headers,
+        body.as_bytes(),
+        ENV_TIMEOUT,
+    )
+    .into_app_err_with(|| format!("azuniverse is not reachable at {}", args.admin_url))?;
+    if reply.status != 200 {
+        return Err(ohno::app_err!(
+            "{} refused the environment export ({}): {}",
+            args.admin_url,
+            reply.status,
+            reply.text()
+        ));
+    }
+    std::io::stdout()
+        .lock()
+        .write_all(&reply.body)
+        .into_app_err("could not write the environment")
+}
