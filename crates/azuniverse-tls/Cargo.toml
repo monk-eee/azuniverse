@@ -1,0 +1,29 @@
+[package]
+name = "azuniverse-tls"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/monk-eee/azuniverse"
+description = "Local certificate authority and rustls server identity loading"
+
+[workspace]
+
+[dependencies]
+base64 = "0.23"
+p12-keystore = "0.4.1"
+pem = "4"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring", "x509-parser"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+time = "0.3"
+x509-parser = { version = "0.18", features = ["verify"] }
+zeroize = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
