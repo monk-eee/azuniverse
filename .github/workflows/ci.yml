@@ -36,6 +36,8 @@ jobs:
         env:
           AUDIT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python scripts/audit-file-size.py
+      - name: Validate workspace package inputs
+        run: python scripts/audit-packages.py
       - name: Test audit behavior
         run: python -m unittest discover -s scripts -p "test_*.py"
 

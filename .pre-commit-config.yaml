@@ -13,6 +13,12 @@ repos:
         language: python
         pass_filenames: false
         always_run: true
+      - id: crate-packages
+        name: Validate workspace package inputs
+        entry: python scripts/audit-packages.py
+        language: python
+        pass_filenames: false
+        always_run: true
       - id: audit-tests
         name: Test repository audits
         entry: python -m unittest discover -s scripts -p test_*.py

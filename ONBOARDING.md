@@ -7,7 +7,7 @@ emulator itself. Azuifer owns Azure Storage semantics; Azcipher owns Key Vault.
 Each product stays independently runnable as a single binary even once
 Azuniverse adds its optional host.
 
-The Cargo workspace currently contains thirteen platform library crates on `main`:
+The Cargo workspace currently contains fourteen platform libraries on `main`:
 [`azuniverse-clock`](crates/azuniverse-clock),
 [`azuniverse-runtime`](crates/azuniverse-runtime),
 [`azuniverse-seed`](crates/azuniverse-seed),
@@ -19,11 +19,11 @@ The Cargo workspace currently contains thirteen platform library crates on `main
 [`azuniverse-identity`](crates/azuniverse-identity),
 [`azuniverse-tls`](crates/azuniverse-tls),
 [`azuniverse-bench`](crates/azuniverse-bench),
-[`azuniverse-discovery`](crates/azuniverse-discovery), and
-[`azuniverse-events`](crates/azuniverse-events).
+[`azuniverse-discovery`](crates/azuniverse-discovery),
+[`azuniverse-events`](crates/azuniverse-events), and
+[`azuniverse-ui`](crates/azuniverse-ui).
 No product consumes them yet, and no release tag has been published.
-The `azuniverse-ui` integration PR is in progress; the optional `azuniverse`
-host binary is planned next. Check
+The optional `azuniverse` host binary is in progress and not yet on `main`. Check
 [README](README.md#status) for the current crate matrix.
 
 ## Read in this order
@@ -52,7 +52,8 @@ host binary is planned next. Check
 | Load, latency, startup & RSS measurement | [crates/azuniverse-bench](crates/azuniverse-bench) |
 | Service registry & environment formatting | [crates/azuniverse-discovery](crates/azuniverse-discovery) |
 | Event envelopes, outbound delivery & metadata-only dead letters | [crates/azuniverse-events](crates/azuniverse-events), [ADR-0009](docs/adr.d/0009-events-crate.md) |
-| Docs/ADR & source-size audits | [audit-docs.py](scripts/audit-docs.py), [audit-file-size.py](scripts/audit-file-size.py), [test_audits.py](scripts/test_audits.py) |
+| Embedded loopback admin UI | [crates/azuniverse-ui](crates/azuniverse-ui) |
+| Docs/ADR, source-size & package-input audits (Python 3.11+ for the full suite) | [audit-docs.py](scripts/audit-docs.py), [audit-file-size.py](scripts/audit-file-size.py), [audit-packages.py](scripts/audit-packages.py), [test_audits.py](scripts/test_audits.py) |
 | CI, coverage, release & nightly quality | [ci.yml](.github/workflows/ci.yml), [rust.yml](.github/workflows/rust.yml), [release.yml](.github/workflows/release.yml), [quality.yml](.github/workflows/quality.yml) |
 
 All checks run offline with no Azure credentials or private feeds.

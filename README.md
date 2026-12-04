@@ -17,12 +17,11 @@ Azuniverse is **not** an emulator and **not** a monorepo. It contains zero Azure
 ## Status
 
 **Active build-out (targeting Azuifer `v0.4.0` + Microsoft Oxidizer platform).**
-Thirteen platform libraries are on `main` (see the [crate matrix](#crates)).
+Fourteen platform libraries are on `main` (see the [crate matrix](#crates)).
 They use the Microsoft Oxidizer stack verified in Azuifer `v0.4.0`
 ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)).
-The `azuniverse-ui` integration PR is in progress; the optional `azuniverse`
-host binary is planned next. No product consumes the crates yet, and no
-release tag has been published.
+The optional `azuniverse` host binary is in progress and not yet on `main`.
+No product consumes the crates yet, and no release tag has been published.
 
 ## Architecture
 
@@ -62,14 +61,14 @@ Cross-product calls always use the real Azure HTTP protocols and Bearer tokens â
 | [`azuniverse-events`](crates/azuniverse-events) | On `main` | Event Grid and CloudEvents 1.0 envelopes, opt-in outbound delivery, bounded retries, metadata-only dead letters |
 | [`azuniverse-discovery`](crates/azuniverse-discovery) | On `main` | Local service registry and shell environment formatters; no host command or routes yet |
 | [`azuniverse-bench`](crates/azuniverse-bench) | On `main` | Bounded parallel load harness, latency percentiles, startup/RSS measurements, and baseline comparisons |
-| `azuniverse-ui` | PR in progress | Feature-gated embedded web UI under `/ui` on the loopback admin port |
-| `azuniverse` | Planned / next | Optional host binary for shared local services |
+| [`azuniverse-ui`](crates/azuniverse-ui) | On `main` | Feature-gated embedded web UI under `/ui` for a loopback admin server |
+| `azuniverse` | In progress | Optional host binary for shared local services |
 
 ## CI and release pipelines
 
 | Workflow | Trigger | What it verifies |
 | --- | --- | --- |
-| [Repository checks](.github/workflows/ci.yml) | PRs, pushes to `main`, `workflow_dispatch` | Docs/ADR & source-size audits + Python tests on Linux/macOS/Windows; reusable Rust gate (`fmt`, `clippy -D warnings`, `cargo test`, `cargo-deny`); LLVM coverage (`coverage.lcov`) |
+| [Repository checks](.github/workflows/ci.yml) | PRs, pushes to `main`, `workflow_dispatch` | Docs/ADR, source-size and package-input audits + Python tests on Linux/macOS/Windows; reusable Rust gate (`fmt`, `clippy -D warnings`, `cargo test`, `cargo-deny`); LLVM coverage (`coverage.lcov`) |
 | [Reusable Rust checks](.github/workflows/rust.yml) | `workflow_call` | Workspace `cargo metadata --locked`, `fmt`, `clippy -D warnings`, `cargo test --locked --workspace --all-features` across Linux/macOS/Windows, and `cargo-deny` |
 | [Release](.github/workflows/release.yml) | `v*` tags, manual `workflow_dispatch` preview | Runs repo audits + full Rust gate, packages source archive + dual licenses, generates and verifies the Cargo SPDX 2.3 SBOM against `Cargo.lock`, signs GitHub build provenance, and publishes the GitHub Release (`workflow_dispatch` previews without publishing) |
 | [Nightly quality](.github/workflows/quality.yml) | Daily schedule, `workflow_dispatch` | Scoped `cargo-mutants` mutation testing (0-indexed `--shard 0/1`), rotating across workspace crates |
@@ -108,11 +107,12 @@ cargo test --locked --workspace --all-features
 cargo deny --all-features --locked check
 ```
 
-Repository audits use Python 3.10+ (stdlib only):
+The full repository audit suite uses Python 3.11+ (stdlib only):
 
 ```sh
 uv run scripts/audit-docs.py
 uv run scripts/audit-file-size.py
+uv run scripts/audit-packages.py
 uv run scripts/test_audits.py
 ```
 

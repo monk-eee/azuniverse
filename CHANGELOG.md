@@ -5,9 +5,9 @@ a patch release never does.
 
 ## Unreleased
 
-The thirteen libraries below are on `main`; no product consumes them and no
-release tag has been published. The `azuniverse-ui` integration PR is in
-progress, and the optional `azuniverse` host binary is planned next.
+The fourteen libraries below are on `main`; no product consumes them and no
+release tag has been published. The optional `azuniverse` host binary is in
+progress and not yet on `main`.
 
 ### Platform crates
 - `azuniverse-clock`: `Clock` trait, `SystemClock`, `TestClock` (`set`, `advance`, `freeze`, `resume`, `reset`), Unix-millisecond conversions, and RFC 3339 / ISO-8601 duration parsers ([ADR-0003](docs/adr.d/0003-workspace-and-clock-crate.md)).
@@ -23,10 +23,12 @@ progress, and the optional `azuniverse` host binary is planned next.
 - `azuniverse-bench`: bounded parallel workload runner, latency percentiles, startup/RSS measurements, and baseline comparison reports.
 - `azuniverse-discovery`: local service registry and shell environment formatters; no host command or routes yet.
 - `azuniverse-events`: Event Grid and CloudEvents 1.0 envelopes, opt-in HTTP publishing with bounded retries, and metadata-only dead letters ([ADR-0009](docs/adr.d/0009-events-crate.md)).
+- `azuniverse-ui`: embedded assets for a feature-gated `/ui` on a loopback admin server.
 - Microsoft Oxidizer platform alignment with Azuifer `v0.4.0`: `tick` clock, `arty`/`anyspawn` runtime spine, component health, `data_privacy`/`observed` privacy and events ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)).
 
 ### CI, governance & releases
-- Cross-platform `Repository checks` workflow (`audit-docs.py`, `audit-file-size.py`, `test_audits.py`), reusable 3-OS `Rust checks` + `cargo-deny`, and LLVM coverage (`coverage.lcov`).
+- Cross-platform `Repository checks` workflow (docs, source-size and package audits plus their tests), reusable 3-OS `Rust checks` + `cargo-deny`, and LLVM coverage (`coverage.lcov`).
+- All fourteen library archives include a crate-local README and both license texts.
 - `Release` workflow (`v*` tags + manual `workflow_dispatch` preview) with Cargo SPDX 2.3 SBOM verification against `Cargo.lock`, `SHA256SUMS`, and signed GitHub build provenance.
 - Documented [crates.io bootstrap order, package checks, and credential setup](docs/releases.md#cratesio-first-release); no registry upload workflow is enabled.
 - `Nightly quality` workflow running scoped `cargo-mutants` with the fixed 0-indexed `--shard 0/1` flag.

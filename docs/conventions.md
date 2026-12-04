@@ -21,7 +21,7 @@ keeping Azure service semantics out of the platform core.
 | Pinned Rust 2024 toolchain & formatting | [Toolchain](../rust-toolchain.toml), [Formatting](../rustfmt.toml) |
 | Cargo workspace, MSRV `1.100`, strict lints & lockfile | [Root manifest](../Cargo.toml), [ADR-0003](adr.d/0003-workspace-and-clock-crate.md) |
 | Public-source dependency & license policy | [deny.toml](../deny.toml) |
-| Portable stdlib docs/ADR & file-size audits | [Docs audit](../scripts/audit-docs.py), [File-size audit](../scripts/audit-file-size.py), [Tests](../scripts/test_audits.py) |
+| Portable stdlib docs/ADR, file-size & package-input audits | [Docs audit](../scripts/audit-docs.py), [File-size audit](../scripts/audit-file-size.py), [Package audit](../scripts/audit-packages.py), [Tests](../scripts/test_audits.py) |
 | Isolated pre-commit hooks | [Hook configuration](../.pre-commit-config.yaml) |
 | 3-OS CI, reusable Rust gate, `cargo-deny` & LLVM coverage | [Repository CI](../.github/workflows/ci.yml), [Reusable Rust](../.github/workflows/rust.yml) |
 | Release verification, SPDX SBOM, checksums & provenance | [Release workflow](../.github/workflows/release.yml), [Release guide](releases.md) |
@@ -47,9 +47,9 @@ keeping Azure service semantics out of the platform core.
 
 ## Still ahead
 
-1. **Remaining workspace work:** Thirteen libraries are on `main` (see the
-   [crate matrix](../README.md#crates)). The `azuniverse-ui` integration PR is
-   in progress, and the optional `azuniverse` host binary is planned next.
+1. **Remaining workspace work:** Fourteen libraries, including `azuniverse-ui`,
+   are on `main` (see the [crate matrix](../README.md#crates)). The optional
+   `azuniverse` host binary is in progress and not yet on `main`.
    No product consumes the crates yet, and no release tag has been published.
 2. **Downstream product checks:** Run real Azuifer and Azcipher builds/tests
    against platform PRs once those products adopt their first pinned crates.
