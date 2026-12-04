@@ -1,0 +1,25 @@
+[package]
+name = "azuniverse-discovery"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/monk-eee/azuniverse"
+description = "Local service announcements and SDK environment export"
+
+[workspace]
+
+[dependencies]
+http = "1"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+dotenvy = "0.15"
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
