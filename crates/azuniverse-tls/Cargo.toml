@@ -1,13 +1,11 @@
 [package]
 name = "azuniverse-tls"
-version = "0.2.0"
-edition = "2024"
-rust-version = "1.100"
-license = "MIT OR Apache-2.0"
-repository = "https://github.com/monk-eee/azuniverse"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Local certificate authority and rustls server identity loading"
-
-[workspace]
 
 [dependencies]
 base64 = "0.23"
@@ -21,9 +19,5 @@ time = "0.3"
 x509-parser = { version = "0.18", features = ["verify"] }
 zeroize = "1"
 
-[lints.rust]
-unsafe_code = "forbid"
-
-[lints.clippy]
-unwrap_used = "deny"
-expect_used = "deny"
+[lints]
+workspace = true
