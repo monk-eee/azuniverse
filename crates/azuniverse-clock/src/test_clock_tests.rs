@@ -199,7 +199,10 @@ fn at_clock_runs_from_the_requested_instant() -> TestResult {
     let start = from_unix_millis(START)?;
     let clock = TestClock::at(start);
     assert!(!clock.is_frozen());
-    assert!(clock.now_millis() >= START);
+    // START is years before wall time, so the upper bound rejects a clock that
+    // ignores `at` while leaving a minute for slow test hosts.
+    let shown = clock.now_millis();
+    assert!((START..START + 60_000).contains(&shown), "{shown}");
     clock.freeze();
     let shown = clock.now_millis();
     assert_eq!(clock.now_millis(), shown);
