@@ -1,6 +1,8 @@
 //! Service-independent credential redaction, request correlation, and request recording.
 
 mod correlation;
+pub mod observability;
+pub mod privacy;
 mod redact;
 mod request_log;
 

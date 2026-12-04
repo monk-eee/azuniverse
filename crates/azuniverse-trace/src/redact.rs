@@ -4,7 +4,7 @@ use std::{fmt, ops::Range};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
-const MASK: &str = "REDACTED";
+use crate::privacy::{Credential, MASK};
 const SENSITIVE_NAMES: [&str; 10] = [
     "sig",
     "signature",
@@ -25,8 +25,22 @@ const SENSITIVE_SCHEMES: [&str; 3] = ["sharedkeylite", "sharedkey", "bearer"];
 /// substitute for excluding bodies and unrestricted headers from telemetry.
 #[derive(Default)]
 pub struct Redactor {
-    literals: Vec<Vec<u8>>,
+    literals: Vec<Literal>,
     names: Vec<String>,
+}
+
+enum Literal {
+    Text(Credential<String>),
+    Binary(Credential<Vec<u8>>),
+}
+
+impl Literal {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Text(value) => value.expose().as_bytes(),
+            Self::Binary(value) => value.expose(),
+        }
+    }
 }
 
 impl fmt::Debug for Redactor {
@@ -40,8 +54,13 @@ impl Redactor {
     pub fn new<'a>(secrets: impl IntoIterator<Item = &'a [u8]>) -> Self {
         let mut redactor = Self::default();
         for secret in secrets.into_iter().filter(|secret| !secret.is_empty()) {
-            redactor.literals.push(secret.to_vec());
-            redactor.literals.push(STANDARD.encode(secret).into_bytes());
+            redactor.literals.push(match str::from_utf8(secret) {
+                Ok(text) => Literal::Text(Credential::new(text.to_owned())),
+                Err(_) => Literal::Binary(Credential::new(secret.to_vec())),
+            });
+            redactor
+                .literals
+                .push(Literal::Text(Credential::new(STANDARD.encode(secret))));
         }
         redactor
     }
@@ -124,6 +143,7 @@ impl Redactor {
     fn literal_len(&self, input: &str) -> Option<usize> {
         self.literals
             .iter()
+            .map(Literal::bytes)
             .flat_map(|literal| {
                 [
                     input

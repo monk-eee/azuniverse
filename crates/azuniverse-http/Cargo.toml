@@ -1,0 +1,36 @@
+[package]
+name = "azuniverse-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Ring-only outbound HTTP and bounded resilience"
+
+[dependencies]
+anyspawn = { version = "0.12", default-features = false, features = ["tokio"] }
+bytesbuf = { version = "0.15", default-features = false, features = ["std"] }
+fetch = { version = "0.22", default-features = false }
+fetch_hyper = { version = "0.13", default-features = false, features = ["rustls"] }
+fetch_tls = { version = "0.5", default-features = false, features = ["rustls"] }
+futures-util = { version = "0.3", default-features = false }
+http = "1"
+http_extensions = { version = "0.16", default-features = false }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+layered = { version = "0.3.10", default-features = false }
+recoverable = "0.3"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+seatbelt = { version = "0.13", default-features = false, features = ["retry", "timeout"] }
+seatbelt_http = { version = "0.14", default-features = false, features = ["retry", "timeout"] }
+templated_uri = { version = "0.7", default-features = false }
+tick = { version = "0.10", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["net", "time"] }
+tracing = "0.1"
+uniflight = { version = "0.10", default-features = false }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "rt", "sync"] }
+
+[lints]
+workspace = true
