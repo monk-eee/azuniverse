@@ -7,7 +7,7 @@ emulator itself. Azuifer owns Azure Storage semantics; Azcipher owns Key Vault.
 Each product stays independently runnable as a single binary even once
 Azuniverse adds its optional host.
 
-The Cargo workspace currently contains ten platform library crates on `main`:
+The Cargo workspace currently contains thirteen platform library crates on `main`:
 [`azuniverse-clock`](crates/azuniverse-clock),
 [`azuniverse-runtime`](crates/azuniverse-runtime),
 [`azuniverse-seed`](crates/azuniverse-seed),
@@ -16,9 +16,14 @@ The Cargo workspace currently contains ten platform library crates on `main`:
 [`azuniverse-faults`](crates/azuniverse-faults),
 [`azuniverse-testkit`](crates/azuniverse-testkit),
 [`azuniverse-http`](crates/azuniverse-http),
-[`azuniverse-identity`](crates/azuniverse-identity), and
-[`azuniverse-tls`](crates/azuniverse-tls). No product consumes them yet,
-and the optional `azuniverse` host binary is planned for `v0.3.0`. Check
+[`azuniverse-identity`](crates/azuniverse-identity),
+[`azuniverse-tls`](crates/azuniverse-tls),
+[`azuniverse-bench`](crates/azuniverse-bench),
+[`azuniverse-discovery`](crates/azuniverse-discovery), and
+[`azuniverse-events`](crates/azuniverse-events).
+No product consumes them yet, and no release tag has been published.
+The `azuniverse-ui` integration PR is in progress; the optional `azuniverse`
+host binary is planned next. Check
 [README](README.md#status) for the current crate matrix.
 
 ## Read in this order
@@ -44,6 +49,9 @@ and the optional `azuniverse` host binary is planned for `v0.3.0`. Check
 | Ring-only outbound HTTP & bounded GETs | [crates/azuniverse-http](crates/azuniverse-http), [ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md) |
 | Bearer validation, remote JWKS & local issuer | [crates/azuniverse-identity](crates/azuniverse-identity), [ADR-0007](docs/adr.d/0007-identity-crate.md) |
 | Local CA & TLS identity loading | [crates/azuniverse-tls](crates/azuniverse-tls) |
+| Load, latency, startup & RSS measurement | [crates/azuniverse-bench](crates/azuniverse-bench) |
+| Service registry & environment formatting | [crates/azuniverse-discovery](crates/azuniverse-discovery) |
+| Event envelopes, outbound delivery & metadata-only dead letters | [crates/azuniverse-events](crates/azuniverse-events), [ADR-0009](docs/adr.d/0009-events-crate.md) |
 | Docs/ADR & source-size audits | [audit-docs.py](scripts/audit-docs.py), [audit-file-size.py](scripts/audit-file-size.py), [test_audits.py](scripts/test_audits.py) |
 | CI, coverage, release & nightly quality | [ci.yml](.github/workflows/ci.yml), [rust.yml](.github/workflows/rust.yml), [release.yml](.github/workflows/release.yml), [quality.yml](.github/workflows/quality.yml) |
 

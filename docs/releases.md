@@ -30,11 +30,73 @@ gh attestation verify azuniverse-<version>-src.tar.gz --repo monk-eee/azuniverse
 
 GitHub build-provenance attestations are not operating-system code signatures.
 
+## crates.io first release
+
+The GitHub workflow above does not upload to crates.io. The order below is for
+the 13-library workspace at the events merge and the initial `0.1.0` package
+version. Before approving a release, confirm the manifest, dependency graph,
+crate ownership/name availability, version pins and changelog at the selected
+commit. If UI or the host has since joined the workspace, review its package
+separately and recalculate the order before including it.
+
+| Stage | Publish in this order | Workspace dependencies |
+| --- | --- | --- |
+| 1 | `azuniverse-bench`, `azuniverse-clock`, `azuniverse-discovery`, `azuniverse-faults`, `azuniverse-http`, `azuniverse-seed`, `azuniverse-store`, `azuniverse-testkit`, `azuniverse-tls`, `azuniverse-trace` | None |
+| 2 | `azuniverse-runtime`, `azuniverse-identity`, `azuniverse-events` | Runtime needs clock; identity and events need clock and HTTP |
+
+### Package checks
+
+Run these commands from the workspace root for every package, substituting
+its name for `azuniverse-clock`. No registry write credentials are needed.
+
+```sh
+cargo metadata --locked --format-version 1 --no-deps
+cargo package -p azuniverse-clock --locked --allow-dirty --list
+cargo package -p azuniverse-clock --locked --allow-dirty
+cargo publish -p azuniverse-clock --registry crates-io --dry-run --locked
+```
+
+`--allow-dirty` is for packaging inspection only; run the publish dry run and
+any real publish from a clean checkout. Inspect the archive for the intended
+README, both license texts (`LICENSE-MIT` and `LICENSE-APACHE`), and only
+public inputs. A passing Cargo check alone does not prove that the archive
+contains the license texts. If a package lacks either license text or the
+intended README, fix the package before approving its upload. Confirm that each
+internal path dependency has a registry version matching its own release. A single-package
+package or dry run resolves internal dependencies from crates.io, so stage 2
+cannot pass against crates.io until the exact clock and HTTP versions are
+visible there. Do not skip verification to work around that dependency.
+
+### Authenticate and publish
+
+- **Bootstrap with the `monk-eee` account.** For the first version of each
+  crate, create a short-lived [scoped API token](https://crates.io/settings/tokens/new)
+  with **Publish new crates** and only the intended crate names. Inject it as
+  `CARGO_REGISTRY_TOKEN` from a secret manager or protected environment; never
+  put it in a command argument, file, log, or commit. After explicit release
+  approval, repeat the successful dry-run command without `--dry-run`, one
+  crate at a time. Verify each version in the registry before advancing or
+  resuming after a failed upload; registry uploads cannot be overwritten.
+  Remove the environment variable and revoke the bootstrap token afterward.
+- **Use [Trusted Publishing](https://crates.io/docs/trusted-publishing) for
+  subsequent versions.** Once each crate exists, register `monk-eee/azuniverse`
+  and the exact GitHub Actions workflow filename on its crates.io settings
+  page. Set the same protected GitHub environment in the registry and job.
+  Give only the publish job `id-token: write` and use the official
+  `rust-lang/crates-io-auth-action` to exchange OIDC for a short-lived token,
+  scoped to `CARGO_REGISTRY_TOKEN` on the publish step. Run only on an
+  approved release ref, never on a pull request. If Trusted Publishing is
+  not enforced and an API token is needed for an existing crate, use
+  **Publish updates** scoped to those crate names instead of a bootstrap token.
+
+No registry upload workflow is enabled. Keep GitHub Releases in `release.yml`
+when adopting `release-plz`; the registry publisher must not create a second
+GitHub Release for the same tag.
+
 ## Next distribution phases
 
-- **crates.io (`v0.1.0`+):** Publish `azuniverse-*` crates in dependency order
-  (starting with leaf crates like `azuniverse-clock`) via `release-plz` so
-  downstream products can pin exact registry versions instead of git tags.
+- **Registry automation:** Adopt `release-plz` after validating the first
+  release so downstream products can pin exact registry versions.
 - **Host binary & container (`v0.3.0`+):** Once the `azuniverse` host binary
   exists, extend [release.yml](../.github/workflows/release.yml) with Azuifer
   `v0.4.0`'s six native target archives (Linux glibc `x86_64-unknown-linux-gnu`

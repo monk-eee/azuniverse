@@ -16,7 +16,13 @@ Azuniverse is **not** an emulator and **not** a monorepo. It contains zero Azure
 
 ## Status
 
-**Active build-out (targeting Azuifer `v0.4.0` + Microsoft Oxidizer platform).** Ten platform crates are on `main`: [`azuniverse-clock`](crates/azuniverse-clock), [`azuniverse-runtime`](crates/azuniverse-runtime), [`azuniverse-seed`](crates/azuniverse-seed), [`azuniverse-trace`](crates/azuniverse-trace), [`azuniverse-store`](crates/azuniverse-store), [`azuniverse-faults`](crates/azuniverse-faults), [`azuniverse-testkit`](crates/azuniverse-testkit), [`azuniverse-http`](crates/azuniverse-http), [`azuniverse-identity`](crates/azuniverse-identity) and [`azuniverse-tls`](crates/azuniverse-tls), built on the Microsoft Oxidizer stack Azuifer `v0.4.0` verified ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)). `azuniverse-bench`, `azuniverse-discovery`, `azuniverse-events`, `azuniverse-ui` and the `azuniverse` host binary are not yet on `main`. No product consumes the crates yet, and no release tag has been published.
+**Active build-out (targeting Azuifer `v0.4.0` + Microsoft Oxidizer platform).**
+Thirteen platform libraries are on `main` (see the [crate matrix](#crates)).
+They use the Microsoft Oxidizer stack verified in Azuifer `v0.4.0`
+([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)).
+The `azuniverse-ui` integration PR is in progress; the optional `azuniverse`
+host binary is planned next. No product consumes the crates yet, and no
+release tag has been published.
 
 ## Architecture
 
@@ -53,10 +59,11 @@ Cross-product calls always use the real Azure HTTP protocols and Bearer tokens â
 | [`azuniverse-http`](crates/azuniverse-http) | On `main` | Ring-only outbound HTTP (`fetch`), bounded `GetPolicy` retries/timeouts/body cap, coalesced `Refresh` |
 | [`azuniverse-identity`](crates/azuniverse-identity) | On `main` | Bearer challenge, `off`/`basic`/`jwks` validation, remote JWKS over `azuniverse-http`, local ES256 issuer, experimental managed-identity endpoint, optional RBAC |
 | [`azuniverse-tls`](crates/azuniverse-tls) | On `main` | Local development CA and rustls server identity loading (PEM/PFX) |
-| `azuniverse-events` | Planned (`v0.4.0`) | Event Grid + CloudEvents 1.0 envelopes, outbound publisher, retry/backoff, dead-letter |
-| `azuniverse-discovery` | Planned (`v0.3.0`) | Local service registry (`endpoints`, ports, connection strings) + `azuniverse env` |
-| `azuniverse-bench` | Planned (`v0.2.0`) | Startup, RSS, and 1/8/32-client p50/p99 load harness (including Azurite comparison) |
-| `azuniverse-ui` | Planned (`v0.3.0`) | Feature-gated embedded web UI served under `/ui` on loopback admin port |
+| [`azuniverse-events`](crates/azuniverse-events) | On `main` | Event Grid and CloudEvents 1.0 envelopes, opt-in outbound delivery, bounded retries, metadata-only dead letters |
+| [`azuniverse-discovery`](crates/azuniverse-discovery) | On `main` | Local service registry and shell environment formatters; no host command or routes yet |
+| [`azuniverse-bench`](crates/azuniverse-bench) | On `main` | Bounded parallel load harness, latency percentiles, startup/RSS measurements, and baseline comparisons |
+| `azuniverse-ui` | PR in progress | Feature-gated embedded web UI under `/ui` on the loopback admin port |
+| `azuniverse` | Planned / next | Optional host binary for shared local services |
 
 ## CI and release pipelines
 

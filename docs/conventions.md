@@ -47,15 +47,17 @@ keeping Azure service semantics out of the platform core.
 
 ## Still ahead
 
-1. **Remaining crates:** `azuniverse-bench`, `azuniverse-discovery`,
-   `azuniverse-ui`, `azuniverse-events`, and the optional `azuniverse` host
-   binary. The ten crates on `main` are not yet consumed by any product.
+1. **Remaining workspace work:** Thirteen libraries are on `main` (see the
+   [crate matrix](../README.md#crates)). The `azuniverse-ui` integration PR is
+   in progress, and the optional `azuniverse` host binary is planned next.
+   No product consumes the crates yet, and no release tag has been published.
 2. **Downstream product checks:** Run real Azuifer and Azcipher builds/tests
    against platform PRs once those products adopt their first pinned crates.
-3. **crates.io & host binary publishing:** Add `release-plz` crate publishing,
-   six-target native host archives, `cargo-binstall`, GHCR multi-arch images,
-   and `monk-eee/tap` Homebrew formulas once the first crate release and host
-   binary are ready. See [Releases](releases.md).
+3. **crates.io & host binary publishing:** Finish the first registry release
+   using the package and credential gates in [Releases](releases.md). Add
+   `release-plz` automation after bootstrap, and six-target native archives,
+   `cargo-binstall`, GHCR multi-arch images, and `monk-eee/tap` Homebrew
+   formulas once the host binary is ready.
 4. **Fuzzing & separate MSRV lane:** Add Bolero fuzz targets for wire/protocol
    parsers and split MSRV CI once `rust-version` diverges from the pinned
    development toolchain.

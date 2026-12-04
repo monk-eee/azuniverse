@@ -1,6 +1,6 @@
 # ADR-0009: Add service-independent event delivery
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
