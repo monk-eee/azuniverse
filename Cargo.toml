@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/azuniverse-bench",
     "crates/azuniverse-clock",
     "crates/azuniverse-faults",
     "crates/azuniverse-http",
