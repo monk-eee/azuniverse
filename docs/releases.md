@@ -36,10 +36,13 @@ GitHub build-provenance attestations are not operating-system code signatures.
   (starting with leaf crates like `azuniverse-clock`) via `release-plz` so
   downstream products can pin exact registry versions instead of git tags.
 - **Host binary & container (`v0.3.0`+):** Once the `azuniverse` host binary
-  exists, extend [release.yml](../.github/workflows/release.yml) with Azuifer's
-  six native target archives (Linux musl, macOS, Windows on x64 and ARM64),
+  exists, extend [release.yml](../.github/workflows/release.yml) with Azuifer
+  `v0.4.0`'s six native target archives (Linux glibc `x86_64-unknown-linux-gnu`
+  and `aarch64-unknown-linux-gnu` — required by `seismograph`'s
+  `libc::backtrace` — plus macOS and Windows on x64 and ARM64),
   `cargo-binstall` metadata, `monk-eee/tap` Homebrew formula, and non-root
-  multi-arch GHCR images labelled `MIT OR Apache-2.0`.
+  multi-arch Azure Linux `distroless/base` GHCR images labelled
+  `MIT OR Apache-2.0`.
 
 See [specification §10](specs/azuniverse.md#10-versioning-release-and-publishing)
 and [conventions](conventions.md#still-ahead).

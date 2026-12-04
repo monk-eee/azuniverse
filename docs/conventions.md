@@ -1,9 +1,11 @@
 # Azuifer convention adoption
 
-Reference: [Azuifer revision 1cfb1c0](https://github.com/monk-eee/azuifer/tree/1cfb1c0368d561f20471798c17501e96d94a3efc).
-Azuniverse shares Azuifer's contributor rules, Rust workspace hygiene, audit
-tooling, and CI/release discipline while keeping Azure service semantics out of
-the platform core.
+Reference: [Azuifer `v0.4.0` (`50c873c`)](https://github.com/monk-eee/azuifer/tree/50c873c82b95432bc7d24f5323f54ca3b3259294).
+Azuniverse shares Azuifer `v0.4.0`'s contributor rules, Rust workspace hygiene,
+Microsoft Oxidizer platform stack (`arty`, `anyspawn`, `tick`, `data_privacy`,
+`observed`, `rallocator`, `seismograph`, ring-only `fetch`, `seatbelt`,
+`uniflight`, `ohno`, `fundle`), audit tooling, and CI/release discipline while
+keeping Azure service semantics out of the platform core.
 
 ## Active conventions
 

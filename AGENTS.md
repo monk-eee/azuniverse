@@ -52,9 +52,17 @@ not evidence that an unbuilt crate or downstream integration works.
 - Bound channels, buffers and streamed input. Keep blocking database and
   filesystem work off async executor threads. Inject time where behavior
   depends on it; test exact boundaries without wall-clock sleeps.
-- Prefer the standard library and existing dependencies. Justify additions
-  and apply [deny.toml](deny.toml). Do not automatically import every Azuifer
-  dependency or its product-specific Oxidizer choices.
+- Prefer the standard library and existing workspace dependencies. Azuniverse
+  targets **Azuifer `v0.4.0`** and adopts the **Microsoft Oxidizer** platform
+  stack verified in Azuifer's `ADR-0078`: `arty` / `arty_tokio` / `anyspawn`
+  (runtime and centralized spawning), `tick` (clock), `data_privacy`
+  (`Sensitive` behind private `Credential`, zero unsafe), `observed`
+  (default-redacting typed events), `rallocator` (`backend = dynamic, default = system`)
+  and `seismograph` (monitor disabled by default), ring-only `fetch` /
+  `fetch_hyper` / `fetch_tls` + `seatbelt` / `seatbelt_http` / `recoverable` /
+  `layered` / `templated_uri` / `uniflight` (outbound HTTP and JWKS coalescing),
+  `ohno` (`app-err`), `fundle`, and dev-only `future_assert`. Apply
+  [deny.toml](deny.toml) and keep `Cargo.lock` on public crates.io sources only.
 - Source files at 1,000-1,999 lines are an informational review band;
   2,000 or more is a hard failure. Report growth in already-large files.
   Split by responsibility, not to manufacture many files just under a limit.

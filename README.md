@@ -16,7 +16,7 @@ Azuniverse is **not** an emulator and **not** a monorepo. It contains zero Azure
 
 ## Status
 
-**Active build-out (`v0.1.0` & `v0.2.0` crates landing on `main`).** Six platform crates are built, tested, and merged in the Cargo workspace ([`azuniverse-clock`](crates/azuniverse-clock), [`azuniverse-runtime`](crates/azuniverse-runtime), [`azuniverse-seed`](crates/azuniverse-seed), [`azuniverse-trace`](crates/azuniverse-trace), [`azuniverse-store`](crates/azuniverse-store), and [`azuniverse-faults`](crates/azuniverse-faults)), with `azuniverse-testkit`, `azuniverse-identity`, and `azuniverse-tls` in progress. No product consumes the crates or publishes a release tag yet.
+**Active build-out (targeting Azuifer `v0.4.0` + Microsoft Oxidizer platform).** Six platform crates are on `main` ([`azuniverse-clock`](crates/azuniverse-clock), [`azuniverse-runtime`](crates/azuniverse-runtime), [`azuniverse-seed`](crates/azuniverse-seed), [`azuniverse-trace`](crates/azuniverse-trace), [`azuniverse-store`](crates/azuniverse-store), and [`azuniverse-faults`](crates/azuniverse-faults)), with `azuniverse-testkit`, `azuniverse-identity`, `azuniverse-tls`, and full Microsoft Oxidizer (`arty`, `anyspawn`, `tick`, `data_privacy`, `observed`, `rallocator`, `fetch`, `seatbelt`, `uniflight`, `ohno`, `fundle`) alignment in flight. No product consumes the crates or publishes a release tag yet.
 
 ## Architecture
 
