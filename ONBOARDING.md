@@ -4,10 +4,10 @@
 
 Azuniverse is the shared Rust platform beneath the `az*` emulator family, not an
 emulator itself. Azuifer owns Azure Storage semantics; Azcipher owns Key Vault.
-Each product stays independently runnable as a single binary even once
-Azuniverse adds its optional host.
+Products are designed to run as standalone binaries without the optional host.
 
-The Cargo workspace currently contains fourteen platform libraries on `main`:
+The Cargo workspace has 15 packages on `main`: the optional
+[`azuniverse` host binary](crates/azuniverse) and fourteen platform libraries:
 [`azuniverse-clock`](crates/azuniverse-clock),
 [`azuniverse-runtime`](crates/azuniverse-runtime),
 [`azuniverse-seed`](crates/azuniverse-seed),
@@ -22,9 +22,10 @@ The Cargo workspace currently contains fourteen platform libraries on `main`:
 [`azuniverse-discovery`](crates/azuniverse-discovery),
 [`azuniverse-events`](crates/azuniverse-events), and
 [`azuniverse-ui`](crates/azuniverse-ui).
-No product consumes them yet, and no release tag has been published.
-The optional `azuniverse` host binary is in progress and not yet on `main`. Check
-[README](README.md#status) for the current crate matrix.
+Azuifer and Azcipher do not yet consume these libraries or register with the
+host. Azuniverse has no release tag or crates.io publication. The five-SDK
+`DefaultAzureCredential` managed-identity spike is still open; see
+[ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria).
 
 ## Read in this order
 
@@ -53,6 +54,7 @@ The optional `azuniverse` host binary is in progress and not yet on `main`. Chec
 | Service registry & environment formatting | [crates/azuniverse-discovery](crates/azuniverse-discovery) |
 | Event envelopes, outbound delivery & metadata-only dead letters | [crates/azuniverse-events](crates/azuniverse-events), [ADR-0009](docs/adr.d/0009-events-crate.md) |
 | Embedded loopback admin UI | [crates/azuniverse-ui](crates/azuniverse-ui) |
+| Optional host and child-process launcher | [crates/azuniverse](crates/azuniverse), [ADR-0010](docs/adr.d/0010-host-binary.md) |
 | Docs/ADR, source-size & package-input audits (Python 3.11+ for the full suite) | [audit-docs.py](scripts/audit-docs.py), [audit-file-size.py](scripts/audit-file-size.py), [audit-packages.py](scripts/audit-packages.py), [test_audits.py](scripts/test_audits.py) |
 | CI, coverage, release & nightly quality | [ci.yml](.github/workflows/ci.yml), [rust.yml](.github/workflows/rust.yml), [release.yml](.github/workflows/release.yml), [quality.yml](.github/workflows/quality.yml) |
 
@@ -60,8 +62,8 @@ All checks run offline with no Azure credentials or private feeds.
 
 ## First contribution
 
-Run the [local validation commands](CONTRIBUTING.md#validation) first. Pick an
-open crate or ADR, check the working reference implementation in
+Run the [local validation commands](CONTRIBUTING.md#validation) first. For a
+new extraction, check the working reference implementation in
 [Azuifer](https://github.com/monk-eee/azuifer), and follow
 [the extraction plan](docs/specs/azuniverse.md#12-azuifer-extraction-plan).
 Keep platform crates completely free of Azure service semantics.

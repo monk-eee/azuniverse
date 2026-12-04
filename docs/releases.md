@@ -33,17 +33,18 @@ GitHub build-provenance attestations are not operating-system code signatures.
 
 ## crates.io first release
 
-The GitHub workflow above does not upload to crates.io. The order below is for
-the 14-library workspace and the initial `0.1.0` package
-version. Before approving a release, confirm the manifest, dependency graph,
-crate ownership/name availability, version pins and changelog at the selected
-commit. The host binary is in progress and not included below; review its
-distribution plan separately once it joins the workspace.
+The GitHub workflow above does not upload to crates.io. Azuniverse has no
+release tag or crates.io publication. The order below covers all 15 workspace
+packages at their initial `0.1.0` version: fourteen libraries and the optional
+host binary. Before approving a release, confirm the manifest, dependency
+graph, crate ownership/name availability, version pins and changelog at the
+selected commit.
 
 | Stage | Publish in this order | Workspace dependencies |
 | --- | --- | --- |
 | 1 | `azuniverse-bench`, `azuniverse-clock`, `azuniverse-discovery`, `azuniverse-faults`, `azuniverse-http`, `azuniverse-seed`, `azuniverse-store`, `azuniverse-testkit`, `azuniverse-tls`, `azuniverse-trace`, `azuniverse-ui` | None |
 | 2 | `azuniverse-runtime`, `azuniverse-identity`, `azuniverse-events` | Runtime needs clock; identity and events need clock and HTTP |
+| 3 | [`azuniverse`](../crates/azuniverse) | Direct: clock, discovery, faults, TLS, trace and UI (Stage 1), plus identity and runtime (Stage 2). Transitive: HTTP (Stage 1) via identity. |
 
 ### Package checks
 
@@ -67,10 +68,12 @@ README, both license texts (`LICENSE-MIT` and `LICENSE-APACHE`), and only
 public inputs. A passing Cargo check alone does not prove that the archive
 contains the license texts. If a package lacks either license text or the
 intended README, fix the package before approving its upload. Confirm that each
-internal path dependency has a registry version matching its own release. A single-package
-package or dry run resolves internal dependencies from crates.io, so stage 2
-cannot pass against crates.io until the exact clock and HTTP versions are
-visible there. Do not skip verification to work around that dependency.
+internal path dependency has a registry version matching its own release.
+Verifying an archive or running a publish dry run resolves internal
+dependencies from crates.io. Stage 2 needs the exact clock and HTTP versions
+in the index; Stage 3 also needs the host's other Stage 1 dependencies and the
+Stage 2 identity and runtime versions. Do not skip verification to work
+around missing registry versions.
 
 ### Authenticate and publish
 
@@ -102,14 +105,15 @@ GitHub Release for the same tag.
 
 - **Registry automation:** Adopt `release-plz` after validating the first
   release so downstream products can pin exact registry versions.
-- **Host binary & container (`v0.3.0`+):** Once the `azuniverse` host binary
-  exists, extend [release.yml](../.github/workflows/release.yml) with Azuifer
+- **Host binary distribution:** The host builds from source on `main`, but
+  the release workflow packages source, not native binaries. Extend
+  [release.yml](../.github/workflows/release.yml) with Azuifer
   `v0.4.0`'s six native target archives (Linux glibc `x86_64-unknown-linux-gnu`
   and `aarch64-unknown-linux-gnu` — required by `seismograph`'s
   `libc::backtrace` — plus macOS and Windows on x64 and ARM64),
-  `cargo-binstall` metadata, `monk-eee/tap` Homebrew formula, and non-root
+  `cargo-binstall` metadata, and a `monk-eee/tap` Homebrew formula. Non-root
   multi-arch Azure Linux `distroless/base` GHCR images labelled
-  `MIT OR Apache-2.0`.
+  `MIT OR Apache-2.0` can be offered as an optional distribution.
 
 See [specification §10](specs/azuniverse.md#10-versioning-release-and-publishing)
 and [conventions](conventions.md#still-ahead).
