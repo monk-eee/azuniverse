@@ -1,6 +1,6 @@
 # ADR-0005: Extract the seed loading and payload crate
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 

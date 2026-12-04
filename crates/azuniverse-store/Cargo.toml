@@ -1,0 +1,23 @@
+[package]
+name = "azuniverse-store"
+description = "Guarded SQLite storage with versioned migrations, a writer thread and a WAL reader pool for the az* emulator family"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["emulator", "sqlite", "wal", "storage", "migrations"]
+categories = ["database", "development-tools::testing"]
+
+[dependencies]
+rusqlite = { version = "0.43", features = ["bundled", "unlock_notify"] }
+tokio = { version = "1", features = ["rt", "sync"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync"] }
+
+[lints]
+workspace = true
