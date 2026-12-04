@@ -1,0 +1,2 @@
+# The workspace lockfile governs once this crate joins the root workspace.
+/Cargo.lock

@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Azuniverse admin</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script src="/ui/app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Azuniverse admin</h1>
+  <p id="status" class="muted">Loading status…</p>
+</header>
+
+<nav aria-label="Panels">
+  <button type="button" data-panel="requests" aria-pressed="true">Requests</button>
+  <button type="button" data-panel="clock" aria-pressed="false">Clock</button>
+  <button type="button" data-panel="faults" aria-pressed="false">Faults</button>
+  <button type="button" data-panel="checkpoints" aria-pressed="false">Checkpoints</button>
+  <button type="button" data-panel="services" aria-pressed="false">Services</button>
+</nav>
+
+<main>
+  <section id="panel-requests" class="panel">
+    <h2>Request inspector</h2>
+    <div class="controls">
+      <label>Product <input id="filter-service" autocomplete="off"></label>
+      <label>Status <input id="filter-status" inputmode="numeric" autocomplete="off" size="4"></label>
+      <label>Route prefix <input id="filter-path" autocomplete="off"></label>
+      <label><input id="requests-live" type="checkbox"> Live</label>
+      <button type="button" id="requests-refresh">Refresh</button>
+    </div>
+    <p id="requests-message" class="message" role="status"></p>
+    <table>
+      <thead>
+        <tr><th>Time</th><th>Product</th><th>Method</th><th>Path</th><th>Status</th><th>ms</th></tr>
+      </thead>
+      <tbody id="requests-body"></tbody>
+    </table>
+    <h3>Selected request (redacted)</h3>
+    <pre id="request-detail" class="muted">Select a row.</pre>
+  </section>
+
+  <section id="panel-clock" class="panel" hidden>
+    <h2>Clock</h2>
+    <pre id="clock-state"></pre>
+    <div class="controls">
+      <label>Set to <input id="clock-at" placeholder="2026-01-01T00:00:00Z" autocomplete="off"></label>
+      <button type="button" id="clock-set">Set</button>
+      <label>Advance by <input id="clock-by" placeholder="PT1H" autocomplete="off" size="8"></label>
+      <button type="button" id="clock-advance">Advance</button>
+      <button type="button" id="clock-freeze">Freeze</button>
+      <button type="button" id="clock-resume">Resume</button>
+      <button type="button" id="clock-refresh">Refresh</button>
+    </div>
+    <p id="clock-message" class="message" role="status"></p>
+  </section>
+
+  <section id="panel-faults" class="panel" hidden>
+    <h2>Faults</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Rule</th><th></th></tr></thead>
+      <tbody id="faults-body"></tbody>
+    </table>
+    <label class="block">New rule (JSON)
+      <textarea id="fault-rule" rows="4" spellcheck="false"></textarea>
+    </label>
+    <div class="controls">
+      <button type="button" id="fault-add">Turn on</button>
+      <button type="button" id="faults-refresh">Refresh</button>
+    </div>
+    <p id="faults-message" class="message" role="status"></p>
+  </section>
+
+  <section id="panel-checkpoints" class="panel" hidden>
+    <h2>Checkpoints</h2>
+    <ul id="checkpoints-list"></ul>
+    <div class="controls">
+      <label>Name <input id="checkpoint-name" autocomplete="off"></label>
+      <button type="button" id="checkpoint-create">Snapshot</button>
+      <button type="button" id="checkpoints-refresh">Refresh</button>
+    </div>
+    <p id="checkpoints-message" class="message" role="status"></p>
+  </section>
+
+  <section id="panel-services" class="panel" hidden>
+    <h2>Services</h2>
+    <p class="muted">Connection-string values stay private; copy a variable name and export it with <code>azuniverse env</code>.</p>
+    <div id="services-list"></div>
+    <div class="controls">
+      <button type="button" id="services-refresh">Refresh</button>
+    </div>
+    <p id="services-message" class="message" role="status"></p>
+  </section>
+</main>
+</body>
+</html>
