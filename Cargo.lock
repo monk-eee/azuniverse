@@ -302,11 +302,15 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "azuniverse-clock",
+ "azuniverse-http",
  "base64",
+ "future_assert",
+ "futures-util",
  "ring",
  "serde",
  "serde_json",
  "tempfile",
+ "tick",
  "tokio",
 ]
 

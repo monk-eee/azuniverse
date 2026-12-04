@@ -1,6 +1,6 @@
 # ADR-0008: Adopt the Microsoft Oxidizer platform stack verified by Azuifer v0.4.0
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -70,6 +70,16 @@ versions inline.
     `seatbelt`/`seatbelt_http`, `recoverable` and `layered`.
   - `templated_uri` provides URIs, and `uniflight` provides coalescing
     (`Refresh`).
+- **`azuniverse-identity` remote JWKS** (follow-up on this track, extracted
+  from Azuifer v0.4.0's `oauth/jwks.rs`). [ADR-0007](0007-identity-crate.md)
+  left remote fetching out of scope; it now runs over `azuniverse-http`.
+  - `JwksCache` and `RemoteJwksValidator` fetch the JWKS through `GetPolicy`:
+    1 MiB cap, 3 s per attempt, 10 s in total, and at most 2 retries, only
+    for transport failures, timeouts, 429 and 5xx.
+  - Concurrent refreshes share one request through `Refresh`.
+  - An unknown key id refreshes at most once per 30 s on the injected `tick`
+    clock, including after failures. Key ids from tokens are never cached.
+  - A failed refresh keeps the last valid keys.
 
 Out of scope:
 
