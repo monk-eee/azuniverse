@@ -94,7 +94,7 @@ process composes them, and no product registers with a host yet.
 
 ## Verification criteria
 
-Real-binary tests in `crates/azuniverse/tests/host.rs`, run on loopback
+Real-binary tests in `crates/azuniverse/tests/host.rs` and `tests/up.rs`, run on loopback
 ephemeral ports. Each of these would fail if the invariant broke:
 
 - `/healthz`, `/readyz`, `/status`, `/ui` and `/discovery/services` respond.
@@ -124,7 +124,7 @@ ephemeral ports. Each of these would fail if the invariant broke:
 - `serve` exits non-zero before listening for each of these: a non-loopback
   bind without `--ui-allow-remote`, the issuer on a non-loopback bind, and
   `--test-clock` on a non-loopback bind.
-- `up`, tested with an offline `fake-product` example:
+- `up`, tested with an offline stand-in product (the `up` test binary itself):
   - It launches the product with the expected flags.
   - The product registers with the host.
   - A clock advance reaches the product's admin API.

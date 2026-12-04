@@ -34,7 +34,7 @@ impl DataDir {
                 create_private_dir(path)?;
                 refuse_link(path)?;
                 Ok(Self {
-                    path: path.to_path_buf(),
+                    path: resolve(path)?,
                     _temporary: None,
                 })
             }
@@ -42,7 +42,7 @@ impl DataDir {
                 let temporary = TempDir::with_prefix("azuniverse-")
                     .into_app_err("could not create a temporary data directory")?;
                 Ok(Self {
-                    path: temporary.path().to_path_buf(),
+                    path: resolve(temporary.path())?,
                     _temporary: Some(temporary),
                 })
             }
@@ -81,6 +81,7 @@ pub fn export(
     password: &str,
 ) -> Result<(), AppError> {
     refuse_link(dir)?;
+    let dir = &resolve(dir)?;
     let bundle = dir.join(CA_BUNDLE_NAME);
     match fs::symlink_metadata(&bundle) {
         Ok(metadata) if metadata.file_type().is_file() => {}
@@ -134,6 +135,21 @@ fn create_private_dir(path: &Path) -> Result<(), AppError> {
     builder
         .create(path)
         .into_app_err_with(|| format!("could not create {}", path.display()))
+}
+
+/// Resolves ancestor links, such as macOS's /var -> /private/var, after the
+/// caller refused a linked final component; the CA refuses any linked component.
+/// Windows keeps the path as given, because its canonical form is a verbatim
+/// \\?\ device path.
+fn resolve(path: &Path) -> Result<PathBuf, AppError> {
+    #[cfg(unix)]
+    {
+        fs::canonicalize(path).into_app_err_with(|| format!("could not resolve {}", path.display()))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(path.to_path_buf())
+    }
 }
 
 fn refuse_link(path: &Path) -> Result<(), AppError> {

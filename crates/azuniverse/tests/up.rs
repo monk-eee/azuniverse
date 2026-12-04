@@ -1,0 +1,261 @@
+//! `azuniverse up` against a real stand-in product, with no example or external binary.
+//!
+//! This target has no libtest harness. With `FAKE_PRODUCT_LOG` set, the binary
+//! acts as the product: it records its arguments and admin requests in that
+//! file, registers with `AZUNIVERSE_ADMIN_URL`, and exits cleanly when standard
+//! input closes (or at once with `FAKE_PRODUCT_EXIT_CODE`). Without it, the
+//! binary copies itself onto a temporary `PATH` as `fake-product` and runs the
+//! tests, so `cargo test --tests` (as `cargo llvm-cov` runs it) needs nothing else.
+
+mod common;
+
+use std::{
+    env, fs,
+    fs::OpenOptions,
+    io::{self, BufRead as _, BufReader, Read as _, Write as _},
+    net::{TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Stdio},
+    sync::{Arc, Mutex},
+    thread,
+};
+
+use common::{BIN, Host, TestResult, eventually, get, post};
+use tempfile::TempDir;
+
+const PRODUCT: &str = "fake-product";
+
+type Case = (&'static str, fn() -> TestResult);
+
+fn main() -> ExitCode {
+    if let Ok(log) = env::var("FAKE_PRODUCT_LOG") {
+        return match product(&log) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("{PRODUCT}: {error}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    let tests: [Case; 2] = [
+        (
+            "up_launches_products_fans_out_the_clock_and_stops_them",
+            up_launches_products_fans_out_the_clock_and_stops_them,
+        ),
+        (
+            "up_fails_for_missing_or_crashing_products",
+            up_fails_for_missing_or_crashing_products,
+        ),
+    ];
+    let mut failed = 0;
+    for (name, test) in tests {
+        match test() {
+            Ok(()) => println!("test {name} ... ok"),
+            Err(error) => {
+                failed += 1;
+                println!("test {name} ... FAILED\n  {error}");
+            }
+        }
+    }
+    println!(
+        "\ntest result: {}. {} passed; {failed} failed",
+        if failed == 0 { "ok" } else { "FAILED" },
+        tests.len() - failed
+    );
+    if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// A temporary `PATH` directory holding a copy of this binary named `fake-product`.
+fn product_path() -> TestResult<(TempDir, PathBuf)> {
+    let dir = tempfile::tempdir()?;
+    let file = if cfg!(windows) {
+        format!("{PRODUCT}.exe")
+    } else {
+        PRODUCT.to_owned()
+    };
+    fs::copy(env::current_exe()?, dir.path().join(file))?;
+    let path = dir.path().to_path_buf();
+    Ok((dir, path))
+}
+
+fn path_str(path: &Path) -> TestResult<&str> {
+    Ok(path.to_str().ok_or("non-UTF-8 path")?)
+}
+
+fn up_launches_products_fans_out_the_clock_and_stops_them() -> TestResult {
+    let (_bin, path) = product_path()?;
+    let data = tempfile::tempdir()?;
+    let log = data.path().join("product.log");
+    let host = Host::start(
+        &[
+            "up",
+            "--with",
+            PRODUCT,
+            "--in-memory",
+            "--admin-port",
+            "0",
+            "--identity-port",
+            "0",
+            "--test-clock=2026-01-01T00:00:00Z",
+            "--shutdown-on-stdin-eof",
+        ],
+        &[
+            ("PATH", path_str(&path)?),
+            ("FAKE_PRODUCT_LOG", path_str(&log)?),
+        ],
+    )?;
+
+    eventually(|| {
+        let services = get(&host.admin, "/discovery/services")?.json()?;
+        Ok(services["services"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|service| service["name"] == PRODUCT)))
+    })?;
+    let advanced = post(&host.admin, "/clock/advance?by=PT1H", "{}")?.json()?;
+    assert_eq!(advanced["products"][0]["service"], PRODUCT);
+    assert_eq!(advanced["products"][0]["status"], 200);
+
+    assert!(host.stop()?.success());
+    let lines = fs::read_to_string(&log)?;
+    assert!(
+        lines.contains(
+            "args serve --shutdown-on-stdin-eof --in-memory --test-clock=2026-01-01T00:00:00.000Z"
+        ),
+        "{lines}"
+    );
+    assert!(lines.contains("registered HTTP/1.1 200"), "{lines}");
+    assert!(
+        lines.contains("request POST /clock/advance?by=PT1H"),
+        "{lines}"
+    );
+    assert!(
+        lines.trim_end().ends_with("stopped"),
+        "graceful stop: {lines}"
+    );
+    Ok(())
+}
+
+fn up_fails_for_missing_or_crashing_products() -> TestResult {
+    let (_bin, path) = product_path()?;
+    let up = [
+        "up",
+        "--in-memory",
+        "--admin-port",
+        "0",
+        "--identity-port",
+        "0",
+        "--with",
+    ];
+    let missing = Command::new(BIN)
+        .args(up)
+        .arg("no-such-product")
+        .env("PATH", &path)
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(!missing.status.success());
+    assert!(String::from_utf8(missing.stderr)?.contains("not found on PATH"));
+
+    let data = tempfile::tempdir()?;
+    let log = data.path().join("product.log");
+    let crashed = Command::new(BIN)
+        .args(up)
+        .arg(PRODUCT)
+        .env("PATH", &path)
+        .env("FAKE_PRODUCT_LOG", &log)
+        .env("FAKE_PRODUCT_EXIT_CODE", "3")
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(!crashed.status.success());
+    assert!(String::from_utf8(crashed.stderr)?.contains("exited unexpectedly"));
+    assert!(fs::read_to_string(&log)?.contains("exit 3"));
+    Ok(())
+}
+
+// The stand-in product.
+
+fn product(log: &str) -> io::Result<ExitCode> {
+    let log = Arc::new(Mutex::new(
+        OpenOptions::new().create(true).append(true).open(log)?,
+    ));
+    let write = |line: String| -> io::Result<()> {
+        let mut file = log
+            .lock()
+            .map_err(|_| io::Error::other("log lock poisoned"))?;
+        writeln!(file, "{line}")?;
+        file.flush()
+    };
+    write(format!(
+        "args {}",
+        env::args().skip(1).collect::<Vec<_>>().join(" ")
+    ))?;
+    if let Ok(code) = env::var("FAKE_PRODUCT_EXIT_CODE") {
+        let code = code.parse::<u8>().map_err(io::Error::other)?;
+        write(format!("exit {code}"))?;
+        return Ok(ExitCode::from(code));
+    }
+
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let admin_url = format!("http://{}", listener.local_addr()?);
+    let server_log = Arc::clone(&log);
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            if let Ok(line) = answer(stream)
+                && let Ok(mut file) = server_log.lock()
+            {
+                let _ = writeln!(file, "request {line}");
+                let _ = file.flush();
+            }
+        }
+    });
+
+    let host = env::var("AZUNIVERSE_ADMIN_URL").map_err(io::Error::other)?;
+    let body = format!(r#"{{"name":"{PRODUCT}","admin_url":"{admin_url}"}}"#);
+    let status = register(&host, &body)?;
+    write(format!("registered {status}"))?;
+
+    io::copy(&mut io::stdin().lock(), &mut io::sink())?;
+    write("stopped".to_owned())?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Reads one request and answers `200 {}`; returns the request line.
+fn answer(stream: TcpStream) -> io::Result<String> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut request_line = String::new();
+    reader.read_line(&mut request_line)?;
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header)? == 0 || header == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap_or(0);
+        }
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    let mut stream = stream;
+    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")?;
+    Ok(request_line.trim_end().to_owned())
+}
+
+fn register(base: &str, body: &str) -> io::Result<String> {
+    let authority = base.trim_start_matches("http://");
+    let mut stream = TcpStream::connect(authority)?;
+    write!(
+        stream,
+        "POST /discovery/register HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\
+         x-azuniverse-ui: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )?;
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply)?;
+    Ok(reply.lines().next().unwrap_or_default().to_owned())
+}
