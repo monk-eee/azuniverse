@@ -63,7 +63,8 @@ pub struct GetPolicy {
     attempt_timeout: Duration,
     total_timeout: Duration,
     retries: u32,
-    retry_delay: Duration,
+    retry_base_delay: Duration,
+    retry_max_delay: Duration,
 }
 
 impl GetPolicy {
@@ -85,18 +86,67 @@ impl GetPolicy {
             attempt_timeout,
             total_timeout,
             retries: 0,
-            retry_delay: Duration::ZERO,
+            retry_base_delay: Duration::ZERO,
+            retry_max_delay: Duration::ZERO,
         })
     }
 
-    /// Opt in to retrying transient failures. Permanent statuses and oversized bodies are not retried.
+    /// Opt in to retrying transient failures with a fixed maximum delay.
+    /// Permanent statuses and oversized bodies are not retried.
     pub fn with_retries(mut self, count: u32, delay: Duration) -> Result<Self, GetError> {
         if count > 10 || delay > self.total_timeout {
             return Err(GetError::InvalidPolicy);
         }
         self.retries = count;
-        self.retry_delay = delay;
+        self.retry_base_delay = delay;
+        self.retry_max_delay = delay;
         Ok(self)
+    }
+
+    /// Opt in to retrying transient failures with capped exponential backoff.
+    /// `base_delay` must be non-zero, at most `max_delay`, and `max_delay` must
+    /// fit within the total timeout.
+    pub fn with_exponential_backoff(
+        mut self,
+        count: u32,
+        base_delay: Duration,
+        max_delay: Duration,
+    ) -> Result<Self, GetError> {
+        if count > 10
+            || base_delay.is_zero()
+            || base_delay > max_delay
+            || max_delay > self.total_timeout
+        {
+            return Err(GetError::InvalidPolicy);
+        }
+        self.retries = count;
+        self.retry_base_delay = base_delay;
+        self.retry_max_delay = max_delay;
+        Ok(self)
+    }
+
+    pub fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
+    pub fn attempt_timeout(&self) -> Duration {
+        self.attempt_timeout
+    }
+
+    pub fn total_timeout(&self) -> Duration {
+        self.total_timeout
+    }
+
+    pub fn retries(&self) -> u32 {
+        self.retries
+    }
+
+    pub fn retry_base_delay(&self) -> Duration {
+        self.retry_base_delay
+    }
+
+    pub fn retry_max_delay(&self) -> Duration {
+        self.retry_max_delay
     }
 
     pub async fn get(
@@ -121,8 +171,8 @@ impl GetPolicy {
             Retry::layer("outbound_get_retry", &context)
                 .clone_input()
                 .max_retry_attempts(self.retries)
-                .base_delay(self.retry_delay)
-                .max_delay(self.retry_delay)
+                .base_delay(self.retry_base_delay)
+                .max_delay(self.retry_max_delay)
                 .recovery_with(|result: &Result<Vec<u8>, GetError>, _| {
                     result
                         .as_ref()

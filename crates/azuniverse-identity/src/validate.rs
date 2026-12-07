@@ -1,12 +1,12 @@
 use std::fmt;
 use std::sync::{Arc, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azuniverse_clock::Clock;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-use crate::jwt::{Claims, Jwt, JwtError, KeySet};
+use crate::jwt::{AllowedAlgorithms, Claims, Jwt, JwtError, KeySet};
 
 /// Entra's own clock-skew tolerance for `exp` and `nbf`.
 pub const DEFAULT_TOLERANCE: Duration = Duration::from_secs(300);
@@ -44,6 +44,9 @@ pub struct ValidatorConfig {
     pub audiences: Vec<String>,
     /// Allowed clock skew on `exp` and `nbf`.
     pub tolerance: Duration,
+    /// Allowed signature algorithms in `jwks` mode. Defaults to both `RS256`
+    /// and `ES256`.
+    pub allowed_algorithms: AllowedAlgorithms,
 }
 
 impl Default for ValidatorConfig {
@@ -53,6 +56,7 @@ impl Default for ValidatorConfig {
             issuers: Vec::new(),
             audiences: Vec::new(),
             tolerance: DEFAULT_TOLERANCE,
+            allowed_algorithms: AllowedAlgorithms::all(),
         }
     }
 }
@@ -81,8 +85,10 @@ pub enum ConfigError {
     BasicRequiresLoopback,
     /// `jwks` was chosen without an accepted issuer.
     JwksRequiresIssuer,
-    /// `jwks` was chosen without keys.
+    /// `jwks` was chosen without keys permitted by the algorithm policy.
     JwksRequiresKeys,
+    /// The validator and JWKS cache allow no signature algorithm in common.
+    IncompatibleAlgorithms,
 }
 
 impl fmt::Display for ConfigError {
@@ -92,29 +98,74 @@ impl fmt::Display for ConfigError {
                 "basic bearer validation does not verify signatures and requires loopback binding"
             }
             Self::JwksRequiresIssuer => "jwks bearer validation requires an accepted issuer",
-            Self::JwksRequiresKeys => "jwks bearer validation requires at least one key",
+            Self::JwksRequiresKeys => "jwks bearer validation requires at least one usable key",
+            Self::IncompatibleAlgorithms => {
+                "validator and JWKS cache allow no signature algorithm in common"
+            }
         })
     }
 }
 
 impl std::error::Error for ConfigError {}
 
-/// A token that failed validation. The reason is for diagnostics; clients
-/// should receive one uniform error. It never contains the token.
+/// Why a bearer token failed validation. Structured so callers can map
+/// failure modes without matching strings; clients should still receive one
+/// uniform error. Never contains the token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rejected(pub &'static str);
+#[non_exhaustive]
+pub enum Rejected {
+    /// Bearer token authentication is disabled (`ValidationMode::Off`).
+    Disabled,
+    /// Token parsing or signature verification failed.
+    Jwt(JwtError),
+    /// The `iss` claim is missing or not accepted.
+    InvalidIssuer,
+    /// The `aud` claim is missing or not accepted.
+    InvalidAudience,
+    /// The validation timestamp is before the Unix epoch (1970-01-01T00:00:00Z).
+    ClockBeforeEpoch,
+    /// The `exp` claim is missing or non-finite.
+    MissingExpiry,
+    /// The token has expired (`now > exp + tolerance`).
+    Expired,
+    /// The token is not valid yet (`now + tolerance < nbf`).
+    NotYetValid,
+}
 
-impl fmt::Display for Rejected {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.0)
+impl Rejected {
+    /// A fixed, token-free diagnostic description.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::Disabled => "bearer tokens are disabled",
+            Self::Jwt(error) => error.reason(),
+            Self::InvalidIssuer => "the token issuer is not accepted",
+            Self::InvalidAudience => "the token audience is not accepted",
+            Self::ClockBeforeEpoch => "the clock is before 1970",
+            Self::MissingExpiry => "the token has no exp claim",
+            Self::Expired => "the token has expired",
+            Self::NotYetValid => "the token is not valid yet",
+        }
     }
 }
 
-impl std::error::Error for Rejected {}
+impl fmt::Display for Rejected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.reason())
+    }
+}
+
+impl std::error::Error for Rejected {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Jwt(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl From<JwtError> for Rejected {
     fn from(error: JwtError) -> Self {
-        Self(error.reason())
+        Self::Jwt(error)
     }
 }
 
@@ -158,7 +209,9 @@ impl fmt::Debug for Validator {
 }
 
 impl Validator {
-    /// A validator; `keys` may be empty except in `jwks` mode.
+    /// A validator; `keys` may be empty except in `jwks` mode, where keys are
+    /// filtered to `config.allowed_algorithms` and at least one usable key is
+    /// required.
     ///
     /// # Errors
     ///
@@ -169,14 +222,18 @@ impl Validator {
         keys: KeySet,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, ConfigError> {
-        if config.mode == ValidationMode::Jwks {
+        let keys = if config.mode == ValidationMode::Jwks {
             if config.issuers.is_empty() {
                 return Err(ConfigError::JwksRequiresIssuer);
             }
-            if keys.is_empty() {
+            let filtered = keys.filter_algorithms(config.allowed_algorithms);
+            if filtered.is_empty() {
                 return Err(ConfigError::JwksRequiresKeys);
             }
-        }
+            filtered
+        } else {
+            keys
+        };
         Ok(Self {
             config,
             keys: RwLock::new(Arc::new(keys)),
@@ -189,9 +246,16 @@ impl Validator {
         self.config.mode
     }
 
-    /// Replaces the verification keys, for example after a key rotation.
+    /// The configured signature algorithm policy.
+    pub fn allowed_algorithms(&self) -> AllowedAlgorithms {
+        self.config.allowed_algorithms
+    }
+
+    /// Replaces the verification keys, filtering out any key types excluded by
+    /// the configured algorithm policy.
     pub fn replace_keys(&self, keys: KeySet) {
-        *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(keys);
+        let filtered = keys.filter_algorithms(self.config.allowed_algorithms);
+        *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(filtered);
     }
 
     fn current_keys(&self) -> Arc<KeySet> {
@@ -201,6 +265,7 @@ impl Validator {
     /// A `jwks` validator whose keys arrive later from a remote document.
     pub(crate) fn remote(
         config: ValidatorConfig,
+        allowed_algorithms: AllowedAlgorithms,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, ConfigError> {
         if config.issuers.is_empty() {
@@ -209,6 +274,7 @@ impl Validator {
         Ok(Self {
             config: ValidatorConfig {
                 mode: ValidationMode::Jwks,
+                allowed_algorithms,
                 ..config
             },
             keys: RwLock::new(Arc::new(KeySet::default())),
@@ -223,42 +289,87 @@ impl Validator {
             .any(|accepted| normalize(accepted) == normalize(audience))
     }
 
-    /// Validates `token` against the configured audiences.
+    /// Validates `token` against the configured audiences at the configured
+    /// clock's current time.
     ///
     /// # Errors
     ///
-    /// Returns [`Rejected`] with a token-free reason.
+    /// Returns [`Rejected`] with a structured failure reason.
     pub fn validate(&self, token: &str) -> Result<Principal, Rejected> {
         self.validate_with(token, |audience| self.configured_audience(audience))
     }
 
-    /// Validates `token`, accepting an audience when `accept_audience`
-    /// returns true, for audiences that depend on the request.
+    /// Validates `token` against the configured audiences at `now`.
     ///
     /// # Errors
     ///
-    /// Returns [`Rejected`] with a token-free reason.
+    /// Returns [`Rejected::ClockBeforeEpoch`] when `now < UNIX_EPOCH`, or
+    /// another [`Rejected`] variant on validation failure.
+    pub fn validate_at(&self, token: &str, now: SystemTime) -> Result<Principal, Rejected> {
+        self.validate_at_with(token, now, |audience| self.configured_audience(audience))
+    }
+
+    /// Validates `token` at the configured clock's current time, accepting an
+    /// audience when `accept_audience` returns true, for request-dependent
+    /// audiences.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Rejected`] with a structured failure reason.
     pub fn validate_with(
         &self,
         token: &str,
         accept_audience: impl Fn(&str) -> bool,
     ) -> Result<Principal, Rejected> {
+        self.validate_internal(token, self.clock_now_seconds(), accept_audience)
+    }
+
+    /// Validates `token` at `now` with a per-request audience predicate.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Rejected::ClockBeforeEpoch`] when `now < UNIX_EPOCH`, or
+    /// another [`Rejected`] variant on validation failure.
+    pub fn validate_at_with(
+        &self,
+        token: &str,
+        now: SystemTime,
+        accept_audience: impl Fn(&str) -> bool,
+    ) -> Result<Principal, Rejected> {
+        self.validate_internal(token, system_time_seconds(now), accept_audience)
+    }
+
+    fn validate_internal(
+        &self,
+        token: &str,
+        now_seconds: Result<f64, Rejected>,
+        accept_audience: impl Fn(&str) -> bool,
+    ) -> Result<Principal, Rejected> {
         let mode = self.config.mode;
         if mode == ValidationMode::Off {
-            return Err(Rejected("bearer tokens are disabled"));
+            return Err(Rejected::Disabled);
         }
         let jwt = Jwt::parse(token)?;
         if mode == ValidationMode::Jwks {
-            jwt.verify(&self.current_keys())?;
+            jwt.verify(&self.current_keys(), self.config.allowed_algorithms)?;
         }
-        self.accept_verified(jwt, accept_audience)
+        self.accept_verified_at(jwt, now_seconds, accept_audience)
+    }
+
+    pub(crate) fn clock_now_seconds(&self) -> Result<f64, Rejected> {
+        let millis = self.clock.now_millis();
+        if millis < 0 {
+            return Err(Rejected::ClockBeforeEpoch);
+        }
+        Ok(millis as f64 / 1000.0)
     }
 
     /// The issuer, audience and time checks for a parsed token whose signature
     /// the caller has already verified (or, in `basic`, deliberately not).
-    pub(crate) fn accept_verified(
+    pub(crate) fn accept_verified_at(
         &self,
         jwt: Jwt<'_>,
+        now_seconds: Result<f64, Rejected>,
         accept_audience: impl Fn(&str) -> bool,
     ) -> Result<Principal, Rejected> {
         let mode = self.config.mode;
@@ -273,7 +384,7 @@ impl Validator {
                 .any(|accepted| accepted.trim_end_matches('/') == issuer.trim_end_matches('/'))
         };
         if !issuer_ok {
-            return Err(Rejected("the token issuer is not accepted"));
+            return Err(Rejected::InvalidIssuer);
         }
         if !claims
             .aud
@@ -281,9 +392,9 @@ impl Validator {
             .iter()
             .any(|audience| accept_audience(audience))
         {
-            return Err(Rejected("the token audience is not accepted"));
+            return Err(Rejected::InvalidAudience);
         }
-        self.check_window(claims)?;
+        self.check_window(claims, now_seconds?)?;
         let claims = jwt.claims;
         Ok(Principal {
             oid: claims.oid,
@@ -294,18 +405,30 @@ impl Validator {
         })
     }
 
-    fn check_window(&self, claims: &Claims) -> Result<(), Rejected> {
-        let now = self.clock.now_millis() as f64 / 1000.0;
+    fn check_window(&self, claims: &Claims, now: f64) -> Result<(), Rejected> {
         let tolerance = self.config.tolerance.as_secs_f64();
-        let expiry = claims.exp.ok_or(Rejected("the token has no exp claim"))?;
+        let expiry = claims
+            .exp
+            .filter(|value| value.is_finite())
+            .ok_or(Rejected::MissingExpiry)?;
         if now > expiry + tolerance {
-            return Err(Rejected("the token has expired"));
+            return Err(Rejected::Expired);
         }
-        if claims.nbf.is_some_and(|start| now + tolerance < start) {
-            return Err(Rejected("the token is not valid yet"));
+        if claims
+            .nbf
+            .filter(|value| value.is_finite())
+            .is_some_and(|start| now + tolerance < start)
+        {
+            return Err(Rejected::NotYetValid);
         }
         Ok(())
     }
+}
+
+pub(crate) fn system_time_seconds(now: SystemTime) -> Result<f64, Rejected> {
+    now.duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs_f64())
+        .map_err(|_| Rejected::ClockBeforeEpoch)
 }
 
 fn normalize(value: &str) -> String {

@@ -13,18 +13,21 @@
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use azuniverse_clock::Clock;
 use azuniverse_http::{GetError, GetPolicy, HttpClient, Refresh, Uri};
 
-use crate::jwt::{Jwt, JwtError, KeySet};
-use crate::validate::{ConfigError, Principal, Rejected, Validator, ValidatorConfig};
+use crate::jwt::{AllowedAlgorithms, Jwt, JwtError, KeySet};
+use crate::validate::{
+    ConfigError, Principal, Rejected, Validator, ValidatorConfig, system_time_seconds,
+};
 
 /// Azuifer's limit on a JWKS document.
 pub const MAX_JWKS_BYTES: usize = 1024 * 1024;
 
-/// Remote JWKS tuning. The defaults are Azuifer v0.4.0's.
+/// Remote JWKS tuning. The defaults are Azuifer v0.4.0's (100 ms base backoff,
+/// 1 s cap).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RemoteJwksOptions {
     /// Timeout for one HTTP attempt.
@@ -33,10 +36,15 @@ pub struct RemoteJwksOptions {
     pub total_timeout: Duration,
     /// Retries after the first attempt, for recoverable failures only.
     pub retries: u32,
-    /// Delay between retries.
+    /// Base delay before the first retry. Set both `retry_delay` and
+    /// `retry_max_delay` to `Duration::ZERO` for zero-delay retries.
     pub retry_delay: Duration,
+    /// Maximum capped backoff delay between retries.
+    pub retry_max_delay: Duration,
     /// Shortest time between refreshes triggered by unknown key ids.
     pub miss_interval: Duration,
+    /// Signature algorithms and key types accepted when loading the JWKS.
+    pub allowed_algorithms: AllowedAlgorithms,
 }
 
 impl Default for RemoteJwksOptions {
@@ -46,7 +54,9 @@ impl Default for RemoteJwksOptions {
             total_timeout: Duration::from_secs(10),
             retries: 2,
             retry_delay: Duration::from_millis(100),
+            retry_max_delay: Duration::from_secs(1),
             miss_interval: Duration::from_secs(30),
+            allowed_algorithms: AllowedAlgorithms::all(),
         }
     }
 }
@@ -57,8 +67,8 @@ impl Default for RemoteJwksOptions {
 pub enum JwksFetchError {
     /// The HTTP fetch failed after any permitted retries.
     Fetch(GetError),
-    /// The document is not a usable JWKS.
-    InvalidDocument(&'static str),
+    /// The document is not a usable JWKS under the configured algorithm policy.
+    InvalidDocument(JwtError),
     /// The coalesced refresh task panicked.
     Panicked,
 }
@@ -67,7 +77,7 @@ impl fmt::Display for JwksFetchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Fetch(error) => write!(f, "could not fetch the JWKS: {error}"),
-            Self::InvalidDocument(reason) => f.write_str(reason),
+            Self::InvalidDocument(error) => fmt::Display::fmt(error, f),
             Self::Panicked => f.write_str("the JWKS refresh task panicked"),
         }
     }
@@ -77,7 +87,8 @@ impl std::error::Error for JwksFetchError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Fetch(error) => Some(error),
-            _ => None,
+            Self::InvalidDocument(error) => Some(error),
+            Self::Panicked => None,
         }
     }
 }
@@ -91,6 +102,7 @@ pub struct JwksCache {
     policy: GetPolicy,
     clock: tick::Clock,
     miss_interval: Duration,
+    allowed_algorithms: AllowedAlgorithms,
     keys: RwLock<Arc<KeySet>>,
     refresh: Refresh<(), RefreshResult>,
     last_miss: Mutex<Option<Instant>>,
@@ -101,6 +113,7 @@ impl fmt::Debug for JwksCache {
         f.debug_struct("JwksCache")
             .field("keys", &self.keys())
             .field("miss_interval", &self.miss_interval)
+            .field("allowed_algorithms", &self.allowed_algorithms)
             .finish_non_exhaustive()
     }
 }
@@ -118,22 +131,36 @@ impl JwksCache {
         clock: tick::Clock,
         options: RemoteJwksOptions,
     ) -> Result<Self, GetError> {
-        let policy = GetPolicy::new(
+        let base = GetPolicy::new(
             MAX_JWKS_BYTES,
             options.attempt_timeout,
             options.total_timeout,
-        )?
-        .with_retries(options.retries, options.retry_delay)?;
+        )?;
+        let policy = if options.retry_delay.is_zero() && options.retry_max_delay.is_zero() {
+            base.with_retries(options.retries, Duration::ZERO)?
+        } else {
+            base.with_exponential_backoff(
+                options.retries,
+                options.retry_delay,
+                options.retry_max_delay,
+            )?
+        };
         Ok(Self {
             client,
             uri,
             policy,
             clock,
             miss_interval: options.miss_interval,
+            allowed_algorithms: options.allowed_algorithms,
             keys: RwLock::new(Arc::new(KeySet::default())),
             refresh: Refresh::new(),
             last_miss: Mutex::new(None),
         })
+    }
+
+    /// The signature algorithm policy enforced when loading keys.
+    pub fn allowed_algorithms(&self) -> AllowedAlgorithms {
+        self.allowed_algorithms
     }
 
     /// The installed keys; empty until the first successful refresh.
@@ -189,17 +216,19 @@ impl JwksCache {
             .get(&self.client, self.uri.clone(), &self.clock)
             .await
             .map_err(JwksFetchError::Fetch)?;
-        KeySet::from_jwks(&document).map_err(JwksFetchError::InvalidDocument)
+        KeySet::from_jwks_with_algorithms(&document, self.allowed_algorithms)
+            .map_err(JwksFetchError::InvalidDocument)
     }
 
-    /// Verifies a parsed token, refreshing once on an unknown key id.
-    async fn verify(&self, jwt: &Jwt<'_>) -> Result<(), Rejected> {
+    /// Verifies a parsed token under `allowed`, refreshing once on an unknown
+    /// key id.
+    async fn verify(&self, jwt: &Jwt<'_>, allowed: AllowedAlgorithms) -> Result<(), Rejected> {
         let keys = self.keys();
-        match jwt.verify(&keys) {
+        match jwt.verify(&keys, allowed) {
             Err(JwtError::UnknownKey) => {
                 // A failed refresh keeps the old keys; the retry below rejects.
                 let _ = self.coalesced(true, keys).await;
-                jwt.verify(&self.keys()).map_err(Rejected::from)
+                jwt.verify(&self.keys(), allowed).map_err(Rejected::from)
             }
             other => other.map_err(Rejected::from),
         }
@@ -214,19 +243,26 @@ pub struct RemoteJwksValidator {
 }
 
 impl RemoteJwksValidator {
-    /// A validator using `config`'s issuers, audiences and tolerance; its mode
-    /// is always `jwks`.
+    /// A validator using `config`'s issuers, audiences, tolerance, and
+    /// algorithm policy (intersected with `cache`'s policy); its mode is
+    /// always `jwks`.
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError::JwksRequiresIssuer`] without an issuer.
+    /// Returns [`ConfigError::JwksRequiresIssuer`] without an issuer, or
+    /// [`ConfigError::IncompatibleAlgorithms`] if `config` and `cache` allow
+    /// no signature algorithm in common.
     pub fn new(
         config: ValidatorConfig,
         cache: Arc<JwksCache>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, ConfigError> {
+        let allowed = config
+            .allowed_algorithms
+            .intersection(cache.allowed_algorithms())
+            .ok_or(ConfigError::IncompatibleAlgorithms)?;
         Ok(Self {
-            validator: Validator::remote(config, clock)?,
+            validator: Validator::remote(config, allowed, clock)?,
             cache,
         })
     }
@@ -236,11 +272,17 @@ impl RemoteJwksValidator {
         &self.cache
     }
 
-    /// Validates `token` against the configured audiences.
+    /// The effective signature algorithm policy.
+    pub fn allowed_algorithms(&self) -> AllowedAlgorithms {
+        self.validator.allowed_algorithms()
+    }
+
+    /// Validates `token` against the configured audiences at the configured
+    /// clock's current time.
     ///
     /// # Errors
     ///
-    /// Returns [`Rejected`] with a token-free reason.
+    /// Returns [`Rejected`] with a structured failure reason.
     pub async fn validate(&self, token: &str) -> Result<Principal, Rejected> {
         self.validate_with(token, |audience| {
             self.validator.configured_audience(audience)
@@ -248,20 +290,64 @@ impl RemoteJwksValidator {
         .await
     }
 
-    /// Validates `token` with a per-request audience predicate. Malformed
-    /// tokens and tokens failing a known key never trigger a fetch.
+    /// Validates `token` against the configured audiences at `now`.
     ///
     /// # Errors
     ///
-    /// Returns [`Rejected`] with a token-free reason.
+    /// Returns [`Rejected::ClockBeforeEpoch`] when `now < UNIX_EPOCH`, or
+    /// another [`Rejected`] variant on validation failure.
+    pub async fn validate_at(&self, token: &str, now: SystemTime) -> Result<Principal, Rejected> {
+        self.validate_at_with(token, now, |audience| {
+            self.validator.configured_audience(audience)
+        })
+        .await
+    }
+
+    /// Validates `token` at the configured clock's current time with a
+    /// per-request audience predicate. Malformed tokens and tokens failing a
+    /// known key never trigger a fetch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Rejected`] with a structured failure reason.
     pub async fn validate_with(
         &self,
         token: &str,
         accept_audience: impl Fn(&str) -> bool,
     ) -> Result<Principal, Rejected> {
+        self.validate_internal(token, self.validator.clock_now_seconds(), accept_audience)
+            .await
+    }
+
+    /// Validates `token` at `now` with a per-request audience predicate.
+    /// Malformed tokens and tokens failing a known key never trigger a fetch.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Rejected::ClockBeforeEpoch`] when `now < UNIX_EPOCH`, or
+    /// another [`Rejected`] variant on validation failure.
+    pub async fn validate_at_with(
+        &self,
+        token: &str,
+        now: SystemTime,
+        accept_audience: impl Fn(&str) -> bool,
+    ) -> Result<Principal, Rejected> {
+        self.validate_internal(token, system_time_seconds(now), accept_audience)
+            .await
+    }
+
+    async fn validate_internal(
+        &self,
+        token: &str,
+        now_seconds: Result<f64, Rejected>,
+        accept_audience: impl Fn(&str) -> bool,
+    ) -> Result<Principal, Rejected> {
         let jwt = Jwt::parse(token)?;
-        self.cache.verify(&jwt).await?;
-        self.validator.accept_verified(jwt, accept_audience)
+        self.cache
+            .verify(&jwt, self.validator.allowed_algorithms())
+            .await?;
+        self.validator
+            .accept_verified_at(jwt, now_seconds, accept_audience)
     }
 }
 
@@ -271,8 +357,12 @@ mod tests {
 
     #[test]
     fn errors_name_the_problem_without_the_document() {
-        let invalid = JwksFetchError::InvalidDocument("invalid JWKS document");
+        let invalid = JwksFetchError::InvalidDocument(JwtError::InvalidJwks);
         assert_eq!(invalid.to_string(), "invalid JWKS document");
+        assert_eq!(
+            JwksFetchError::InvalidDocument(JwtError::NoUsableKeys).to_string(),
+            "the JWKS contains no usable signature key"
+        );
         assert_eq!(
             JwksFetchError::Fetch(GetError::TooLarge).to_string(),
             "could not fetch the JWKS: outbound response exceeds the byte limit"

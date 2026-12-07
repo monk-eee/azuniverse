@@ -33,7 +33,9 @@ pub use issuer::{
     ClientPolicy, ClientRegistration, IssuerConfig, IssuerError, LocalIssuer,
     ManagedIdentityConfig, MintRequest, MintedToken, Secret, SigningKey,
 };
-pub use jwt::{Audience, Claims, JwtError, KeySet, MAX_TOKEN_BYTES};
+pub use jwt::{
+    AllowedAlgorithms, Audience, Claims, JwtError, KeySet, MAX_TOKEN_BYTES, SignatureAlgorithm,
+};
 pub use rbac::{ANY_OPERATION, Decision, Rbac};
 pub use remote::{
     JwksCache, JwksFetchError, MAX_JWKS_BYTES, RemoteJwksOptions, RemoteJwksValidator,

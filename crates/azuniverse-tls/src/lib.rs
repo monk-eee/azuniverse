@@ -18,8 +18,18 @@ use std::{
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
-pub use ca::{CA_BUNDLE_NAME, LocalCa};
-pub use identity::Identity;
+pub use ca::{CA_BUNDLE_NAME, LocalCa, SELF_SIGNED_BUNDLE_NAME, SelfSignedLeaf};
+pub use identity::{Identity, SelectionPolicy};
+
+/// Which kind of development certificate [`Settings::Generate`] creates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GenerateMode {
+    /// Persistent local root CA issuing short-lived server leaves (default).
+    #[default]
+    LocalCa,
+    /// Persistent self-signed server leaf certificate.
+    SelfSignedLeaf,
+}
 
 /// CLI/config values before applying CLI precedence. The host owns argument parsing.
 #[derive(Default, Deserialize)]
@@ -84,16 +94,52 @@ impl Settings {
         extra_sans: &[&str],
         now: SystemTime,
     ) -> Result<PreparedTls, TlsError> {
+        self.build_with(
+            data_dir,
+            extra_sans,
+            now,
+            GenerateMode::LocalCa,
+            SelectionPolicy::StrictSingle,
+        )
+    }
+
+    /// Loads the selected identity using explicit generation and key-selection
+    /// policies and builds a TLS 1.2/1.3 server configuration.
+    ///
+    /// Generated identities return the public trust PEM (the CA certificate for
+    /// [`GenerateMode::LocalCa`], or the self-signed certificate for
+    /// [`GenerateMode::SelfSignedLeaf`]).
+    pub fn build_with(
+        &self,
+        data_dir: &Path,
+        extra_sans: &[&str],
+        now: SystemTime,
+        generate_mode: GenerateMode,
+        selection_policy: SelectionPolicy,
+    ) -> Result<PreparedTls, TlsError> {
         let (identity, ca_certificate_pem) = match self {
-            Self::Pem { cert, key } => (Identity::load_pem(cert, key)?, None),
-            Self::Pfx { path, password } => (Identity::load_pfx(path, password)?, None),
-            Self::Generate => {
-                let ca = LocalCa::load_or_create(data_dir, now)?;
-                (
-                    ca.issue_server(extra_sans, now)?,
-                    Some(ca.certificate_pem().to_owned()),
-                )
-            }
+            Self::Pem { cert, key } => (
+                Identity::load_pem_with_policy(cert, key, selection_policy)?,
+                None,
+            ),
+            Self::Pfx { path, password } => (
+                Identity::load_pfx_with_policy(path, password, selection_policy)?,
+                None,
+            ),
+            Self::Generate => match generate_mode {
+                GenerateMode::LocalCa => {
+                    let ca = LocalCa::load_or_create(data_dir, now)?;
+                    (
+                        ca.issue_server(extra_sans, now)?,
+                        Some(ca.certificate_pem().to_owned()),
+                    )
+                }
+                GenerateMode::SelfSignedLeaf => {
+                    let leaf = SelfSignedLeaf::load_or_create(data_dir, extra_sans, now)?;
+                    let public_pem = leaf.certificate_pem().to_owned();
+                    (leaf.into_identity(), Some(public_pem))
+                }
+            },
         };
         Ok(PreparedTls {
             config: identity.server_config()?,

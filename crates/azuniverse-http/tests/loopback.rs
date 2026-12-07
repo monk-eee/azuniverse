@@ -136,3 +136,62 @@ async fn sixteen_concurrent_refreshes_share_one_loopback_request_without_caching
     assert_eq!(refresh.execute(&(), get).await.unwrap().unwrap(), b"ok");
     assert_eq!(received.await.unwrap().len(), 2);
 }
+
+#[test]
+fn exponential_backoff_validates_bounds_and_records_cap() {
+    let base = GetPolicy::new(1024, Duration::from_secs(3), Duration::from_secs(10)).unwrap();
+    assert!(matches!(
+        base.clone()
+            .with_exponential_backoff(2, Duration::ZERO, Duration::from_secs(1)),
+        Err(GetError::InvalidPolicy)
+    ));
+    assert!(matches!(
+        base.clone()
+            .with_exponential_backoff(2, Duration::from_secs(2), Duration::from_secs(1)),
+        Err(GetError::InvalidPolicy)
+    ));
+    assert!(matches!(
+        base.clone().with_exponential_backoff(
+            2,
+            Duration::from_millis(100),
+            Duration::from_secs(11)
+        ),
+        Err(GetError::InvalidPolicy)
+    ));
+    assert!(matches!(
+        base.clone().with_exponential_backoff(
+            11,
+            Duration::from_millis(100),
+            Duration::from_secs(1)
+        ),
+        Err(GetError::InvalidPolicy)
+    ));
+
+    let configured = base
+        .with_exponential_backoff(2, Duration::from_millis(100), Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(configured.retries(), 2);
+    assert_eq!(configured.retry_base_delay(), Duration::from_millis(100));
+    assert_eq!(configured.retry_max_delay(), Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn exponential_backoff_retries_transient_failures_within_budget() {
+    let clock = Clock::new_tokio();
+    let client = client(&clock, CONNECT).unwrap();
+    let (addr, received) = server(&[
+        "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        OK,
+    ])
+    .await;
+    let backoff = GetPolicy::new(8, CONNECT, BUDGET)
+        .unwrap()
+        .with_exponential_backoff(2, Duration::from_millis(10), Duration::from_millis(50))
+        .unwrap();
+    assert_eq!(
+        backoff.get(&client, local_uri(addr), &clock).await.unwrap(),
+        b"ok"
+    );
+    assert_eq!(received.await.unwrap().len(), 3);
+}

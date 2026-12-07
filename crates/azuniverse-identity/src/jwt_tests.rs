@@ -96,7 +96,7 @@ fn rs256_signature_verifies_against_the_matching_key() -> TestResult {
     assert_eq!(jwt.claims.appid.as_deref(), Some("app"));
     assert_eq!(jwt.claims.roles, Some(vec!["Reader".to_owned()]));
     let keys = KeySet::from_jwks(rsa_jwks("k1")?.as_bytes())?;
-    assert_eq!(jwt.verify(&keys), Ok(()));
+    assert_eq!(jwt.verify(&keys, AllowedAlgorithms::all()), Ok(()));
     Ok(())
 }
 
@@ -105,10 +105,13 @@ fn es256_signature_verifies_against_the_matching_p256_key() -> TestResult {
     let key = p256_key()?;
     let token = es256(&key, r#"{"alg":"ES256","kid":"ec"}"#, CLAIMS)?;
     let keys = KeySet::from_jwks(p256_jwks(&key, "ec").as_bytes())?;
-    assert_eq!(Jwt::parse(&token)?.verify(&keys), Ok(()));
+    assert_eq!(
+        Jwt::parse(&token)?.verify(&keys, AllowedAlgorithms::all()),
+        Ok(())
+    );
     let other = KeySet::from_jwks(p256_jwks(&p256_key()?, "ec").as_bytes())?;
     assert_eq!(
-        Jwt::parse(&token)?.verify(&other),
+        Jwt::parse(&token)?.verify(&other, AllowedAlgorithms::all()),
         Err(JwtError::BadSignature)
     );
     Ok(())
@@ -127,12 +130,12 @@ fn a_tampered_payload_or_foreign_key_is_rejected() -> TestResult {
     );
     let keys = KeySet::from_jwks(rsa_jwks("k1")?.as_bytes())?;
     assert_eq!(
-        Jwt::parse(&forged)?.verify(&keys),
+        Jwt::parse(&forged)?.verify(&keys, AllowedAlgorithms::all()),
         Err(JwtError::BadSignature)
     );
     let other = KeySet::from_jwks(rsa_jwks("other")?.as_bytes())?;
     assert_eq!(
-        Jwt::parse(&token)?.verify(&other),
+        Jwt::parse(&token)?.verify(&other, AllowedAlgorithms::all()),
         Err(JwtError::UnknownKey)
     );
     Ok(())
@@ -144,20 +147,23 @@ fn only_rs256_and_es256_are_accepted_and_only_with_their_key_type() -> TestResul
     for alg in ["none", "HS256", "RS384", "PS256", "ES384"] {
         let token = rs256(&format!(r#"{{"alg":"{alg}","kid":"k1"}}"#), CLAIMS)?;
         assert_eq!(
-            Jwt::parse(&token)?.verify(&rsa),
+            Jwt::parse(&token)?.verify(&rsa, AllowedAlgorithms::all()),
             Err(JwtError::UnsupportedAlgorithm),
             "{alg}"
         );
     }
     let relabelled = rs256(r#"{"alg":"ES256","kid":"k1"}"#, CLAIMS)?;
     assert_eq!(
-        Jwt::parse(&relabelled)?.verify(&rsa),
+        Jwt::parse(&relabelled)?.verify(&rsa, AllowedAlgorithms::all()),
         Err(JwtError::UnknownKey)
     );
     let key = p256_key()?;
     let ec = KeySet::from_jwks(p256_jwks(&key, "k1").as_bytes())?;
     let as_rsa = es256(&key, r#"{"alg":"RS256","kid":"k1"}"#, CLAIMS)?;
-    assert_eq!(Jwt::parse(&as_rsa)?.verify(&ec), Err(JwtError::UnknownKey));
+    assert_eq!(
+        Jwt::parse(&as_rsa)?.verify(&ec, AllowedAlgorithms::all()),
+        Err(JwtError::UnknownKey)
+    );
     Ok(())
 }
 
@@ -165,7 +171,10 @@ fn only_rs256_and_es256_are_accepted_and_only_with_their_key_type() -> TestResul
 fn a_token_without_kid_tries_every_key_of_its_type() -> TestResult {
     let token = rs256(r#"{"alg":"RS256"}"#, CLAIMS)?;
     let keys = KeySet::from_jwks(rsa_jwks("anything")?.as_bytes())?;
-    assert_eq!(Jwt::parse(&token)?.verify(&keys), Ok(()));
+    assert_eq!(
+        Jwt::parse(&token)?.verify(&keys, AllowedAlgorithms::all()),
+        Ok(())
+    );
     Ok(())
 }
 
@@ -189,13 +198,99 @@ fn malformed_tokens_do_not_parse() {
 fn jwks_keeps_only_rsa_and_p256_signature_keys() {
     let skipped = r#"{"keys":[{"kty":"EC","crv":"P-384","x":"AA","y":"AA"},
         {"kty":"RSA","use":"enc","n":"AQAB","e":"AQAB"},{"kty":"oct","k":"AA"}]}"#;
-    assert!(KeySet::from_jwks(skipped.as_bytes()).is_err());
-    assert!(KeySet::from_jwks(b"{}").is_err());
-    assert!(KeySet::from_jwks(br#"{"keys":[{"kty":"RSA","n":"AQAB"}]}"#).is_err());
-    assert!(
-        KeySet::from_jwks(br#"{"keys":[{"kty":"EC","crv":"P-256","x":"AAAA","y":"AAAA"}]}"#)
-            .is_err()
+    assert_eq!(
+        KeySet::from_jwks(skipped.as_bytes()).err(),
+        Some(JwtError::NoUsableKeys)
     );
+    assert_eq!(KeySet::from_jwks(b"{}").err(), Some(JwtError::InvalidJwks));
+    assert_eq!(
+        KeySet::from_jwks(br#"{"keys":[{"kty":"RSA","n":"AQAB"}]}"#).err(),
+        Some(JwtError::InvalidKeyMaterial)
+    );
+    assert_eq!(
+        KeySet::from_jwks(br#"{"keys":[{"kty":"EC","crv":"P-256","x":"AAAA","y":"AAAA"}]}"#).err(),
+        Some(JwtError::InvalidKeyMaterial)
+    );
+}
+
+#[test]
+fn rs256_only_policy_rejects_p256_only_jwks_and_excludes_p256_from_mixed_jwks() -> TestResult {
+    let ec_key = p256_key()?;
+    let ec_only = p256_jwks(&ec_key, "ec1");
+    assert_eq!(
+        KeySet::from_jwks_with_algorithms(ec_only.as_bytes(), AllowedAlgorithms::rs256_only())
+            .err(),
+        Some(JwtError::NoUsableKeys)
+    );
+
+    let rsa_public = RsaPublicKeyComponents::<Vec<u8>>::from(rsa_key()?.public());
+    let point = ec_key.public_key().as_ref();
+    let mixed = format!(
+        r#"{{"keys":[
+            {{"kty":"RSA","use":"sig","kid":"rsa1","n":"{}","e":"{}"}},
+            {{"kty":"EC","crv":"P-256","use":"sig","kid":"ec1","x":"{}","y":"{}"}}
+        ]}}"#,
+        URL_SAFE_NO_PAD.encode(rsa_public.n),
+        URL_SAFE_NO_PAD.encode(rsa_public.e),
+        URL_SAFE_NO_PAD.encode(&point[1..33]),
+        URL_SAFE_NO_PAD.encode(&point[33..65]),
+    );
+    let rsa_only_keys =
+        KeySet::from_jwks_with_algorithms(mixed.as_bytes(), AllowedAlgorithms::rs256_only())?;
+    assert_eq!(rsa_only_keys.len(), 1);
+
+    let rs_token = rs256(r#"{"alg":"RS256","kid":"rsa1"}"#, CLAIMS)?;
+    let es_token = es256(&ec_key, r#"{"alg":"ES256","kid":"ec1"}"#, CLAIMS)?;
+    assert_eq!(
+        Jwt::parse(&rs_token)?.verify(&rsa_only_keys, AllowedAlgorithms::rs256_only()),
+        Ok(())
+    );
+    assert_eq!(
+        Jwt::parse(&es_token)?.verify(&rsa_only_keys, AllowedAlgorithms::rs256_only()),
+        Err(JwtError::UnsupportedAlgorithm)
+    );
+    assert_eq!(
+        Jwt::parse(&es_token)?.verify(&rsa_only_keys, AllowedAlgorithms::all()),
+        Err(JwtError::UnknownKey),
+        "P-256 key was never loaded into the RS256-only key set"
+    );
+
+    let es_only_keys =
+        KeySet::from_jwks_with_algorithms(mixed.as_bytes(), AllowedAlgorithms::es256_only())?;
+    assert_eq!(es_only_keys.len(), 1);
+    assert_eq!(
+        Jwt::parse(&es_token)?.verify(&es_only_keys, AllowedAlgorithms::es256_only()),
+        Ok(())
+    );
+    assert_eq!(
+        Jwt::parse(&rs_token)?.verify(&es_only_keys, AllowedAlgorithms::es256_only()),
+        Err(JwtError::UnsupportedAlgorithm)
+    );
+    assert_eq!(
+        KeySet::from_jwks_with_algorithms(
+            rsa_jwks("rsa1")?.as_bytes(),
+            AllowedAlgorithms::es256_only()
+        )
+        .err(),
+        Some(JwtError::NoUsableKeys)
+    );
+    Ok(())
+}
+
+#[test]
+fn rs256_only_skips_malformed_ec_entries_without_failing_valid_rsa_keys() -> TestResult {
+    let rsa_public = RsaPublicKeyComponents::<Vec<u8>>::from(rsa_key()?.public());
+    let doc = format!(
+        r#"{{"keys":[
+            {{"kty":"EC","crv":"P-256","use":"sig","kid":"bad-ec","x":"short","y":"short"}},
+            {{"kty":"RSA","use":"sig","kid":"rsa1","n":"{}","e":"{}"}}
+        ]}}"#,
+        URL_SAFE_NO_PAD.encode(rsa_public.n),
+        URL_SAFE_NO_PAD.encode(rsa_public.e),
+    );
+    let keys = KeySet::from_jwks_with_algorithms(doc.as_bytes(), AllowedAlgorithms::rs256_only())?;
+    assert_eq!(keys.len(), 1);
+    Ok(())
 }
 
 #[test]
