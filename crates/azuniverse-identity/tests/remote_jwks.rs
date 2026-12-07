@@ -4,7 +4,7 @@
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -12,11 +12,16 @@ use axum::routing::get;
 use azuniverse_clock::{Clock, SystemClock};
 use azuniverse_http::{GetError, Uri};
 use azuniverse_identity::{
-    ClientPolicy, IssuerConfig, JwksCache, JwksFetchError, LocalIssuer, MintRequest,
-    RemoteJwksOptions, RemoteJwksValidator, SigningKey, ValidationMode, ValidatorConfig,
+    AllowedAlgorithms, ClientPolicy, ConfigError, IssuerConfig, JwksCache, JwksFetchError,
+    JwtError, LocalIssuer, MintRequest, Rejected, RemoteJwksOptions, RemoteJwksValidator,
+    SigningKey, ValidationMode, ValidatorConfig,
 };
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use future_assert::poll_once;
 use futures_util::future::join_all;
+use ring::rand::SystemRandom;
+use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair, RsaPublicKeyComponents};
 use tokio::sync::{Notify, Semaphore};
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
@@ -123,6 +128,7 @@ fn ok(issuer: &LocalIssuer) -> (StatusCode, String) {
 fn options() -> RemoteJwksOptions {
     RemoteJwksOptions {
         retry_delay: Duration::ZERO,
+        retry_max_delay: Duration::ZERO,
         ..RemoteJwksOptions::default()
     }
 }
@@ -334,5 +340,219 @@ async fn malformed_tokens_and_known_key_failures_never_fetch() -> TestResult {
         assert!(validator.validate(&bad).await.is_err(), "{bad:.12}");
     }
     assert_eq!(upstream.calls(), 1);
+    Ok(())
+}
+
+const RSA_TEST_KEY: &str = include_str!("data/rs256-test-key.pk8.b64");
+
+fn rsa_test_key() -> Result<RsaKeyPair, Box<dyn Error + Send + Sync>> {
+    let der = STANDARD.decode(RSA_TEST_KEY.trim())?;
+    Ok(RsaKeyPair::from_pkcs8(&der).map_err(|_| "rsa test key")?)
+}
+
+fn rsa_jwk(kid: &str) -> Result<serde_json::Value, Box<dyn Error + Send + Sync>> {
+    let public = RsaPublicKeyComponents::<Vec<u8>>::from(rsa_test_key()?.public());
+    Ok(serde_json::json!({
+        "kty": "RSA",
+        "use": "sig",
+        "kid": kid,
+        "n": URL_SAFE_NO_PAD.encode(public.n),
+        "e": URL_SAFE_NO_PAD.encode(public.e),
+    }))
+}
+
+fn sign_rs256(kid: &str, exp: i64) -> Result<String, Box<dyn Error + Send + Sync>> {
+    let header = serde_json::json!({"alg": "RS256", "typ": "JWT", "kid": kid}).to_string();
+    let claims = serde_json::json!({
+        "iss": format!("{BASE}/t/v2.0"),
+        "aud": AUDIENCE,
+        "exp": exp,
+        "nbf": exp - 3600,
+        "oid": "rsa-obj",
+    })
+    .to_string();
+    let input = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(header),
+        URL_SAFE_NO_PAD.encode(claims)
+    );
+    let key = rsa_test_key()?;
+    let mut sig = vec![0; key.public().modulus_len()];
+    key.sign(
+        &RSA_PKCS1_SHA256,
+        &SystemRandom::new(),
+        input.as_bytes(),
+        &mut sig,
+    )
+    .map_err(|_| "sign")?;
+    Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rs256_only_remote_cache_rejects_p256_only_jwks_and_ignores_p256_in_mixed_jwks()
+-> TestResult {
+    let ec_issuer = issuer()?;
+    let clock = tick::Clock::new_tokio();
+    let client = azuniverse_http::client(&clock, Duration::from_secs(2))?;
+
+    // P-256-only JWKS MUST fail under RS256-only policy with JwtError::NoUsableKeys.
+    let ec_only_upstream = Upstream::start(vec![ok(&ec_issuer)], false).await?;
+    let rs_options = RemoteJwksOptions {
+        allowed_algorithms: AllowedAlgorithms::rs256_only(),
+        ..options()
+    };
+    let ec_cache = Arc::new(JwksCache::new(
+        client.clone(),
+        ec_only_upstream.uri.clone(),
+        clock.clone(),
+        rs_options,
+    )?);
+    let err = ec_cache
+        .refresh()
+        .await
+        .err()
+        .ok_or("expected P-256-only refresh to fail")?;
+    assert!(
+        matches!(
+            err.as_ref(),
+            JwksFetchError::InvalidDocument(JwtError::NoUsableKeys)
+        ),
+        "{err:?}"
+    );
+
+    // Mixed RSA + P-256 JWKS loads only the RSA key and rejects ES256 without refetching.
+    let mut mixed = ec_issuer.jwks();
+    if let Some(keys) = mixed["keys"].as_array_mut() {
+        keys.push(rsa_jwk("rsa1")?);
+    }
+    let mixed_upstream = Upstream::start(vec![(StatusCode::OK, mixed.to_string())], false).await?;
+    let mixed_cache = Arc::new(JwksCache::new(
+        client,
+        mixed_upstream.uri.clone(),
+        clock,
+        rs_options,
+    )?);
+    mixed_cache
+        .refresh()
+        .await
+        .map_err(|error| error.to_string())?;
+    assert_eq!(mixed_cache.keys().len(), 1);
+
+    let config = ValidatorConfig {
+        mode: ValidationMode::Jwks,
+        issuers: vec![format!("{BASE}/t/v2.0")],
+        audiences: vec![AUDIENCE.into()],
+        tolerance: Duration::ZERO,
+        allowed_algorithms: AllowedAlgorithms::rs256_only(),
+    };
+    let validator =
+        RemoteJwksValidator::new(config, mixed_cache, Arc::new(SystemClock) as Arc<dyn Clock>)?;
+
+    let es_tok = token(&ec_issuer)?;
+    assert_eq!(
+        validator.validate(&es_tok).await,
+        Err(Rejected::Jwt(JwtError::UnsupportedAlgorithm))
+    );
+    assert_eq!(
+        mixed_upstream.calls(),
+        1,
+        "disallowed algorithm must not trigger miss refresh"
+    );
+
+    let now_secs = SystemClock.now_millis() / 1000;
+    let rs_tok = sign_rs256("rsa1", now_secs + 600)?;
+    let principal = validator.validate(&rs_tok).await?;
+    assert_eq!(principal.oid.as_deref(), Some("rsa-obj"));
+
+    // Per-request `validate_at` checks exact expiry and refuses pre-1970 timestamps.
+    let at_exp = UNIX_EPOCH + Duration::from_secs((now_secs + 600) as u64);
+    assert!(validator.validate_at(&rs_tok, at_exp).await.is_ok());
+    assert_eq!(
+        validator
+            .validate_at(&rs_tok, at_exp + Duration::from_millis(1))
+            .await,
+        Err(Rejected::Expired)
+    );
+    let pre_1970 = UNIX_EPOCH
+        .checked_sub(Duration::from_secs(1))
+        .ok_or("pre-1970 unavailable")?;
+    assert_eq!(
+        validator.validate_at(&rs_tok, pre_1970).await,
+        Err(Rejected::ClockBeforeEpoch)
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_validator_rejects_disjoint_algorithm_policies_and_invalid_backoff() -> TestResult {
+    let clock = tick::Clock::new_tokio();
+    let client = azuniverse_http::client(&clock, Duration::from_secs(2))?;
+    let uri = Uri::try_from("http://127.0.0.1:1/keys")?;
+
+    // Invalid exponential backoff (base > max) is rejected.
+    let bad_backoff = RemoteJwksOptions {
+        retry_delay: Duration::from_secs(2),
+        retry_max_delay: Duration::from_secs(1),
+        ..RemoteJwksOptions::default()
+    };
+    assert!(matches!(
+        JwksCache::new(client.clone(), uri.clone(), clock.clone(), bad_backoff),
+        Err(GetError::InvalidPolicy)
+    ));
+
+    // Default exponential backoff (100ms base, 1s cap) succeeds.
+    let defaults = RemoteJwksOptions::default();
+    assert_eq!(defaults.retry_delay, Duration::from_millis(100));
+    assert_eq!(defaults.retry_max_delay, Duration::from_secs(1));
+
+    let rs_cache = Arc::new(JwksCache::new(
+        client,
+        uri,
+        clock,
+        RemoteJwksOptions {
+            allowed_algorithms: AllowedAlgorithms::rs256_only(),
+            ..defaults
+        },
+    )?);
+    let es_config = ValidatorConfig {
+        mode: ValidationMode::Jwks,
+        issuers: vec![format!("{BASE}/t/v2.0")],
+        audiences: vec![AUDIENCE.into()],
+        allowed_algorithms: AllowedAlgorithms::es256_only(),
+        ..ValidatorConfig::default()
+    };
+    assert_eq!(
+        RemoteJwksValidator::new(es_config, rs_cache, Arc::new(SystemClock)).err(),
+        Some(ConfigError::IncompatibleAlgorithms)
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_cache_uses_configured_exponential_backoff() -> TestResult {
+    let issuer = issuer()?;
+    let upstream = Upstream::start(
+        vec![
+            (StatusCode::SERVICE_UNAVAILABLE, String::new()),
+            (StatusCode::SERVICE_UNAVAILABLE, String::new()),
+            ok(&issuer),
+        ],
+        false,
+    )
+    .await?;
+    let clock = tick::Clock::new_tokio();
+    let backoff_options = RemoteJwksOptions {
+        retries: 2,
+        retry_delay: Duration::from_millis(15),
+        retry_max_delay: Duration::from_millis(60),
+        ..RemoteJwksOptions::default()
+    };
+    let validator = validator(&upstream, &clock, backoff_options)?;
+    validator
+        .cache()
+        .refresh()
+        .await
+        .map_err(|error| error.to_string())?;
+    assert_eq!(upstream.calls(), 3);
     Ok(())
 }

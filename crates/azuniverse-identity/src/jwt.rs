@@ -17,18 +17,140 @@ use serde::Deserialize;
 /// Entra access tokens are a few kilobytes; anything larger is not one.
 pub const MAX_TOKEN_BYTES: usize = 16 * 1024;
 
-/// Why a token could not be parsed or verified. Never contains the token.
+/// Supported JWT signature algorithms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SignatureAlgorithm {
+    /// RSASSA-PKCS1-v1_5 using SHA-256 (`RS256`).
+    Rs256,
+    /// ECDSA using P-256 and SHA-256 (`ES256`).
+    Es256,
+}
+
+impl SignatureAlgorithm {
+    /// The JWS `alg` header value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Rs256 => "RS256",
+            Self::Es256 => "ES256",
+        }
+    }
+}
+
+impl fmt::Display for SignatureAlgorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Which JWT signature algorithms and corresponding JWKS key types are accepted.
+///
+/// Always non-empty by construction. Defaults to [`AllowedAlgorithms::all`]
+/// (`RS256` and `ES256`); products requiring strict Entra `RS256`-only
+/// verification should choose [`AllowedAlgorithms::rs256_only`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AllowedAlgorithms {
+    rs256: bool,
+    es256: bool,
+}
+
+impl AllowedAlgorithms {
+    /// Accept only `RS256` tokens and RSA signing keys.
+    pub const fn rs256_only() -> Self {
+        Self {
+            rs256: true,
+            es256: false,
+        }
+    }
+
+    /// Accept only `ES256` tokens and P-256 signing keys.
+    pub const fn es256_only() -> Self {
+        Self {
+            rs256: false,
+            es256: true,
+        }
+    }
+
+    /// Accept both `RS256` and `ES256` tokens with their matching key types.
+    pub const fn all() -> Self {
+        Self {
+            rs256: true,
+            es256: true,
+        }
+    }
+
+    /// Explicit alias for [`AllowedAlgorithms::all`].
+    pub const fn rs256_and_es256() -> Self {
+        Self::all()
+    }
+
+    /// Whether `algorithm` is permitted by this policy.
+    pub const fn allows(self, algorithm: SignatureAlgorithm) -> bool {
+        match algorithm {
+            SignatureAlgorithm::Rs256 => self.rs256,
+            SignatureAlgorithm::Es256 => self.es256,
+        }
+    }
+
+    /// Whether `RS256` (RSA) is permitted.
+    pub const fn allows_rs256(self) -> bool {
+        self.rs256
+    }
+
+    /// Whether `ES256` (P-256) is permitted.
+    pub const fn allows_es256(self) -> bool {
+        self.es256
+    }
+
+    /// Returns the algorithms permitted by both policies, or `None` if disjoint.
+    pub const fn intersection(self, other: Self) -> Option<Self> {
+        let rs256 = self.rs256 && other.rs256;
+        let es256 = self.es256 && other.es256;
+        if rs256 || es256 {
+            Some(Self { rs256, es256 })
+        } else {
+            None
+        }
+    }
+}
+
+impl Default for AllowedAlgorithms {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl fmt::Display for AllowedAlgorithms {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.rs256, self.es256) {
+            (true, true) => f.write_str("RS256 or ES256"),
+            (true, false) => f.write_str("RS256"),
+            (false, true) => f.write_str("ES256"),
+            (false, false) => f.write_str("none"),
+        }
+    }
+}
+
+/// Why a token or JWKS could not be parsed or verified. Never contains token
+/// or key material.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum JwtError {
     /// Not three base64url segments of JSON, or too large.
     Malformed,
-    /// Neither RS256 nor ES256.
+    /// Not signed with an algorithm permitted by the active policy.
     UnsupportedAlgorithm,
     /// No key of the right type matches the token's key id.
     UnknownKey,
     /// The signature does not verify.
     BadSignature,
+    /// The JWKS document is not valid JSON matching the JWKS structure.
+    InvalidJwks,
+    /// A permitted key in the JWKS lacks required fields, is not base64url,
+    /// or has invalid coordinate lengths.
+    InvalidKeyMaterial,
+    /// The JWKS contains no usable signature key for the allowed algorithms.
+    NoUsableKeys,
 }
 
 impl JwtError {
@@ -36,9 +158,12 @@ impl JwtError {
     pub fn reason(&self) -> &'static str {
         match self {
             Self::Malformed => "the token is not a well-formed JWT",
-            Self::UnsupportedAlgorithm => "the token is not signed with RS256 or ES256",
+            Self::UnsupportedAlgorithm => "the token is not signed with an allowed algorithm",
             Self::UnknownKey => "no configured key matches the token's key id",
             Self::BadSignature => "the token signature does not verify",
+            Self::InvalidJwks => "invalid JWKS document",
+            Self::InvalidKeyMaterial => "a key in the JWKS has invalid or incomplete material",
+            Self::NoUsableKeys => "the JWKS contains no usable signature key",
         }
     }
 }
@@ -146,13 +271,20 @@ impl<'a> Jwt<'a> {
         })
     }
 
-    /// Verifies the signature with the key named by `kid`, or with every key
-    /// of the right type when the token names none.
-    pub(crate) fn verify(&self, keys: &KeySet) -> Result<(), JwtError> {
-        let kind = match self.header.alg.as_str() {
-            "RS256" => KeyKind::Rsa,
-            "ES256" => KeyKind::P256,
+    /// Verifies the signature under `allowed` with the key named by `kid`, or
+    /// with every key of the right type when the token names none.
+    pub(crate) fn verify(&self, keys: &KeySet, allowed: AllowedAlgorithms) -> Result<(), JwtError> {
+        let algorithm = match self.header.alg.as_str() {
+            "RS256" => SignatureAlgorithm::Rs256,
+            "ES256" => SignatureAlgorithm::Es256,
             _ => return Err(JwtError::UnsupportedAlgorithm),
+        };
+        if !allowed.allows(algorithm) {
+            return Err(JwtError::UnsupportedAlgorithm);
+        }
+        let kind = match algorithm {
+            SignatureAlgorithm::Rs256 => KeyKind::Rsa,
+            SignatureAlgorithm::Es256 => KeyKind::P256,
         };
         let signature = URL_SAFE_NO_PAD
             .decode(self.signature)
@@ -258,20 +390,34 @@ struct RawJwk {
 }
 
 impl KeySet {
-    /// Reads the RSA and P-256 signature keys of a JWKS document. Other key
-    /// types, other curves and encryption keys are skipped; a document
-    /// without a usable key is an error.
+    /// Reads the RSA and P-256 signature keys of a JWKS document. Equivalent to
+    /// [`KeySet::from_jwks_with_algorithms`] with [`AllowedAlgorithms::all`].
     ///
     /// # Errors
     ///
-    /// Returns a fixed reason for invalid JSON, incomplete or non-base64url
-    /// key material, or no usable key.
-    pub fn from_jwks(document: &[u8]) -> Result<Self, &'static str> {
-        let set: JwkSet = serde_json::from_slice(document).map_err(|_| "invalid JWKS document")?;
+    /// Returns [`JwtError::InvalidJwks`], [`JwtError::InvalidKeyMaterial`], or
+    /// [`JwtError::NoUsableKeys`].
+    pub fn from_jwks(document: &[u8]) -> Result<Self, JwtError> {
+        Self::from_jwks_with_algorithms(document, AllowedAlgorithms::all())
+    }
+
+    /// Reads only the signature keys permitted by `allowed` from a JWKS
+    /// document. Disallowed key types, other curves and encryption keys are
+    /// ignored; a document without any permitted key is an error.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`JwtError::InvalidJwks`], [`JwtError::InvalidKeyMaterial`], or
+    /// [`JwtError::NoUsableKeys`].
+    pub fn from_jwks_with_algorithms(
+        document: &[u8],
+        allowed: AllowedAlgorithms,
+    ) -> Result<Self, JwtError> {
+        let set: JwkSet = serde_json::from_slice(document).map_err(|_| JwtError::InvalidJwks)?;
         let decode = |value: &str| {
             URL_SAFE_NO_PAD
                 .decode(value)
-                .map_err(|_| "a key in the JWKS is not base64url")
+                .map_err(|_| JwtError::InvalidKeyMaterial)
         };
         let mut keys = Vec::new();
         for raw in set.keys {
@@ -279,22 +425,22 @@ impl KeySet {
                 continue;
             }
             let material = match (raw.kty.as_str(), raw.crv.as_deref()) {
-                ("RSA", _) => {
+                ("RSA", _) if allowed.allows_rs256() => {
                     let (Some(n), Some(e)) = (raw.n, raw.e) else {
-                        return Err("an RSA key in the JWKS lacks `n` or `e`");
+                        return Err(JwtError::InvalidKeyMaterial);
                     };
                     Material::Rsa {
                         modulus: strip_leading_zeros(decode(&n)?),
                         exponent: strip_leading_zeros(decode(&e)?),
                     }
                 }
-                ("EC", Some("P-256")) => {
+                ("EC", Some("P-256")) if allowed.allows_es256() => {
                     let (Some(x), Some(y)) = (raw.x, raw.y) else {
-                        return Err("an EC key in the JWKS lacks `x` or `y`");
+                        return Err(JwtError::InvalidKeyMaterial);
                     };
                     let (x, y) = (decode(&x)?, decode(&y)?);
                     if x.len() != 32 || y.len() != 32 {
-                        return Err("a P-256 key in the JWKS has the wrong coordinate length");
+                        return Err(JwtError::InvalidKeyMaterial);
                     }
                     Material::P256([&[0x04][..], &x, &y].concat())
                 }
@@ -306,9 +452,23 @@ impl KeySet {
             });
         }
         if keys.is_empty() {
-            return Err("the JWKS contains no RSA or P-256 signature key");
+            return Err(JwtError::NoUsableKeys);
         }
         Ok(Self { keys })
+    }
+
+    /// Returns a copy containing only keys permitted by `allowed`.
+    pub fn filter_algorithms(&self, allowed: AllowedAlgorithms) -> Self {
+        let keys = self
+            .keys
+            .iter()
+            .filter(|key| match key.kind() {
+                KeyKind::Rsa => allowed.allows_rs256(),
+                KeyKind::P256 => allowed.allows_es256(),
+            })
+            .cloned()
+            .collect();
+        Self { keys }
     }
 
     pub(crate) fn p256(kid: String, point: Vec<u8>) -> Self {

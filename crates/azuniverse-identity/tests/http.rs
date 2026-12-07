@@ -129,6 +129,7 @@ async fn discovered_validator(server: &Server) -> Result<Validator, Box<dyn Erro
             issuers: vec![issuer],
             audiences: vec![AUDIENCE.into()],
             tolerance: Duration::ZERO,
+            ..ValidatorConfig::default()
         },
         KeySet::from_jwks(jwks.body.as_bytes())?,
         Arc::new(server.clock.clone()),

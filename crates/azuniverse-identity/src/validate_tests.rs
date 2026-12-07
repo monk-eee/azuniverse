@@ -17,6 +17,7 @@ fn config(mode: ValidationMode, tolerance: Duration) -> ValidatorConfig {
         issuers: vec![ISSUER.into()],
         audiences: vec![AUDIENCE.into()],
         tolerance,
+        allowed_algorithms: AllowedAlgorithms::all(),
     }
 }
 
@@ -59,17 +60,9 @@ fn expiry_boundaries_are_exact_without_tolerance() -> TestResult {
         "at exp (inclusive, as in Azuifer)"
     );
     clock.advance(Duration::from_millis(1));
-    assert_eq!(
-        validator.validate(&token),
-        Err(Rejected("the token has expired")),
-        "+1ms"
-    );
+    assert_eq!(validator.validate(&token), Err(Rejected::Expired), "+1ms");
     clock.advance(Duration::from_millis(999));
-    assert_eq!(
-        validator.validate(&token),
-        Err(Rejected("the token has expired")),
-        "+1s"
-    );
+    assert_eq!(validator.validate(&token), Err(Rejected::Expired), "+1s");
     Ok(())
 }
 
@@ -80,13 +73,124 @@ fn not_before_boundaries_are_exact_without_tolerance() -> TestResult {
     let token = signed(&claims(NOW + 60, Some(NOW)))?;
     assert_eq!(
         validator.validate(&token),
-        Err(Rejected("the token is not valid yet")),
+        Err(Rejected::NotYetValid),
         "-1s"
     );
     clock.advance(Duration::from_secs(1));
     assert!(validator.validate(&token).is_ok(), "at nbf");
     clock.advance(Duration::from_secs(1));
     assert!(validator.validate(&token).is_ok(), "+1s");
+    Ok(())
+}
+
+#[test]
+fn validate_at_uses_per_request_timestamp_and_refuses_pre_1970() -> TestResult {
+    let clock = clock_at(NOW)?;
+    let validator = jwks_validator(&clock, Duration::ZERO)?;
+    let token = signed(&claims(NOW + 60, Some(NOW + 10)))?;
+
+    let before_nbf = UNIX_EPOCH + Duration::from_secs((NOW + 9) as u64);
+    let at_nbf = UNIX_EPOCH + Duration::from_secs((NOW + 10) as u64);
+    let at_exp = UNIX_EPOCH + Duration::from_secs((NOW + 60) as u64);
+    let after_exp = UNIX_EPOCH + Duration::from_secs((NOW + 60) as u64) + Duration::from_millis(1);
+
+    assert_eq!(
+        validator.validate_at(&token, before_nbf),
+        Err(Rejected::NotYetValid)
+    );
+    assert!(validator.validate_at(&token, at_nbf).is_ok());
+    assert!(validator.validate_at(&token, at_exp).is_ok());
+    assert_eq!(
+        validator.validate_at(&token, after_exp),
+        Err(Rejected::Expired)
+    );
+
+    let pre_1970 = UNIX_EPOCH
+        .checked_sub(Duration::from_secs(1))
+        .ok_or("pre-1970 SystemTime unavailable")?;
+    assert_eq!(
+        validator.validate_at(&token, pre_1970),
+        Err(Rejected::ClockBeforeEpoch)
+    );
+    assert_eq!(
+        validator.validate_at_with(&token, pre_1970, |_| true),
+        Err(Rejected::ClockBeforeEpoch)
+    );
+    assert_eq!(
+        Rejected::ClockBeforeEpoch.reason(),
+        "the clock is before 1970"
+    );
+    Ok(())
+}
+
+#[test]
+fn injected_clock_before_1970_is_refused() -> TestResult {
+    let pre_epoch = TestClock::frozen(from_unix_millis(-1_000)?);
+    let validator = jwks_validator(&pre_epoch, Duration::ZERO)?;
+    let token = signed(&claims(NOW + 60, None))?;
+    assert_eq!(validator.validate(&token), Err(Rejected::ClockBeforeEpoch));
+    Ok(())
+}
+
+#[test]
+fn rs256_only_validator_filters_keys_and_rejects_es256() -> TestResult {
+    let clock = clock_at(NOW)?;
+    let issuer = crate::LocalIssuer::new(
+        crate::SigningKey::generate()?.0,
+        crate::IssuerConfig {
+            base_url: "https://login.example.test".into(),
+            tenant: "tenant".into(),
+            token_ttl: Duration::from_secs(3600),
+            clients: crate::ClientPolicy::AnyClient,
+            managed_identity: None,
+        },
+        Arc::new(clock.clone()),
+    );
+    let rs256_only_config = ValidatorConfig {
+        allowed_algorithms: AllowedAlgorithms::rs256_only(),
+        ..config(ValidationMode::Jwks, Duration::ZERO)
+    };
+    assert_eq!(
+        Validator::new(
+            rs256_only_config.clone(),
+            issuer.key_set(),
+            Arc::new(clock.clone()),
+        )
+        .err(),
+        Some(ConfigError::JwksRequiresKeys)
+    );
+
+    let rsa_doc = rsa_jwks("rsa1")?;
+    let rsa_json: serde_json::Value = serde_json::from_str(&rsa_doc)?;
+    let mut mixed = issuer.jwks();
+    if let (Some(keys), Some(rsa_entry)) = (mixed["keys"].as_array_mut(), rsa_json["keys"].get(0)) {
+        keys.push(rsa_entry.clone());
+    }
+    let mixed_keys = KeySet::from_jwks(mixed.to_string().as_bytes())?;
+    assert_eq!(mixed_keys.len(), 2);
+
+    let validator = Validator::new(rs256_only_config, mixed_keys, Arc::new(clock))?;
+    let es_token = issuer.mint(&crate::MintRequest {
+        audience: AUDIENCE.into(),
+        object_id: "obj".into(),
+        ..crate::MintRequest::default()
+    })?;
+    assert_eq!(
+        validator.validate(&es_token.access_token),
+        Err(Rejected::Jwt(JwtError::UnsupportedAlgorithm))
+    );
+    let rs_token = rs256(
+        r#"{"alg":"RS256","kid":"rsa1"}"#,
+        &claims(NOW + 60, None).to_string(),
+    )?;
+    assert!(validator.validate(&rs_token).is_ok());
+
+    validator.replace_keys(issuer.key_set());
+    assert_eq!(
+        validator.validate(&rs_token),
+        Err(Rejected::Jwt(JwtError::UnknownKey)),
+        "replace_keys filters disallowed key types out"
+    );
     Ok(())
 }
 
@@ -141,26 +245,19 @@ fn jwks_mode_checks_signature_issuer_audience_and_shape() -> TestResult {
         object.remove("exp");
     }
     let cases = [
-        (tampered, "the token signature does not verify"),
-        (wrong_key, "no configured key matches the token's key id"),
+        (tampered, Rejected::Jwt(JwtError::BadSignature)),
+        (wrong_key, Rejected::Jwt(JwtError::UnknownKey)),
         (
             unsigned_token(&claims(NOW + 60, None)),
-            "the token is not signed with RS256 or ES256",
+            Rejected::Jwt(JwtError::UnsupportedAlgorithm),
         ),
-        (signed(&wrong_issuer)?, "the token issuer is not accepted"),
-        (
-            signed(&wrong_audience)?,
-            "the token audience is not accepted",
-        ),
-        (signed(&no_expiry)?, "the token has no exp claim"),
-        ("not.a.jwt".into(), "the token is not a well-formed JWT"),
+        (signed(&wrong_issuer)?, Rejected::InvalidIssuer),
+        (signed(&wrong_audience)?, Rejected::InvalidAudience),
+        (signed(&no_expiry)?, Rejected::MissingExpiry),
+        ("not.a.jwt".into(), Rejected::Jwt(JwtError::Malformed)),
     ];
-    for (token, reason) in cases {
-        assert_eq!(
-            validator.validate(&token),
-            Err(Rejected(reason)),
-            "{reason}"
-        );
+    for (token, expected) in cases {
+        assert_eq!(validator.validate(&token), Err(expected), "{expected:?}");
     }
     Ok(())
 }
@@ -192,6 +289,7 @@ fn basic_mode_reads_claims_without_trusting_roles() -> TestResult {
         issuers: Vec::new(),
         audiences: vec![AUDIENCE.into()],
         tolerance: DEFAULT_TOLERANCE,
+        allowed_algorithms: AllowedAlgorithms::all(),
     };
     let validator = Validator::new(entra, KeySet::default(), Arc::new(clock))?;
     let mut entra_claims = claims(NOW + 60, None);
@@ -212,7 +310,7 @@ fn basic_mode_reads_claims_without_trusting_roles() -> TestResult {
         entra_claims["iss"] = json!(issuer);
         assert_eq!(
             validator.validate(&unsigned_token(&entra_claims)),
-            Err(Rejected("the token issuer is not accepted")),
+            Err(Rejected::InvalidIssuer),
             "{issuer}"
         );
     }
@@ -229,7 +327,7 @@ fn off_mode_rejects_every_token_and_requires_no_authentication() -> TestResult {
     assert!(!validator.mode().requires_authentication());
     assert_eq!(
         validator.validate(&signed(&claims(NOW + 60, None))?),
-        Err(Rejected("bearer tokens are disabled"))
+        Err(Rejected::Disabled)
     );
     Ok(())
 }

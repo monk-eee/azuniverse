@@ -50,6 +50,7 @@ fn minted_tokens_validate_in_jwks_mode_until_their_clock_expiry() -> TestResult 
             issuers: vec![issuer.issuer()],
             audiences: vec!["https://service.example.test".into()],
             tolerance: Duration::ZERO,
+            ..ValidatorConfig::default()
         },
         issuer.key_set(),
         Arc::new(clock.clone()),
