@@ -4,9 +4,11 @@ use std::{collections::BTreeMap, fs};
 
 use azuniverse_testkit::{
     Cassette, CassetteError, ConformanceError, ConformanceTable, DifferenceKind, Exchange,
-    FieldRule, MAX_CASSETTE_BYTES, Matcher, OperationState, RecordedRequest, RecordedResponse,
-    RecordingSource, Sanitizer, Scope, Timing, VerifiedLiveEvidence, compare,
+    FieldRule, MAX_CASSETTE_BYTES, Matcher, OperationState, PROJECTED_SCHEMA_VERSION,
+    ProjectedCassette, RecordedRequest, RecordedResponse, RecordingSource, Sanitizer, Scope,
+    Timing, VerifiedLiveEvidence, compare,
 };
+use serde::{Deserialize, Serialize};
 
 fn example() -> Cassette {
     Cassette {
@@ -157,6 +159,361 @@ fn credential_guard_also_checks_structured_and_embedded_values() {
         );
         assert!(!String::from_utf8(bytes).unwrap().contains("fixture-value"));
     }
+}
+
+#[test]
+fn backstop_scrubs_delegation_ids_double_encoded_sig_bare_keys_azure_hosts_and_copy_auth() {
+    let policy = Sanitizer {
+        approve_public: &|_| true,
+        confidential: &[],
+    };
+
+    // 1. User delegation skoid & sktid (query params, JSON, XML).
+    for (label, value, needle) in [
+        (
+            "skoid query",
+            "/demo?sv=2023-11-03&skoid=11111111-2222-3333-4444-555555555555&sp=r",
+            "11111111-2222-3333-4444-555555555555",
+        ),
+        (
+            "sktid query",
+            "/demo?sv=2023-11-03&sktid=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee&sp=r",
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        ),
+        (
+            "double-encoded skoid",
+            "/demo?%2573%256b%256f%2569%2564=11111111-2222-3333-4444-555555555555",
+            "11111111-2222-3333-4444-555555555555",
+        ),
+        (
+            "sktid JSON",
+            r#"{"sktid": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}"#,
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        ),
+        (
+            "SignedOid XML",
+            "<UserDelegationKey><SignedOid>11111111-2222-3333-4444-555555555555</SignedOid></UserDelegationKey>",
+            "11111111-2222-3333-4444-555555555555",
+        ),
+        (
+            "SignedTid XML",
+            "<UserDelegationKey><SignedTid>aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee</SignedTid></UserDelegationKey>",
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        ),
+        // 2. Double- and triple-percent-encoded sig (and excessive nested encoding).
+        (
+            "double-encoded sig name",
+            "/demo?%2573%2569%2567=double-sig-secret&comp=list",
+            "double-sig-secret",
+        ),
+        (
+            "double-encoded sig separator",
+            "/demo?sig%253Ddouble-eq-secret",
+            "double-eq-secret",
+        ),
+        (
+            "triple-encoded sig",
+            "/demo?%252573%252569%252567=triple-sig-secret",
+            "triple-sig-secret",
+        ),
+        (
+            "excessive nested encoding",
+            "/demo?%2525252525252525252573ig=deep-sig-secret",
+            "deep-sig-secret",
+        ),
+        // 3. Bare base64 account keys (64-byte / 88-char `==`, synthetic 88-char, 32-byte 44-char `=`, unpadded 86-char, percent-encoded).
+        (
+            "88-char standard base64 key",
+            "K7gNU3sdo+OL0wNhqoVWhr3g6s1xYv72ol/pe/UnolsK7gNU3sdo+OL0wNhqoVWhr3g6s1xYv72ol/pe/Unolw==",
+            "K7gNU3sdo",
+        ),
+        (
+            "88-char synthetic base64 key",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+            "AAAAAAAA",
+        ),
+        (
+            "88-char key inside URL path",
+            "/accounts/K7gNU3sdo+OL0wNhqoVWhr3g6s1xYv72ol/pe/UnolsK7gNU3sdo+OL0wNhqoVWhr3g6s1xYv72ol/pe/Unolw==",
+            "K7gNU3sdo",
+        ),
+        (
+            "88-char percent-encoded key",
+            "K7gNU3sdo%2BOL0wNhqoVWhr3g6s1xYv72ol%2Fpe%2FUnolsK7gNU3sdo%2BOL0wNhqoVWhr3g6s1xYv72ol%2Fpe%2FUnolw%3D%3D",
+            "K7gNU3sdo",
+        ),
+        (
+            "44-char 32-byte high-entropy key",
+            "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+            "MDEyMzQ1",
+        ),
+        (
+            "86-char unpadded URL-safe key",
+            "K7gNU3sdo-OL0wNhqoVWhr3g6s1xYv72ol_pe_UnolsK7gNU3sdo-OL0wNhqoVWhr3g6s1xYv72ol_pe_Unolw",
+            "K7gNU3sdo",
+        ),
+        // 4. Real Azure account hostnames.
+        (
+            "blob host",
+            "https://prodacct.blob.core.windows.net/container/blob",
+            "prodacct",
+        ),
+        (
+            "dfs host",
+            "https://prodacct.dfs.core.windows.net/fs/path",
+            "prodacct",
+        ),
+        (
+            "file host",
+            "https://prodacct.file.core.windows.net/share/doc",
+            "prodacct",
+        ),
+        (
+            "queue host",
+            "https://prodacct.queue.core.windows.net/q/messages",
+            "prodacct",
+        ),
+        (
+            "table host",
+            "https://prodacct.table.core.windows.net/Entities",
+            "prodacct",
+        ),
+        (
+            "vault host",
+            "https://prodvault.vault.azure.net/secrets/demo",
+            "prodvault",
+        ),
+        (
+            "acr host",
+            "prodreg.azurecr.io/v2/repo/manifests/latest",
+            "prodreg",
+        ),
+        (
+            "servicebus host",
+            "prodns.servicebus.windows.net/topic/messages",
+            "prodns",
+        ),
+        (
+            "usgov host",
+            "https://govacct.blob.core.usgovcloudapi.net/c/b",
+            "govacct",
+        ),
+        // 5. x-ms-copy-source-authorization in free text.
+        (
+            "copy source auth text",
+            "x-ms-copy-source-authorization: opaque-copy-credential",
+            "opaque-copy-credential",
+        ),
+    ] {
+        let mut cassette = example();
+        cassette.exchanges[0].request.target = value.into();
+        let bytes = cassette.sanitized_json(&policy).unwrap();
+        let decoded = Cassette::from_json(&bytes[..]).unwrap();
+        assert_eq!(decoded.exchanges[0].request.target, "REDACTED", "{label}");
+        assert!(
+            !String::from_utf8(bytes).unwrap().contains(needle),
+            "{label} leaked {needle}"
+        );
+    }
+
+    // x-ms-copy-source-authorization header is always scrubbed even for opaque benign values,
+    // while loopback hosts, synthetic domains, UUIDs, and 16-byte Content-MD5 stay intact.
+    let mut cassette = example();
+    cassette.exchanges[0].request.headers.insert(
+        "x-ms-copy-source-authorization".into(),
+        "opaque-value-without-scheme".into(),
+    );
+    cassette.exchanges[0]
+        .request
+        .headers
+        .insert("host".into(), "prodacct.blob.core.windows.net".into());
+    cassette.exchanges[0]
+        .response
+        .headers
+        .insert("content-md5".into(), "1B2M2Y8AsgTpgAmY7PhCfg==".into());
+    cassette.exchanges[0]
+        .response
+        .headers
+        .insert("x-origin".into(), "http://127.0.0.1:10000/demo".into());
+    let bytes = cassette.sanitized_json(&policy).unwrap();
+    let decoded = Cassette::from_json(&bytes[..]).unwrap();
+    assert_eq!(
+        decoded.exchanges[0].request.headers["x-ms-copy-source-authorization"],
+        "REDACTED"
+    );
+    assert_eq!(decoded.exchanges[0].request.headers["host"], "REDACTED");
+    assert_eq!(
+        decoded.exchanges[0].response.headers["content-md5"],
+        "1B2M2Y8AsgTpgAmY7PhCfg=="
+    );
+    assert_eq!(
+        decoded.exchanges[0].response.headers["x-origin"],
+        "http://127.0.0.1:10000/demo"
+    );
+    let raw = String::from_utf8(bytes).unwrap();
+    assert!(!raw.contains("opaque-value-without-scheme"));
+    assert!(!raw.contains("prodacct"));
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DemoProjection {
+    step: String,
+    status: u16,
+    note: String,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
+}
+
+#[test]
+fn projected_cassette_round_trips_bounds_size_and_refuses_unprojected_secrets() {
+    let scope = Scope {
+        service: "demo".into(),
+        operation: "Read".into(),
+        api_version: "2026-01-01".into(),
+    };
+    let clean = ProjectedCassette::new(
+        RecordingSource::Synthetic,
+        scope.clone(),
+        "test-client".into(),
+        "1.0".into(),
+        vec![DemoProjection {
+            step: "head".into(),
+            status: 200,
+            note: "matches".into(),
+            headers: BTreeMap::from([("content-type".into(), "text/plain".into())]),
+        }],
+    );
+    assert_eq!(clean.schema_version, PROJECTED_SCHEMA_VERSION);
+    let bytes = clean.to_json(&["my-confidential-token"]).unwrap();
+    let round_tripped = ProjectedCassette::<DemoProjection>::from_json(&bytes[..]).unwrap();
+    assert_eq!(round_tripped, clean);
+
+    // Reject unknown fields without echoing secret field names.
+    let unknown = r#"{"schema_version":1,"source":"synthetic","scope":{"service":"demo","operation":"Read","api_version":"2026-01-01"},"sdk_name":"c","sdk_version":"1","exchanges":[],"raw_secret_field":"nope"}"#;
+    let err = ProjectedCassette::<DemoProjection>::from_json(unknown.as_bytes())
+        .err()
+        .unwrap();
+    assert!(!err.to_string().contains("raw_secret_field"));
+
+    // Reject unsupported schema versions.
+    let bad_version = r#"{"schema_version":99,"source":"synthetic","scope":{"service":"demo","operation":"Read","api_version":"2026-01-01"},"sdk_name":"c","sdk_version":"1","exchanges":[]}"#;
+    assert!(matches!(
+        ProjectedCassette::<DemoProjection>::from_json(bad_version.as_bytes()),
+        Err(CassetteError::UnsupportedSchemaVersion)
+    ));
+
+    // Reject oversized fixtures on read and write.
+    let too_large = vec![b' '; MAX_CASSETTE_BYTES + 1];
+    assert!(matches!(
+        ProjectedCassette::<DemoProjection>::from_json(&too_large[..]),
+        Err(CassetteError::TooLarge)
+    ));
+    let huge = ProjectedCassette::new(
+        RecordingSource::Synthetic,
+        scope.clone(),
+        "test-client".into(),
+        "1.0".into(),
+        vec![DemoProjection {
+            step: "head".into(),
+            status: 200,
+            note: "a".repeat(MAX_CASSETTE_BYTES),
+            headers: BTreeMap::new(),
+        }],
+    );
+    assert!(matches!(huge.to_json(&[]), Err(CassetteError::TooLarge)));
+
+    // Refuse raw unprojected secrets in exchange fields or map headers.
+    for leaky in [
+        DemoProjection {
+            step: "s".into(),
+            status: 200,
+            note: "/p?skoid=11111111-2222-3333-4444-555555555555".into(),
+            headers: BTreeMap::new(),
+        },
+        DemoProjection {
+            step: "s".into(),
+            status: 200,
+            note: "/p?%2573%2569%2567=secret".into(),
+            headers: BTreeMap::new(),
+        },
+        DemoProjection {
+            step: "s".into(),
+            status: 200,
+            note: "https://prodacct.blob.core.windows.net/c/b".into(),
+            headers: BTreeMap::new(),
+        },
+        DemoProjection {
+            step: "s".into(),
+            status: 200,
+            note: "K7gNU3sdo+OL0wNhqoVWhr3g6s1xYv72ol/pe/UnolsK7gNU3sdo+OL0wNhqoVWhr3g6s1xYv72ol/pe/Unolw==".into(),
+            headers: BTreeMap::new(),
+        },
+        DemoProjection {
+            step: "s".into(),
+            status: 200,
+            note: "contains my-confidential-token".into(),
+            headers: BTreeMap::new(),
+        },
+        DemoProjection {
+            step: "s".into(),
+            status: 200,
+            note: "ok".into(),
+            headers: BTreeMap::from([(
+                "x-ms-copy-source-authorization".into(),
+                "opaque-value".into(),
+            )]),
+        },
+    ] {
+        let cassette = ProjectedCassette::new(
+            RecordingSource::Synthetic,
+            scope.clone(),
+            "test-client".into(),
+            "1.0".into(),
+            vec![leaky],
+        );
+        assert!(matches!(
+            cassette.to_json(&["my-confidential-token"]),
+            Err(CassetteError::UnprojectedSecret)
+        ));
+    }
+
+    // Disk write refuses without creating file on secret, writes once, and never overwrites.
+    let root = std::env::temp_dir();
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = root.join(format!(
+        "azuniverse-projected-{}-{nonce}",
+        std::process::id()
+    ));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("projected.json");
+    let bad = ProjectedCassette::new(
+        RecordingSource::Live,
+        scope,
+        "test-client".into(),
+        "1.0".into(),
+        vec![DemoProjection {
+            step: "bad".into(),
+            status: 403,
+            note: "https://acct.vault.azure.net/secrets/x".into(),
+            headers: BTreeMap::new(),
+        }],
+    );
+    let rejected = bad.write(&path, &[]);
+    let missing = !path.exists();
+    let written = clean.write(&path, &[]);
+    let duplicate = clean.write(&path, &[]);
+    let loaded = ProjectedCassette::<DemoProjection>::read(&path);
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(matches!(rejected, Err(CassetteError::UnprojectedSecret)) && missing);
+    written.unwrap();
+    assert!(
+        matches!(duplicate, Err(CassetteError::Io(error)) if error.kind() == std::io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(loaded.unwrap(), clean);
 }
 
 #[test]

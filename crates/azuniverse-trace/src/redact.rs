@@ -87,7 +87,7 @@ impl Redactor {
         self.redact(input, true, usize::MAX)
     }
 
-    pub(crate) fn redact(&self, input: &str, query: bool, max_bytes: usize) -> String {
+    pub(crate) fn redact(&self, input: &str, query: bool, max_chars: usize) -> String {
         let bytes = input.as_bytes();
         let mut literals = input
             .char_indices()
@@ -118,6 +118,7 @@ impl Redactor {
         // Match both kinds against the original text so neither pass can hide the other's
         // delimiters or leave part of an overlapping credential in the output.
         let mut output = String::new();
+        let mut char_count = 0;
         let mut copied = 0;
         loop {
             let span = match (literals.peek(), fields.peek()) {
@@ -128,15 +129,19 @@ impl Redactor {
             };
             if let Some(span) = span {
                 if span.start >= copied
-                    && (!append(&mut output, &input[copied..span.start], max_bytes)
-                        || !append(&mut output, MASK, max_bytes))
+                    && (!append_chars(
+                        &mut output,
+                        &mut char_count,
+                        &input[copied..span.start],
+                        max_chars,
+                    ) || !append_chars(&mut output, &mut char_count, MASK, max_chars))
                 {
                     return output;
                 }
                 copied = copied.max(span.end);
             }
         }
-        append(&mut output, &input[copied..], max_bytes);
+        append_chars(&mut output, &mut char_count, &input[copied..], max_chars);
         output
     }
 
@@ -159,19 +164,10 @@ impl Redactor {
             .max()
     }
 
-    fn field(&self, bytes: &[u8], index: usize, query: bool) -> Option<Range<usize>> {
-        if (index == 0 || !bytes[index - 1].is_ascii_alphanumeric())
-            && let Some(span) = scheme_credential(bytes, index)
-        {
-            return Some(span);
-        }
-        if index != 0 && is_name_byte(bytes[index - 1]) {
-            return None;
-        }
-        let first = bytes[index];
+    fn match_assignment_prefix(&self, bytes: &[u8], index: usize) -> Option<(usize, u8)> {
+        let first = bytes.get(index).copied()?;
         let quote = matches!(first, b'"' | b'\'').then_some(first);
         let name_start = index + usize::from(quote.is_some());
-        let query_pair = query && (index == 0 || bytes[index - 1] == b'&');
         SENSITIVE_NAMES
             .into_iter()
             .chain(self.names.iter().map(String::as_str))
@@ -184,40 +180,94 @@ impl Redactor {
                     end += 1;
                 }
                 end = skip_horizontal_space(bytes, end);
-                let separator = bytes.get(end)?;
+                let separator = *bytes.get(end)?;
                 if !matches!(separator, b'=' | b':') {
                     return None;
                 }
                 let start = skip_horizontal_space(bytes, end + 1);
-                if query_pair && *separator == b'=' {
-                    let len = bytes[start..].iter().take_while(|&&b| b != b'&').count();
-                    return Some(start..start + len);
-                }
-                if let Some(b'"' | b'\'') = bytes.get(start) {
-                    return Some(start + 1..quoted_end(bytes, start));
-                }
-                let end = scheme_credential(bytes, start)
-                    .map_or_else(|| value_end(bytes, start), |span| span.end);
-                Some(start..end)
+                Some((start, separator))
             })
+    }
+
+    fn scheme_credential(&self, bytes: &[u8], start: usize) -> Option<Range<usize>> {
+        let credential = match_scheme_prefix(bytes, start)?;
+        let mut pos = credential;
+        loop {
+            if let Some(next) = match_scheme_prefix(bytes, pos) {
+                pos = next;
+                continue;
+            }
+            if let Some((next, _)) = self.match_assignment_prefix(bytes, pos) {
+                pos = next;
+                continue;
+            }
+            break;
+        }
+        if pos == credential
+            && let Some(b'"' | b'\'') = bytes.get(pos)
+        {
+            return Some(pos + 1..quoted_end(bytes, pos));
+        }
+        let end = if let Some(b'"' | b'\'') = bytes.get(pos) {
+            let close = quoted_end(bytes, pos);
+            (close + 1).min(bytes.len())
+        } else {
+            scheme_credential_end(bytes, pos)
+        };
+        Some(credential..end)
+    }
+
+    fn field(&self, bytes: &[u8], index: usize, query: bool) -> Option<Range<usize>> {
+        if (index == 0 || !bytes[index - 1].is_ascii_alphanumeric())
+            && let Some(span) = self.scheme_credential(bytes, index)
+        {
+            return Some(span);
+        }
+        if index != 0 && is_name_byte(bytes[index - 1]) {
+            return None;
+        }
+        let (start, separator) = self.match_assignment_prefix(bytes, index)?;
+        let query_pair = query && (index == 0 || bytes[index - 1] == b'&');
+        if query_pair && separator == b'=' {
+            let len = bytes[start..].iter().take_while(|&&b| b != b'&').count();
+            return Some(start..start + len);
+        }
+        if let Some(b'"' | b'\'') = bytes.get(start) {
+            return Some(start + 1..quoted_end(bytes, start));
+        }
+        let end = self
+            .scheme_credential(bytes, start)
+            .map_or_else(|| value_end(bytes, start), |span| span.end);
+        Some(start..end)
     }
 }
 
-fn append(output: &mut String, text: &str, max_bytes: usize) -> bool {
-    if text.len() <= max_bytes - output.len() {
+fn append_chars(output: &mut String, char_count: &mut usize, text: &str, max_chars: usize) -> bool {
+    if max_chars == usize::MAX {
         output.push_str(text);
         return true;
     }
-    let suffix = &"..."[..max_bytes.min(3)];
-    let prefix_limit = max_bytes - suffix.len();
-    let end = prefix_limit.saturating_sub(output.len());
-    if output.len() > prefix_limit {
-        output.truncate(output.floor_char_boundary(prefix_limit));
-    } else {
-        output.push_str(&text[..text.floor_char_boundary(end)]);
+    if text.is_empty() {
+        return true;
     }
-    output.push_str(suffix);
-    false
+    let remaining = max_chars - *char_count;
+    if remaining == 0 {
+        output.push_str("...");
+        return false;
+    }
+    match text.char_indices().nth(remaining) {
+        Some((end, _)) => {
+            output.push_str(&text[..end]);
+            output.push_str("...");
+            *char_count = max_chars;
+            false
+        }
+        None => {
+            output.push_str(text);
+            *char_count += text.chars().count();
+            true
+        }
+    }
 }
 
 fn encoded_literal_len(input: &[u8], literal: &[u8]) -> Option<usize> {
@@ -271,7 +321,7 @@ fn skip_horizontal_space(bytes: &[u8], start: usize) -> usize {
             .count()
 }
 
-fn scheme_credential(bytes: &[u8], start: usize) -> Option<Range<usize>> {
+fn match_scheme_prefix(bytes: &[u8], start: usize) -> Option<usize> {
     SENSITIVE_SCHEMES.into_iter().find_map(|scheme| {
         let end = start + scheme.len();
         let prefix = bytes.get(start..end)?;
@@ -279,14 +329,15 @@ fn scheme_credential(bytes: &[u8], start: usize) -> Option<Range<usize>> {
             return None;
         }
         let credential = skip_horizontal_space(bytes, end);
-        if credential == end {
-            return None;
-        }
-        if let Some(b'"' | b'\'') = bytes.get(credential) {
-            return Some(credential + 1..quoted_end(bytes, credential));
-        }
-        Some(credential..value_end(bytes, credential))
+        (credential > end).then_some(credential)
     })
+}
+
+fn scheme_credential_end(bytes: &[u8], start: usize) -> usize {
+    bytes[start..]
+        .iter()
+        .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'"' | b'\''))
+        .map_or(bytes.len(), |offset| start + offset)
 }
 
 fn quoted_end(bytes: &[u8], start: usize) -> usize {

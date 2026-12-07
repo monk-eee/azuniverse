@@ -4,6 +4,7 @@ use std::{
     collections::VecDeque,
     error::Error,
     fmt,
+    str::FromStr,
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -13,7 +14,7 @@ use serde::Serialize;
 use crate::Redactor;
 
 pub const MAX_ENTRIES: usize = 10_000;
-/// Maximum UTF-8 bytes retained per text field, including the truncation marker.
+/// Maximum characters retained per text field before appending `...`.
 pub const MAX_TEXT: usize = 1024;
 const DEFAULT_LIMIT: usize = 100;
 
@@ -74,6 +75,11 @@ impl RequestLog {
             redactor,
             inner: Mutex::new(Inner::default()),
         })
+    }
+
+    /// Configured ring-buffer capacity.
+    pub fn capacity(&self) -> usize {
+        self.capacity
     }
 
     /// Appends a request using the caller's time. Returns its sequence, or `None` if disabled.
@@ -167,10 +173,90 @@ pub struct Report {
     pub requests: Vec<Entry>,
 }
 
+/// Matches an HTTP status code either exactly or by its `1xx`–`5xx` class.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StatusMatch {
+    /// An exact 3-digit HTTP status code (`100..=599`).
+    Exact(u16),
+    /// An HTTP status class (`1..=5`, matching `1xx`..=`5xx`).
+    Class(u16),
+}
+
+impl StatusMatch {
+    /// Returns whether `status` matches this rule.
+    pub fn matches(self, status: u16) -> bool {
+        match self {
+            Self::Exact(code) => status == code,
+            Self::Class(class) => status / 100 == class,
+        }
+    }
+}
+
+impl FromStr for StatusMatch {
+    type Err = FilterQueryError;
+
+    fn from_str(token: &str) -> Result<Self, Self::Err> {
+        let trimmed = token.trim();
+        let bytes = trimmed.as_bytes();
+        if bytes.len() == 3 && bytes[1..].eq_ignore_ascii_case(b"xx") {
+            return match bytes[0] {
+                b'1'..=b'5' => Ok(Self::Class(u16::from(bytes[0] - b'0'))),
+                _ => Err(FilterQueryError::InvalidStatus(trimmed.to_owned())),
+            };
+        }
+        match trimmed.parse::<u16>() {
+            Ok(code) if bytes.len() == 3 && (100..=599).contains(&code) => Ok(Self::Exact(code)),
+            _ => Err(FilterQueryError::InvalidStatus(trimmed.to_owned())),
+        }
+    }
+}
+
+/// Errors returned when parsing a raw request-log query string.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FilterQueryError {
+    InvalidUtf8,
+    DuplicateParameter(String),
+    UnknownParameter(String),
+    InvalidService(String),
+    InvalidStatus(String),
+    InvalidLimit { value: String, max: usize },
+}
+
+impl fmt::Display for FilterQueryError {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidUtf8 => out.write_str("query parameter must be valid UTF-8"),
+            Self::DuplicateParameter(name) => {
+                write!(out, "query parameter `{name}` was given twice")
+            }
+            Self::UnknownParameter(name) => write!(
+                out,
+                "unknown query parameter `{name}`; expected service, status or limit"
+            ),
+            Self::InvalidService(name) => write!(out, "unknown or empty service `{name}`"),
+            Self::InvalidStatus(token) => write!(
+                out,
+                "invalid status `{token}`; expected a code such as 404 or a class 1xx to 5xx"
+            ),
+            Self::InvalidLimit { value, max } => write!(
+                out,
+                "invalid `limit` value `{value}`; expected a number from 1 to {max}"
+            ),
+        }
+    }
+}
+
+impl Error for FilterQueryError {}
+
 /// Optional predicates combined with AND. The default limit is 100; zero returns no entries.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Filter<'a> {
     pub service: Option<&'a str>,
+    /// Multi-service filter (case-insensitive, OR-ed together).
+    pub services: Vec<String>,
     pub status: Option<u16>,
+    /// Multi-status and status-class filter (OR-ed together).
+    pub statuses: Vec<StatusMatch>,
     pub path_prefix: Option<&'a str>,
     pub request_id: Option<&'a str>,
     /// Exclusive lower bound on sequence.
@@ -182,7 +268,9 @@ impl Default for Filter<'_> {
     fn default() -> Self {
         Self {
             service: None,
+            services: Vec::new(),
             status: None,
+            statuses: Vec::new(),
             path_prefix: None,
             request_id: None,
             after_sequence: None,
@@ -191,11 +279,56 @@ impl Default for Filter<'_> {
     }
 }
 
+impl Filter<'static> {
+    /// Parses a raw request-log query string (`service`, `status`, `limit`) with strict
+    /// rejection of invalid values, unknown parameters, and repeated parameters.
+    ///
+    /// When `allowed_services` is `Some`, each comma-separated service token must match one of
+    /// the listed names case-insensitively. When `None`, any non-empty service token is accepted.
+    pub fn parse_query(
+        raw: Option<&str>,
+        capacity: usize,
+        allowed_services: Option<&[&str]>,
+    ) -> Result<Self, FilterQueryError> {
+        let mut filter = Self {
+            limit: DEFAULT_LIMIT.min(capacity),
+            ..Self::default()
+        };
+        let mut seen = Vec::new();
+        for pair in raw.unwrap_or_default().split('&').filter(|p| !p.is_empty()) {
+            let (raw_name, raw_value) = pair.split_once('=').unwrap_or((pair, ""));
+            let name = percent_decode_utf8(raw_name)?;
+            let value = percent_decode_utf8(raw_value)?;
+            if seen.contains(&name) {
+                return Err(FilterQueryError::DuplicateParameter(name));
+            }
+            match name.as_str() {
+                "service" => filter.services = parse_services(&value, allowed_services)?,
+                "status" => filter.statuses = parse_statuses(&value)?,
+                "limit" => filter.limit = parse_limit(&value, capacity)?,
+                _ => return Err(FilterQueryError::UnknownParameter(name)),
+            }
+            seen.push(name);
+        }
+        Ok(filter)
+    }
+}
+
 impl Filter<'_> {
     fn accepts(&self, entry: &Entry) -> bool {
         self.service
             .is_none_or(|value| entry.service.eq_ignore_ascii_case(value))
+            && (self.services.is_empty()
+                || self
+                    .services
+                    .iter()
+                    .any(|value| entry.service.eq_ignore_ascii_case(value)))
             && self.status.is_none_or(|value| entry.status == value)
+            && (self.statuses.is_empty()
+                || self
+                    .statuses
+                    .iter()
+                    .any(|wanted| wanted.matches(entry.status)))
             && self
                 .path_prefix
                 .is_none_or(|value| entry.path.starts_with(value))
@@ -205,6 +338,71 @@ impl Filter<'_> {
             && self
                 .after_sequence
                 .is_none_or(|value| entry.sequence > value)
+    }
+}
+
+fn parse_services(
+    value: &str,
+    allowed_services: Option<&[&str]>,
+) -> Result<Vec<String>, FilterQueryError> {
+    value
+        .split(',')
+        .map(|token| {
+            let name = token.trim();
+            if name.is_empty() {
+                return Err(FilterQueryError::InvalidService(String::new()));
+            }
+            match allowed_services {
+                Some(allowed) => allowed
+                    .iter()
+                    .find(|service| service.eq_ignore_ascii_case(name))
+                    .map(|service| (*service).to_owned())
+                    .ok_or_else(|| FilterQueryError::InvalidService(name.to_owned())),
+                None => Ok(name.to_owned()),
+            }
+        })
+        .collect()
+}
+
+fn parse_statuses(value: &str) -> Result<Vec<StatusMatch>, FilterQueryError> {
+    value.split(',').map(str::parse).collect()
+}
+
+fn parse_limit(value: &str, capacity: usize) -> Result<usize, FilterQueryError> {
+    match value.parse::<usize>() {
+        Ok(limit) if (1..=capacity).contains(&limit) => Ok(limit),
+        _ => Err(FilterQueryError::InvalidLimit {
+            value: value.to_owned(),
+            max: capacity,
+        }),
+    }
+}
+
+fn percent_decode_utf8(input: &str) -> Result<String, FilterQueryError> {
+    let bytes = input.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let (Some(&hi), Some(&lo)) = (bytes.get(i + 1), bytes.get(i + 2))
+            && let (Some(hi), Some(lo)) = (hex_nibble(hi), hex_nibble(lo))
+        {
+            decoded.push((hi << 4) | lo);
+            i += 3;
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(decoded).map_err(|_| FilterQueryError::InvalidUtf8)
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
     }
 }
 

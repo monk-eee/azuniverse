@@ -1,3 +1,4 @@
+#[cfg(feature = "axum")]
 use axum::{
     Router,
     extract::State,
@@ -6,7 +7,8 @@ use axum::{
     routing::get,
 };
 
-use crate::{UiOptions, is_loopback_host};
+#[cfg(feature = "axum")]
+use crate::{FORBIDDEN_BODY, FORBIDDEN_CONTENT_TYPE, SECURITY_HEADERS, UiOptions, validate_host};
 
 pub(crate) const INDEX: &str = include_str!("../assets/index.html");
 pub(crate) const SCRIPT: &str = include_str!("../assets/app.js");
@@ -15,32 +17,49 @@ pub(crate) const STYLE: &str = include_str!("../assets/app.css");
 const HTML: &str = "text/html; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
-const TEXT: &str = "text/plain; charset=utf-8";
 
-/// Same-origin only: no inline script or style, no framing, no external fetches.
-pub(crate) const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; \
-     style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; \
-     form-action 'none'; frame-ancestors 'none'";
+/// One embedded static asset served by the admin UI.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Asset {
+    /// Canonical request path under `/ui`.
+    pub path: &'static str,
+    /// HTTP `Content-Type` header value.
+    pub content_type: &'static str,
+    /// Embedded UTF-8 asset body.
+    pub body: &'static str,
+}
 
-const SECURITY_HEADERS: [(HeaderName, &str); 7] = [
-    (
-        HeaderName::from_static("content-security-policy"),
-        CONTENT_SECURITY_POLICY,
-    ),
-    (HeaderName::from_static("x-content-type-options"), "nosniff"),
-    (HeaderName::from_static("x-frame-options"), "DENY"),
-    (HeaderName::from_static("referrer-policy"), "no-referrer"),
-    (HeaderName::from_static("cache-control"), "no-store"),
-    (
-        HeaderName::from_static("cross-origin-opener-policy"),
-        "same-origin",
-    ),
-    (
-        HeaderName::from_static("cross-origin-resource-policy"),
-        "same-origin",
-    ),
+/// All embedded UI assets and their canonical routes.
+pub const ASSETS: &[Asset] = &[
+    Asset {
+        path: "/ui",
+        content_type: HTML,
+        body: INDEX,
+    },
+    Asset {
+        path: "/ui/",
+        content_type: HTML,
+        body: INDEX,
+    },
+    Asset {
+        path: "/ui/app.js",
+        content_type: JAVASCRIPT,
+        body: SCRIPT,
+    },
+    Asset {
+        path: "/ui/app.css",
+        content_type: CSS,
+        body: STYLE,
+    },
 ];
 
+/// Looks up an embedded UI asset by exact request path (`/ui`, `/ui/`,
+/// `/ui/app.js`, or `/ui/app.css`).
+pub fn asset(path: &str) -> Option<Asset> {
+    ASSETS.iter().copied().find(|entry| entry.path == path)
+}
+
+#[cfg(feature = "axum")]
 pub(crate) fn routes(options: UiOptions) -> Router {
     Router::new()
         .route("/ui", get(index))
@@ -50,45 +69,58 @@ pub(crate) fn routes(options: UiOptions) -> Router {
         .with_state(options)
 }
 
+#[cfg(feature = "axum")]
 async fn index(State(options): State<UiOptions>, headers: HeaderMap) -> Response {
     serve(options, &headers, HTML, INDEX)
 }
 
+#[cfg(feature = "axum")]
 async fn script(State(options): State<UiOptions>, headers: HeaderMap) -> Response {
     serve(options, &headers, JAVASCRIPT, SCRIPT)
 }
 
+#[cfg(feature = "axum")]
 async fn style(State(options): State<UiOptions>, headers: HeaderMap) -> Response {
     serve(options, &headers, CSS, STYLE)
 }
 
+#[cfg(feature = "axum")]
 fn serve(
     options: UiOptions,
     headers: &HeaderMap,
     content_type: &'static str,
     body: &'static str,
 ) -> Response {
-    // A missing Host header cannot come from a browser, so it cannot be a rebinding attack.
-    let host_allowed = headers
-        .get(header::HOST)
-        .is_none_or(|host| host.to_str().is_ok_and(is_loopback_host));
-    if options.allow_remote || host_allowed {
+    let host_allowed = match headers.get(header::HOST) {
+        None => validate_host(None, options.allow_remote),
+        Some(raw) => {
+            options.allow_remote
+                || raw
+                    .to_str()
+                    .is_ok_and(|host| validate_host(Some(host), false))
+        }
+    };
+    if host_allowed {
         secured(StatusCode::OK, content_type, body)
     } else {
         secured(
             StatusCode::FORBIDDEN,
-            TEXT,
-            "the UI only answers requests addressed to a loopback host\n",
+            FORBIDDEN_CONTENT_TYPE,
+            FORBIDDEN_BODY,
         )
     }
 }
 
+#[cfg(feature = "axum")]
 fn secured(status: StatusCode, content_type: &'static str, body: &'static str) -> Response {
     let mut response = (status, body).into_response();
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    for (name, value) in SECURITY_HEADERS {
-        headers.insert(name, HeaderValue::from_static(value));
+    for &(name, value) in SECURITY_HEADERS {
+        headers.insert(
+            HeaderName::from_static(name),
+            HeaderValue::from_static(value),
+        );
     }
     response
 }
@@ -96,7 +128,19 @@ fn secured(status: StatusCode, content_type: &'static str, body: &'static str) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paths;
+    use crate::{CONTENT_SECURITY_POLICY, paths};
+
+    #[test]
+    fn asset_lookup_matches_only_embedded_paths() {
+        for path in ["/ui", "/ui/", "/ui/app.js", "/ui/app.css"] {
+            let found = asset(path);
+            assert!(found.is_some(), "missing {path}");
+            assert_eq!(found.map(|entry| entry.path), Some(path));
+        }
+        for missing in ["/", "/ui/missing.js", "/ui/app.js/", "/status", ""] {
+            assert!(asset(missing).is_none(), "unexpected match for {missing}");
+        }
+    }
 
     #[test]
     fn assets_reference_no_other_origin() {

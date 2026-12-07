@@ -8,8 +8,9 @@ mod conformance;
 mod matching;
 
 pub use cassette::{
-    Cassette, CassetteError, Exchange, MAX_CASSETTE_BYTES, RecordedRequest, RecordedResponse,
-    RecordingSource, Sanitizer, Scope, Timing,
+    Cassette, CassetteError, Exchange, MAX_CASSETTE_BYTES, PROJECTED_SCHEMA_VERSION,
+    ProjectedCassette, RecordedRequest, RecordedResponse, RecordingSource, Sanitizer, Scope,
+    Timing,
 };
 pub use conformance::{ConformanceError, ConformanceTable, OperationState, VerifiedLiveEvidence};
 pub use matching::{Difference, DifferenceKind, FieldRule, MatchReport, Matcher, compare};

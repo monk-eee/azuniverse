@@ -20,6 +20,16 @@ pub fn is_loopback_host(host: &str) -> bool {
         || name.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+/// Whether a request with the given `Host` header value is permitted under
+/// `allow_remote`.
+///
+/// A missing `Host` header cannot come from a browser, so it cannot be a
+/// DNS-rebinding attack and is accepted. When `allow_remote` is `false`, any
+/// present `Host` header must satisfy [`is_loopback_host`].
+pub fn validate_host(host: Option<&str>, allow_remote: bool) -> bool {
+    allow_remote || host.is_none_or(is_loopback_host)
+}
+
 /// Empty, or `:` followed by a valid port.
 fn valid_port_suffix(suffix: &str) -> bool {
     suffix.is_empty() || suffix.strip_prefix(':').is_some_and(valid_port)
@@ -69,5 +79,17 @@ mod tests {
         ] {
             assert!(!is_loopback_host(host), "{host}");
         }
+    }
+
+    #[test]
+    fn host_validation_allows_missing_or_loopback_and_honors_remote_opt_in() {
+        assert!(validate_host(None, false));
+        assert!(validate_host(Some("127.0.0.1:7000"), false));
+        assert!(validate_host(Some("localhost:7000"), false));
+        assert!(validate_host(Some("[::1]:7000"), false));
+        assert!(!validate_host(Some("rebind.example:7000"), false));
+        assert!(!validate_host(Some("192.168.1.10:7000"), false));
+        assert!(validate_host(Some("rebind.example:7000"), true));
+        assert!(validate_host(None, true));
     }
 }
