@@ -21,6 +21,7 @@ serde_json = "1"
 tick = { workspace = true, features = ["tokio"] }
 
 [dev-dependencies]
+bolero.workspace = true
 future_assert.workspace = true
 futures-util = { version = "0.3", default-features = false }
 tempfile = "3"

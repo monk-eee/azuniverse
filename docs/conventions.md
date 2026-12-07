@@ -26,6 +26,7 @@ keeping Azure service semantics out of the platform core.
 | 3-OS CI, reusable Rust gate, `cargo-deny` & LLVM coverage | [Repository CI](../.github/workflows/ci.yml), [Reusable Rust](../.github/workflows/rust.yml) |
 | Release verification, SPDX SBOM, checksums & provenance | [Release workflow](../.github/workflows/release.yml), [Release guide](releases.md) |
 | Nightly scoped mutation testing (`--shard 0/1`) | [Nightly quality](../.github/workflows/quality.yml) |
+| Bolero parser fuzzing & property tests | [Nightly quality](../.github/workflows/quality.yml), [clock](../crates/azuniverse-clock/tests/fuzz_parsers.rs), [trace](../crates/azuniverse-trace/tests/fuzz_parsers.rs), [identity](../crates/azuniverse-identity/tests/fuzz_parsers.rs), [testkit](../crates/azuniverse-testkit/tests/fuzz_parsers.rs) |
 | Grouped GitHub Actions & weekly Cargo Dependabot updates | [Dependabot](../.github/dependabot.yml) |
 | PR checklist & multi-agent governor extension | [PR template](../.github/PULL_REQUEST_TEMPLATE.md), [Governor](../.github/governor.md) |
 | Conventional commits & changelog | [Contributing](../CONTRIBUTING.md), [Changelog](../CHANGELOG.md) |
@@ -62,6 +63,7 @@ fourteen libraries and the optional `azuniverse` host binary (see the
 2. **Release automation & host binary distribution:** Adopt `release-plz`
    automation and package the host for native distribution. See
    [Releases](releases.md).
-3. **Optional fuzzing & separate MSRV lane:** Add Bolero fuzz targets for wire/protocol
-   parsers and split MSRV CI once `rust-version` diverges from the pinned
-   development toolchain.
+3. **Separate MSRV CI lane:** Split a dedicated MSRV check job once
+   `rust-version` diverges from the pinned development toolchain (Bolero
+   parser fuzz targets and nightly fuzzing in
+   [quality.yml](../.github/workflows/quality.yml) are active).

@@ -12,6 +12,15 @@ on:
         description: '0-indexed mutant shard N/M (e.g. 0/1 for all, 0/10 for a quick smoke run)'
         type: string
         default: '0/1'
+      fuzz_seconds:
+        description: 'Seconds per Bolero fuzz target (1-600)'
+        type: string
+        default: '30'
+      fuzz_sanitizer:
+        description: 'Sanitizer for Bolero fuzz targets (use NONE only for a confirmed native ASan conflict)'
+        type: choice
+        options: [address, NONE]
+        default: address
 
 permissions:
   contents: read
@@ -86,5 +95,83 @@ jobs:
         with:
           name: scoped-mutants
           path: mutants.out/
+          if-no-files-found: warn
+          retention-days: 14
+
+  bolero-fuzz:
+    name: Bolero parser fuzzing
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal
+      - run: cargo +nightly install cargo-bolero --version 0.13.5 --locked
+      - name: Run Bolero parser fuzz targets
+        shell: bash
+        env:
+          FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '30' }}
+          FUZZ_SANITIZER: ${{ inputs.fuzz_sanitizer || 'address' }}
+          CARGO_PROFILE_DEV_OPT_LEVEL: '3'
+          CARGO_PROFILE_DEV_CODEGEN_UNITS: '1'
+        run: |
+          set -euo pipefail
+          if ! [[ "$FUZZ_SECONDS" =~ ^[0-9]+$ ]] || (( FUZZ_SECONDS < 1 || FUZZ_SECONDS > 600 )); then
+            echo "Invalid fuzz_seconds: $FUZZ_SECONDS (expected integer 1-600)" >&2
+            exit 1
+          fi
+          mkdir -p fuzz-logs
+          targets=(
+            "azuniverse-clock:fuzz_parse_instant"
+            "azuniverse-clock:fuzz_parse_duration"
+            "azuniverse-trace:fuzz_redactor_never_leaks_configured_secret"
+            "azuniverse-trace:fuzz_traceparent_and_filter_query"
+            "azuniverse-identity:fuzz_jwks_and_bearer_parsers"
+            "azuniverse-testkit:fuzz_cassette_and_sanitizer"
+          )
+          failed=0
+          {
+            echo "### Bolero parser fuzzing"
+            echo ""
+            echo "Sanitizer: \`$FUZZ_SANITIZER\`; budget: \`${FUZZ_SECONDS}s\` per target."
+            echo ""
+            echo "| Crate | Target | Exit code |"
+            echo "| --- | --- | ---: |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for entry in "${targets[@]}"; do
+            pkg="${entry%%:*}"
+            target="${entry#*:}"
+            log="fuzz-logs/${pkg}-${target}.log"
+            echo "=== Fuzzing ${pkg}::${target} (${FUZZ_SECONDS}s, sanitizer=${FUZZ_SANITIZER}) ==="
+            set +e
+            # cargo-bolero 0.13.5 accepts -T for time budget and uses --profile dev with
+            # opt-level=3 / codegen-units=1 via env to match Azuifer's fuzz profile.
+            cargo +nightly bolero test "$target" \
+              --package "$pkg" \
+              --profile dev \
+              --all-features \
+              --sanitizer "$FUZZ_SANITIZER" \
+              -T "${FUZZ_SECONDS}s" \
+              --timeout 10s \
+              --max-input-length 4096 \
+              2>&1 | tee "$log"
+            rc=${PIPESTATUS[0]}
+            set -e
+            echo "| \`$pkg\` | \`$target\` | $rc |" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$rc" -ne 0 ]]; then
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Upload crash and corpus artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bolero-fuzz-crashes
+          path: |
+            fuzz-logs/
+            crates/*/tests/__fuzz__/
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 14
