@@ -15,5 +15,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 time = { version = "0.3", features = ["parsing"] }
 
+[dev-dependencies]
+bolero.workspace = true
+
 [lints]
 workspace = true

@@ -18,6 +18,7 @@ test-util = ["tick/test-util"]
 tick.workspace = true
 
 [dev-dependencies]
+bolero.workspace = true
 tick = { workspace = true, features = ["test-util"] }
 
 [lints]

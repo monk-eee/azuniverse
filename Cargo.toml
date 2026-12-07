@@ -38,6 +38,7 @@ expect_used = "deny"
 anyspawn = { version = "0.12", default-features = false, features = ["arty", "observed", "tokio"] }
 arty = { version = "0.7", default-features = false, features = ["rt", "macros"] }
 arty_tokio = "0.3"
+bolero = "0.13"
 fundle = "0.4"
 future_assert = "0.1"
 ohno = { version = "0.5", default-features = false, features = ["app-err"] }
