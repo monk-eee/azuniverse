@@ -252,3 +252,65 @@ async fn admin_without_a_registry_reports_no_health_object() -> TestResult {
     assert!(!status.contains_key("health"));
     server.stop().await
 }
+
+#[test]
+fn admin_requests_run_on_arty_worker_threads_not_tokio() -> TestResult {
+    let options = azuniverse_runtime::BootOptions::new("admin-arty");
+    let threads = azuniverse_runtime::boot::block_on_with(&options, |_| async {
+        let listener = bind_admin(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+            .await
+            .ok()?;
+        let url = format!("http://{}", listener.local_addr().ok()?);
+        let shutdown = Shutdown::new();
+        let routes = Router::new().route(
+            "/thread",
+            get(|| async { std::thread::current().name().unwrap_or_default().to_owned() }),
+        );
+        let admin = Admin::new("demo", "1").with_routes(routes);
+        let server =
+            azuniverse_runtime::exec::spawn(serve_admin(listener, admin, shutdown.clone()));
+
+        let mut names = Vec::new();
+        for _ in 0..4 {
+            let target = url.clone();
+            let reply =
+                azuniverse_runtime::exec::spawn_blocking(move || admin_get(&target, "/thread"))
+                    .await
+                    .ok()?
+                    .ok()?;
+            if reply.status != 200 {
+                return None;
+            }
+            names.push(reply.body);
+        }
+
+        let health_url = url.clone();
+        let health =
+            azuniverse_runtime::exec::spawn_blocking(move || admin_get(&health_url, "/healthz"))
+                .await
+                .ok()?
+                .ok()?;
+        if (health.status, health.body.as_str()) != (200, "ok\n") {
+            return None;
+        }
+
+        shutdown.trigger();
+        server.await.ok()?.ok()?;
+        Some(names)
+    })
+    .map_err(|error| error.to_string())?
+    .ok_or("admin arty test failed")?;
+
+    assert_eq!(threads.len(), 4);
+    for name in &threads {
+        assert!(
+            name.starts_with("admin-arty-async-"),
+            "expected arty worker thread, got {name}"
+        );
+        assert!(
+            !name.contains("tokio") && !name.contains("reactor"),
+            "request ran on non-arty thread: {name}"
+        );
+    }
+    Ok(())
+}

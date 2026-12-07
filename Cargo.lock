@@ -99,6 +99,8 @@ version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa9cd163d294584dc1c73df31d46bc36c2bef5152e46d110958a712301a4670"
 dependencies = [
+ "arty",
+ "observed",
  "ohno",
  "thread_aware",
  "tokio",
@@ -460,11 +462,14 @@ dependencies = [
  "clap",
  "fundle",
  "future_assert",
+ "hyper",
+ "hyper-util",
  "ohno",
  "rallocator",
  "seismograph",
  "serde_json",
  "tokio",
+ "tower",
  "tracing",
  "tracing-subscriber",
 ]
@@ -483,6 +488,7 @@ name = "azuniverse-store"
 version = "0.1.0"
 dependencies = [
  "anyspawn",
+ "arty",
  "future_assert",
  "rusqlite",
  "tempfile",

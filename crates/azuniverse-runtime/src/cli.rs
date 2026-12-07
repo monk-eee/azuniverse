@@ -54,6 +54,15 @@ pub struct RuntimeArgs {
     /// Append logs to this file instead of writing them to standard error.
     #[arg(long, global = true)]
     pub log_file: Option<PathBuf>,
+    /// Enable the local Seismograph diagnostics endpoint for runtime profiling.
+    #[arg(
+        long,
+        global = true,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true"
+    )]
+    pub seismograph_monitor: Option<bool>,
 }
 
 /// Product-specific defaults applied by [`RuntimeArgs::resolve`].
@@ -84,6 +93,8 @@ pub struct RuntimeConfig {
     pub seed: Option<PathBuf>,
     /// Logging settings for [`crate::init_logging`].
     pub log: LogSettings,
+    /// Whether the local Seismograph diagnostics endpoint is enabled.
+    pub seismograph_monitor: bool,
 }
 
 impl RuntimeArgs {
@@ -123,6 +134,7 @@ impl RuntimeArgs {
                 file: self.log_file,
                 ..LogSettings::default()
             },
+            seismograph_monitor: self.seismograph_monitor.unwrap_or(false),
         })
     }
 }

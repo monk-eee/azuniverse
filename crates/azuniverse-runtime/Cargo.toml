@@ -10,6 +10,15 @@ readme = "README.md"
 keywords = ["emulator", "admin", "cli", "shutdown", "logging"]
 categories = ["command-line-interface", "development-tools::testing"]
 
+[features]
+default = ["axum"]
+# Enables the Axum admin router and `arty`-powered Hyper/Axum HTTP server.
+axum = ["dep:axum", "dep:hyper-util", "dep:tower", "hyper/http1", "hyper/http2", "hyper/server"]
+
+[[test]]
+name = "admin"
+required-features = ["axum"]
+
 [dependencies]
 anyspawn.workspace = true
 arty.workspace = true
@@ -19,15 +28,18 @@ ohno.workspace = true
 rallocator.workspace = true
 seismograph.workspace = true
 azuniverse-clock = { path = "../azuniverse-clock", version = "=0.1.0" }
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio"], optional = true }
 clap = { version = "4.5", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+hyper = { version = "1", default-features = false }
+hyper-util = { version = "0.1", default-features = false, features = ["http1", "http2", "server-auto", "service", "tokio"], optional = true }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync"] }
+tower = { version = "0.5", default-features = false, features = ["util"], optional = true }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "json", "std"] }
 
 [dev-dependencies]
 future_assert.workspace = true
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"
 
 [lints]

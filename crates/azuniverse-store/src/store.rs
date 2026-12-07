@@ -1,15 +1,19 @@
-use std::fs::File;
 use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyspawn::Spawner;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
-use tokio::sync::{Semaphore, mpsc, oneshot};
 
-use crate::open::{lock_directory, memory_uri, open_disk_reader, open_disk_writer, open_memory};
+use crate::blob::{
+    Blob, BlobTarget, open_blob_read, open_blob_write, read_blob_range, write_blob_at,
+};
+use crate::open::{
+    DirectoryLock, lock_layout, memory_uri, open_disk_reader, open_disk_writer, open_memory,
+};
+use crate::sync::{ReaderPool, WriteQueue, lock, oneshot};
 use crate::{DiskLayout, Schema, StoreError, Synchronous};
 
 /// Where a store keeps its database.
@@ -46,32 +50,57 @@ impl Default for StoreOptions {
     }
 }
 
+/// Output of a write transaction passed to [`Store::write_then`] that carries
+/// follow-up work (such as unlinking retired content files) to execute off the
+/// writer thread only after SQLite commits the transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostCommit<T, P> {
+    /// Value returned to the caller once the transaction commits and the
+    /// post-commit hook finishes.
+    pub value: T,
+    /// Payload handed to the post-commit callback off the writer thread.
+    pub after_commit: P,
+}
+
+impl<T, P> PostCommit<T, P> {
+    /// Pairs a transaction's return value with post-commit work.
+    pub const fn new(value: T, after_commit: P) -> Self {
+        Self {
+            value,
+            after_commit,
+        }
+    }
+}
+
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
+type ReaderFactory = Arc<dyn Fn() -> Result<Connection, StoreError> + Send + Sync>;
 
 /// A SQLite store with one writer thread and a pool of read-only connections.
 ///
 /// Writes run in order on a dedicated OS thread, each in an immediate
-/// transaction committed before [`Self::write`] returns. Reads run on Tokio's
-/// blocking pool, each in its own read transaction, so once a write returns
-/// `Ok` every later read observes it. Clones share the store.
+/// transaction committed before [`Self::write`] returns. Reads run on the
+/// configured [`anyspawn::Spawner`]'s blocking pool, each in its own read
+/// transaction, so once a write returns `Ok` every later read observes it.
+/// Clones share the store.
 #[derive(Clone)]
 pub struct Store {
     inner: Arc<Inner>,
 }
 
 struct Inner {
-    sender: Mutex<Option<mpsc::Sender<Job>>>,
+    queue: Arc<WriteQueue<Job>>,
     writer: Mutex<Option<JoinHandle<()>>>,
-    readers: Mutex<Vec<Connection>>,
-    permits: Arc<Semaphore>,
-    reader_count: usize,
-    lock: Mutex<Option<File>>,
+    readers: Arc<ReaderPool>,
+    open_reader: ReaderFactory,
+    lock: Mutex<Option<DirectoryLock>>,
     spawner: Spawner,
 }
 
 impl Store {
     /// Opens or creates a store, migrating it to `schema`. Filesystem and
-    /// migration work runs on the blocking pool.
+    /// migration work runs on the ambient Tokio blocking pool; pass an
+    /// explicit [`anyspawn::Spawner`] to [`Self::open_with`] to run on `arty`
+    /// or another executor.
     ///
     /// # Errors
     ///
@@ -85,10 +114,10 @@ impl Store {
         Self::open_with(location, schema, options, Spawner::new_tokio(None)).await
     }
 
-    /// Like [`Self::open`], handing blocking work (opening, migrations, reads
-    /// and joining the writer) to `spawner`, such as a product's
-    /// `azuniverse_runtime::exec::spawner()`. The writer always runs on its
-    /// own OS thread.
+    /// Like [`Self::open`], handing blocking work (opening, migrations, reads,
+    /// post-commit hooks, reader refreshes and joining the writer) to
+    /// `spawner`, such as `azuniverse_runtime::exec::spawner()` on an `arty`
+    /// runtime. The writer always runs on its own OS thread.
     ///
     /// # Errors
     ///
@@ -119,15 +148,71 @@ impl Store {
         T: Send + 'static,
         E: Send + 'static,
     {
-        let sender = lock(&self.inner.sender).clone().ok_or(StoreError::Closed)?;
-        let (reply, response) = oneshot::channel();
-        let job: Job = Box::new(move |db| {
-            let result = catch_unwind(AssertUnwindSafe(|| run_write(db, op)));
-            let _ = reply.send(result.unwrap_or(Err(StoreError::Panicked)));
-        });
-        sender.send(job).await.map_err(|_| StoreError::Closed)?;
-        drop(sender);
-        response.await.map_err(|_| StoreError::Closed)?
+        self.enqueue_write(move |db| run_write(db, op)).await
+    }
+
+    /// Runs `op` in the next write transaction and, if and only if SQLite
+    /// commits the transaction, runs `after_commit` **off the writer thread**
+    /// on the store's blocking pool so slow cleanup (such as unlinking retired
+    /// extent files) never blocks subsequent writes.
+    ///
+    /// If `op` returns `Err(_)` or `commit()` fails, `after_commit` is not
+    /// invoked.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the store is closed, `op` or `after_commit`
+    /// panics, or SQLite fails to begin or commit.
+    pub async fn write_then<T, P, E, F, H>(
+        &self,
+        op: F,
+        after_commit: H,
+    ) -> Result<Result<T, E>, StoreError>
+    where
+        F: FnOnce(&Transaction<'_>) -> Result<PostCommit<T, P>, E> + Send + 'static,
+        H: FnOnce(P) + Send + 'static,
+        T: Send + 'static,
+        P: Send + 'static,
+        E: Send + 'static,
+    {
+        match self.write(op).await? {
+            Ok(PostCommit {
+                value,
+                after_commit: payload,
+            }) => {
+                let guard = self.inner.readers.track_post_commit();
+                let completed = self
+                    .inner
+                    .spawner
+                    .spawn_blocking(move || {
+                        let _guard = guard;
+                        catch_unwind(AssertUnwindSafe(|| after_commit(payload))).is_ok()
+                    })
+                    .await
+                    .map_err(|_| StoreError::Panicked)?;
+                if !completed {
+                    return Err(StoreError::Panicked);
+                }
+                Ok(Ok(value))
+            }
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    /// Runs `op` directly on the writer connection outside a transaction,
+    /// serialized with [`Self::write`]. Useful for maintenance such as SQLite
+    /// online backup/restore or WAL checkpoints.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the store is closed or `op` panics.
+    pub async fn with_writer<T, E, F>(&self, op: F) -> Result<Result<T, E>, StoreError>
+    where
+        F: FnOnce(&mut Connection) -> Result<T, E> + Send + 'static,
+        T: Send + 'static,
+        E: Send + 'static,
+    {
+        self.enqueue_write(move |db| Ok(op(db))).await
     }
 
     /// Runs `op` in a read transaction on a pooled read-only connection.
@@ -142,46 +227,171 @@ impl Store {
         T: Send + 'static,
         E: Send + 'static,
     {
-        let permit = Arc::clone(&self.inner.permits)
-            .acquire_owned()
-            .await
-            .map_err(|_| StoreError::Closed)?;
-        let inner = Arc::clone(&self.inner);
+        let mut lease = self.inner.readers.acquire().await?;
         let spawner = self.inner.spawner.clone();
         spawner
             .spawn_blocking(move || {
-                let mut db = lock(&inner.readers).pop().ok_or(StoreError::Closed)?;
-                let result = catch_unwind(AssertUnwindSafe(|| run_read(&mut db, op)));
-                lock(&inner.readers).push(db);
-                drop(permit);
+                let db = lease.connection_mut()?;
+                let result = catch_unwind(AssertUnwindSafe(|| run_read(db, op)));
+                drop(lease);
                 result.unwrap_or(Err(StoreError::Panicked))
             })
             .await
             .map_err(|_| StoreError::Panicked)?
     }
 
+    /// Incrementally reads `len` bytes starting at `offset` from a SQLite BLOB
+    /// cell on a pooled read-only connection without buffering the full BLOB.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::BlobRangeOutOfBounds`], [`StoreError::Sqlite`],
+    /// [`StoreError::Closed`] or [`StoreError::Panicked`].
+    pub async fn read_blob(
+        &self,
+        target: BlobTarget<'static>,
+        offset: usize,
+        len: usize,
+    ) -> Result<Vec<u8>, StoreError> {
+        self.read(move |tx| read_blob_range(tx, target, offset, len))
+            .await?
+    }
+
+    /// Opens a SQLite BLOB cell read-only on a pooled reader connection and
+    /// runs `op` with the incremental [`Blob`] handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the store is closed, opening the BLOB
+    /// fails, or `op` panics.
+    pub async fn read_blob_with<T, E, F>(
+        &self,
+        target: BlobTarget<'static>,
+        op: F,
+    ) -> Result<Result<T, E>, StoreError>
+    where
+        F: FnOnce(&mut Blob<'_>) -> Result<T, E> + Send + 'static,
+        T: Send + 'static,
+        E: Send + 'static,
+    {
+        match self
+            .read(move |tx| match open_blob_read(tx, target) {
+                Ok(mut blob) => Ok(op(&mut blob)),
+                Err(error) => Err(error),
+            })
+            .await?
+        {
+            Ok(outcome) => Ok(outcome),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Incrementally writes `data` starting at `offset` into a SQLite BLOB
+    /// cell in a write transaction on the writer thread.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::BlobRangeOutOfBounds`], [`StoreError::Sqlite`],
+    /// [`StoreError::Closed`] or [`StoreError::Panicked`].
+    pub async fn write_blob(
+        &self,
+        target: BlobTarget<'static>,
+        offset: usize,
+        data: Vec<u8>,
+    ) -> Result<(), StoreError> {
+        self.write(move |tx| write_blob_at(tx, target, offset, &data))
+            .await?
+    }
+
+    /// Opens a SQLite BLOB cell read-write in a write transaction and runs
+    /// `op` with the incremental [`Blob`] handle. `Ok(Ok(_))` commits;
+    /// `Ok(Err(_))` rolls back.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the store is closed, opening the BLOB
+    /// fails, or `op` panics.
+    pub async fn write_blob_with<T, E, F>(
+        &self,
+        target: BlobTarget<'static>,
+        op: F,
+    ) -> Result<Result<T, E>, StoreError>
+    where
+        F: FnOnce(&mut Blob<'_>) -> Result<T, E> + Send + 'static,
+        T: Send + 'static,
+        E: Send + 'static,
+    {
+        match self
+            .write(move |tx| {
+                let mut blob = open_blob_write(tx, target).map_err(BlobWriteError::Store)?;
+                op(&mut blob).map_err(BlobWriteError::User)
+            })
+            .await?
+        {
+            Ok(value) => Ok(Ok(value)),
+            Err(BlobWriteError::User(error)) => Ok(Err(error)),
+            Err(BlobWriteError::Store(error)) => Err(error),
+        }
+    }
+
+    /// Pauses new reader checkouts, drains in-flight reads and post-commit
+    /// hooks, closes all cached reader connections, and opens fresh ones so
+    /// every pooled reader sees restored checkpoint data and schema cleanly.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if the store is closed or reopening a reader
+    /// connection fails.
+    pub async fn reopen_readers(&self) -> Result<(), StoreError> {
+        let pause = self.inner.readers.pause_and_drain().await?;
+        let old = pause.take_idle();
+        let count = self.inner.readers.capacity();
+        let open_reader = Arc::clone(&self.inner.open_reader);
+        let reopened = self
+            .inner
+            .spawner
+            .spawn_blocking(move || {
+                drop(old);
+                (0..count)
+                    .map(|_| open_reader())
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .await
+            .map_err(|_| StoreError::Panicked)??;
+        pause.install_readers(reopened)
+    }
+
     /// The number of reader connections.
     pub fn reader_count(&self) -> usize {
-        self.inner.reader_count
+        self.inner.readers.capacity()
     }
 
     /// Free write-queue slots; 0 when the queue is full or the store is closed.
     pub fn available_write_slots(&self) -> usize {
-        lock(&self.inner.sender)
-            .as_ref()
-            .map_or(0, mpsc::Sender::capacity)
+        self.inner.queue.available_slots()
     }
 
-    /// Stops accepting work, finishes queued writes and in-flight reads,
-    /// closes every connection and releases the lock file. Later calls on any
-    /// clone return [`StoreError::Closed`].
+    /// Stops accepting work, drains in-flight reads and post-commit hooks and
+    /// closes every pooled reader **before** finishing queued writes and
+    /// closing the writer connection (so SQLite checkpoints its WAL while the
+    /// directory lock is still held), then releases the lock file. Later calls
+    /// on any clone return [`StoreError::Closed`].
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Panicked`] if the writer thread panicked.
     pub async fn close(self) -> Result<(), StoreError> {
         let inner = self.inner;
-        drop(lock(&inner.sender).take());
+        inner.queue.stop_accepting();
+        let idle_readers = inner.readers.close_and_drain().await;
+        if !idle_readers.is_empty() {
+            inner
+                .spawner
+                .spawn_blocking(move || drop(idle_readers))
+                .await
+                .map_err(|_| StoreError::Panicked)?;
+        }
+        inner.queue.finish_writer();
         let writer = lock(&inner.writer).take();
         if let Some(writer) = writer {
             inner
@@ -192,15 +402,29 @@ impl Store {
                 .then_some(())
                 .ok_or(StoreError::Panicked)?;
         }
-        let all = u32::try_from(inner.reader_count).unwrap_or(u32::MAX);
-        if let Ok(permits) = inner.permits.acquire_many(all).await {
-            permits.forget();
-        }
-        inner.permits.close();
-        lock(&inner.readers).clear();
         drop(lock(&inner.lock).take());
         Ok(())
     }
+
+    async fn enqueue_write<T, E, F>(&self, op: F) -> Result<Result<T, E>, StoreError>
+    where
+        F: FnOnce(&mut Connection) -> Result<Result<T, E>, StoreError> + Send + 'static,
+        T: Send + 'static,
+        E: Send + 'static,
+    {
+        let (reply, response) = oneshot();
+        let job: Job = Box::new(move |db| {
+            let result = catch_unwind(AssertUnwindSafe(|| op(db)));
+            reply.send(result.unwrap_or(Err(StoreError::Panicked)));
+        });
+        self.inner.queue.send_async(job).await?;
+        response.await.map_err(|()| StoreError::Closed)?
+    }
+}
+
+enum BlobWriteError<E> {
+    Store(StoreError),
+    User(E),
 }
 
 fn open_blocking(
@@ -217,55 +441,52 @@ fn open_blocking(
         },
         NonZeroUsize::get,
     );
-    let (lock_file, mut writer, open_reader): (
-        _,
-        _,
-        Box<dyn Fn() -> Result<Connection, StoreError>>,
-    ) = match location {
-        Location::Disk(layout) => {
-            let lock_file = lock_directory(&layout)?;
-            let path = layout.database_path();
-            let writer = open_disk_writer(&path, options.synchronous, options.busy_timeout)?;
-            let timeout = options.busy_timeout;
-            (
-                Some(lock_file),
-                writer,
-                Box::new(move || open_disk_reader(&path, timeout)),
-            )
-        }
-        Location::Memory => {
-            let uri = memory_uri();
-            let writer = open_memory(&uri, options.busy_timeout, false)?;
-            let timeout = options.busy_timeout;
-            (
-                None,
-                writer,
-                Box::new(move || open_memory(&uri, timeout, true)),
-            )
-        }
-    };
+    let (lock_guard, mut writer, open_reader): (Option<DirectoryLock>, Connection, ReaderFactory) =
+        match location {
+            Location::Disk(layout) => {
+                let lock_guard = lock_layout(&layout)?;
+                let path = layout.database_path();
+                let writer = open_disk_writer(&path, options.synchronous, options.busy_timeout)?;
+                let timeout = options.busy_timeout;
+                (
+                    Some(lock_guard),
+                    writer,
+                    Arc::new(move || open_disk_reader(&path, timeout)),
+                )
+            }
+            Location::Memory => {
+                let uri = memory_uri();
+                let writer = open_memory(&uri, options.busy_timeout, false)?;
+                let timeout = options.busy_timeout;
+                (
+                    None,
+                    writer,
+                    Arc::new(move || open_memory(&uri, timeout, true)),
+                )
+            }
+        };
     schema.migrate(&mut writer)?;
     let readers = (0..reader_count)
         .map(|_| open_reader())
         .collect::<Result<Vec<_>, _>>()?;
-    let (sender, mut receiver) = mpsc::channel::<Job>(options.write_queue.get());
+    let queue = WriteQueue::<Job>::new(options.write_queue.get());
+    let writer_queue = Arc::clone(&queue);
     let writer = std::thread::Builder::new()
         .name("azuniverse-store-writer".into())
         .spawn(move || {
             let mut db = writer;
-            while let Some(job) = receiver.blocking_recv() {
+            while let Some(job) = writer_queue.recv_blocking() {
                 job(&mut db);
             }
         })
         .map_err(crate::error::io_error("start the writer thread"))?;
     Ok(Store {
         inner: Arc::new(Inner {
-            sender: Mutex::new(Some(sender)),
+            queue,
             writer: Mutex::new(Some(writer)),
-            readers: Mutex::new(readers),
-            permits: Arc::new(Semaphore::new(reader_count)),
-            reader_count,
-            lock: Mutex::new(lock_file),
+            readers: ReaderPool::new(readers),
+            open_reader,
+            lock: Mutex::new(lock_guard),
             spawner,
         }),
     })
@@ -296,10 +517,4 @@ fn run_read<T, E>(
     let result = op(&tx);
     tx.rollback()?;
     Ok(result)
-}
-
-/// The guarded values are replaced whole, so a panic elsewhere cannot leave
-/// them torn.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
