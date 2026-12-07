@@ -5,6 +5,13 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.2.0] - 2026-12-07
+
+- **Security hardening (`azuniverse-trace`, `azuniverse-testkit`, `azuniverse-identity`):** Fixed `Redactor` scheme-boundary (`&`, `<`, `>`) and chained-scheme masking leaks, closed `Sanitizer` backstop gaps (`skoid`/`sktid`, double-percent-encoded `sig`, bare base64 keys, real Azure cloud hostnames, `x-ms-copy-source-authorization`), and added explicit `AllowedAlgorithms` (including `RS256`-only enforcement) plus per-request `now` validation with pre-1970 refusal and typed errors.
+- **RFC 5280 strict TLS & flexible loading (`azuniverse-tls`, fixes `#29`):** Emitted full RFC 5280 extensions (critical `BasicConstraints`, critical `KeyUsage` including CA `cRLSign`, `ExtendedKeyUsage`, SKI, and AKI matching issuer SKI) passing Python 3.13+ `ssl.VERIFY_X509_STRICT`, plus reusable `SelfSignedLeaf` generation and `SelectionPolicy::FirstValid` for multi-key PEM / multi-identity PFX bundles.
+- **Thread-per-core `arty` runtime & `axum` decoupling (`azuniverse-runtime`, `azuniverse-ui`, `azuniverse`, `#30`):** Upgraded `boot`/`exec` to `WorkersPolicy::all()` on `arty` with opt-in `--seismograph-monitor` (`MonitorPolicy::disabled()` default), 1-thread passive Tokio reactor, `ArtyExecutor` + Hyper accept loop preserving `ConnectInfo<Peer>`, and optional `axum` feature gates on both `azuniverse-runtime` and `azuniverse-ui` (with transport-agnostic UI asset/header/host helpers).
+- **Spawner-agnostic store & `ADR-0080` hooks (`azuniverse-store`, `azuniverse-http`, `azuniverse-testkit`):** Removed Tokio channels from `Store` in favor of pure-`std` spawner-agnostic async primitives, added incremental `blob_open` I/O, `write_then` off-writer post-commit hooks, `reopen_readers`, public `is_link`/`sync_directory`/`DirectoryLock`/`lock_directory`, `inspect_with_options`, `GetPolicy::with_exponential_backoff`, 1,024-char/multi-filter `RequestLog`, and `ProjectedCassette<E>` ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)).
+
 ## [0.1.0] - 2026-12-07
 
 - Initial `0.1.0` release of all 15 workspace packages (fourteen `azuniverse-*` platform libraries and the optional `azuniverse` host binary), published on crates.io under `MIT OR Apache-2.0`.

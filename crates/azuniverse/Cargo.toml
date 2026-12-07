@@ -22,17 +22,17 @@ harness = false
 [features]
 default = ["ui"]
 # Serves the embedded admin UI under /ui.
-ui = ["azuniverse-ui/ui"]
+ui = ["azuniverse-ui/ui", "azuniverse-ui/axum"]
 
 [dependencies]
-azuniverse-clock = { path = "../azuniverse-clock", version = "=0.1.0" }
-azuniverse-discovery = { path = "../azuniverse-discovery", version = "=0.1.0" }
-azuniverse-faults = { path = "../azuniverse-faults", version = "=0.1.0" }
-azuniverse-identity = { path = "../azuniverse-identity", version = "=0.1.0" }
-azuniverse-runtime = { path = "../azuniverse-runtime", version = "=0.1.0" }
-azuniverse-tls = { path = "../azuniverse-tls", version = "=0.1.0" }
-azuniverse-trace = { path = "../azuniverse-trace", version = "=0.1.0" }
-azuniverse-ui = { path = "../azuniverse-ui", version = "=0.1.0", default-features = false }
+azuniverse-clock = { path = "../azuniverse-clock", version = "=0.2.0" }
+azuniverse-discovery = { path = "../azuniverse-discovery", version = "=0.2.0" }
+azuniverse-faults = { path = "../azuniverse-faults", version = "=0.2.0" }
+azuniverse-identity = { path = "../azuniverse-identity", version = "=0.2.0" }
+azuniverse-runtime = { path = "../azuniverse-runtime", version = "=0.2.0" }
+azuniverse-tls = { path = "../azuniverse-tls", version = "=0.2.0" }
+azuniverse-trace = { path = "../azuniverse-trace", version = "=0.2.0" }
+azuniverse-ui = { path = "../azuniverse-ui", version = "=0.2.0", default-features = false }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 clap = { version = "4.5", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 ohno.workspace = true
