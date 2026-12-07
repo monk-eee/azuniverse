@@ -1,5 +1,5 @@
 //! Real loopback sockets: assets, headers, the Host guard and remote opt-in.
-#![cfg(feature = "ui")]
+#![cfg(all(feature = "ui", feature = "axum"))]
 
 use std::{
     error::Error,

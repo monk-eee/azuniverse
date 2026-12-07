@@ -5,10 +5,15 @@
 //! public admin API listed in [`paths`], so anything it does a script can do.
 //! A panel whose route the host does not serve reports that it is unavailable.
 //!
-//! [`router`] refuses a non-loopback admin bind address unless
-//! [`UiOptions::allow_remote`] is set (`--ui-allow-remote`). While remote access
-//! is off, asset requests must also name a loopback host, which blocks DNS
-//! rebinding through a hostile page.
+//! Transport-agnostic callers (such as `arty` + `routerama` hosts) can depend on
+//! this crate with `default-features = false, features = ["ui"]` and use
+//! [`asset`], [`ASSETS`], [`SECURITY_HEADERS`], [`validate_bind`], and
+//! [`validate_host`] without pulling in `axum`.
+//!
+//! When the `axum` feature is enabled, [`router`] builds an `axum::Router` that
+//! refuses a non-loopback admin bind address unless [`UiOptions::allow_remote`]
+//! is set (`--ui-allow-remote`). While remote access is off, asset requests must
+//! also name a loopback host, which blocks DNS rebinding through a hostile page.
 
 #[cfg(feature = "ui")]
 mod assets;
@@ -16,9 +21,34 @@ mod guard;
 
 use std::{error::Error, fmt, net::SocketAddr};
 
+#[cfg(feature = "axum")]
 use axum::Router;
 
-pub use guard::is_loopback_host;
+#[cfg(feature = "ui")]
+pub use assets::{ASSETS, Asset, asset};
+pub use guard::{is_loopback_host, validate_host};
+
+/// Same-origin only: no inline script or style, no framing, no external fetches.
+pub const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; \
+     style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; \
+     form-action 'none'; frame-ancestors 'none'";
+
+/// Security headers that every UI asset or denial response must carry.
+pub const SECURITY_HEADERS: &[(&str, &str)] = &[
+    ("content-security-policy", CONTENT_SECURITY_POLICY),
+    ("x-content-type-options", "nosniff"),
+    ("x-frame-options", "DENY"),
+    ("referrer-policy", "no-referrer"),
+    ("cache-control", "no-store"),
+    ("cross-origin-opener-policy", "same-origin"),
+    ("cross-origin-resource-policy", "same-origin"),
+];
+
+/// `Content-Type` header for the `403 Forbidden` response returned on rejected `Host` headers.
+pub const FORBIDDEN_CONTENT_TYPE: &str = "text/plain; charset=utf-8";
+
+/// Response body for the `403 Forbidden` response returned on rejected `Host` headers.
+pub const FORBIDDEN_BODY: &str = "the UI only answers requests addressed to a loopback host\n";
 
 /// Admin API paths the UI calls, relative to the admin origin.
 ///
@@ -86,6 +116,19 @@ impl fmt::Display for UiError {
 
 impl Error for UiError {}
 
+/// Validates that `admin_bind` is permitted under `options`.
+///
+/// # Errors
+///
+/// Returns [`UiError::RemoteBind`] for a non-loopback (including unspecified)
+/// address without [`UiOptions::allow_remote`].
+pub fn validate_bind(admin_bind: SocketAddr, options: UiOptions) -> Result<(), UiError> {
+    if !options.allow_remote && !admin_bind.ip().is_loopback() {
+        return Err(UiError::RemoteBind { addr: admin_bind });
+    }
+    Ok(())
+}
+
 /// Routes for `/ui`, `/ui/` and its assets, to merge into the admin router
 /// (for example with `azuniverse-runtime`'s `AdminServer::with_routes`).
 ///
@@ -96,19 +139,18 @@ impl Error for UiError {}
 /// [`UiError::RemoteBind`] for a non-loopback (including unspecified) address
 /// without [`UiOptions::allow_remote`], and [`UiError::Disabled`] without the
 /// `ui` feature.
+#[cfg(feature = "axum")]
 pub fn router(admin_bind: SocketAddr, options: UiOptions) -> Result<Router, UiError> {
-    if !options.allow_remote && !admin_bind.ip().is_loopback() {
-        return Err(UiError::RemoteBind { addr: admin_bind });
-    }
+    validate_bind(admin_bind, options)?;
     build(options)
 }
 
-#[cfg(feature = "ui")]
+#[cfg(all(feature = "ui", feature = "axum"))]
 fn build(options: UiOptions) -> Result<Router, UiError> {
     Ok(assets::routes(options))
 }
 
-#[cfg(not(feature = "ui"))]
+#[cfg(all(not(feature = "ui"), feature = "axum"))]
 fn build(_options: UiOptions) -> Result<Router, UiError> {
     Err(UiError::Disabled)
 }
@@ -126,6 +168,11 @@ mod tests {
             SocketAddr::from((Ipv6Addr::UNSPECIFIED, 7000)),
         ] {
             assert_eq!(
+                validate_bind(addr, UiOptions::default()),
+                Err(UiError::RemoteBind { addr })
+            );
+            #[cfg(feature = "axum")]
+            assert_eq!(
                 router(addr, UiOptions::default()).err(),
                 Some(UiError::RemoteBind { addr })
             );
@@ -140,7 +187,7 @@ mod tests {
         assert!(message.contains("--ui-allow-remote"), "{message}");
     }
 
-    #[cfg(feature = "ui")]
+    #[cfg(all(feature = "ui", feature = "axum"))]
     #[test]
     fn loopback_binds_and_remote_opt_in_mount() {
         let remote = UiOptions { allow_remote: true };
@@ -161,7 +208,7 @@ mod tests {
         assert!(router(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)), remote).is_ok());
     }
 
-    #[cfg(not(feature = "ui"))]
+    #[cfg(all(not(feature = "ui"), feature = "axum"))]
     #[test]
     fn without_the_feature_mounting_reports_disabled() {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));

@@ -10,5 +10,6 @@ pub use correlation::{ClientRequestId, ClientRequestIdError, RequestId, RequestI
 pub use correlation::{Traceparent, TraceparentError};
 pub use redact::Redactor;
 pub use request_log::{
-    Entry, Filter, MAX_ENTRIES, MAX_TEXT, Report, RequestLog, RequestLogError, Seen,
+    Entry, Filter, FilterQueryError, MAX_ENTRIES, MAX_TEXT, Report, RequestLog, RequestLogError,
+    Seen, StatusMatch,
 };

@@ -9,12 +9,14 @@ readme = "README.md"
 description = "Embedded, loopback-only admin web UI for the Azuniverse admin API"
 
 [features]
-default = ["ui"]
-# Embeds the HTML, CSS and JavaScript assets and enables `router`.
+default = ["ui", "axum"]
+# Embeds the HTML, CSS and JavaScript assets and enables the transport-agnostic asset API.
 ui = []
+# Enables the `axum`-backed `router` helper.
+axum = ["dep:axum"]
 
 [dependencies]
-axum = { version = "0.8", default-features = false }
+axum = { version = "0.8", default-features = false, optional = true }
 
 [dev-dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

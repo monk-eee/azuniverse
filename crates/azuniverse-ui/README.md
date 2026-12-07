@@ -50,8 +50,34 @@ preflight, so hosts should require the header on mutating admin routes.
 Responses are rendered with `textContent` only, so logged paths can't inject
 markup.
 
+## Transport-agnostic API
+
+Hosts that do not use `axum` (for example `arty` + `routerama` emulators) can
+disable the `axum` feature (`default-features = false, features = ["ui"]`) and
+serve the same assets and security invariants directly:
+
+- `asset(path: &str) -> Option<Asset>` and `ASSETS: &[Asset]` expose each
+  embedded `{ path, content_type, body }` for `/ui`, `/ui/`, `/ui/app.js`, and
+  `/ui/app.css`.
+- `SECURITY_HEADERS: &[(&str, &str)]` and `CONTENT_SECURITY_POLICY` supply the
+  exact security headers required on every UI and `403` response.
+- `validate_bind(admin_bind, options)` enforces loopback-by-default bind
+  validation and returns `UiError::RemoteBind` without opt-in.
+- `validate_host(host: Option<&str>, allow_remote: bool) -> bool` and
+  `is_loopback_host(host: &str) -> bool` enforce the `Host` DNS-rebinding guard;
+  rejected requests return `403` with `FORBIDDEN_CONTENT_TYPE`,
+  `FORBIDDEN_BODY`, and `SECURITY_HEADERS`.
+
 ## Features
 
-`ui` is on by default and embeds the assets. Build with
-`--no-default-features` to leave them out. `router` then returns
-`UiError::Disabled`, and the host can report that the UI wasn't built.
+Both `ui` and `axum` are enabled by default (`default = ["ui", "axum"]`):
+
+- `ui` embeds the static HTML, CSS, and JavaScript assets and enables `Asset`,
+  `ASSETS`, and `asset`.
+- `axum` enables the optional `axum` dependency and the `router(admin_bind,
+  options)` helper.
+
+Build with `--no-default-features --features ui` to serve the embedded assets
+without pulling in `axum`. Build with `--no-default-features --features axum`
+to omit the assets; `router` then returns `UiError::Disabled`, and the host can
+report that the UI wasn't built.

@@ -3,8 +3,9 @@
 use std::time::{Duration, UNIX_EPOCH};
 
 use azuniverse_trace::{
-    ClientRequestId, ClientRequestIdError, Filter, MAX_ENTRIES, MAX_TEXT, Redactor, RequestId,
-    RequestIdError, RequestLog, RequestLogError, Seen, Traceparent, TraceparentError,
+    ClientRequestId, ClientRequestIdError, Filter, FilterQueryError, MAX_ENTRIES, MAX_TEXT,
+    Redactor, RequestId, RequestIdError, RequestLog, RequestLogError, Seen, StatusMatch,
+    Traceparent, TraceparentError,
 };
 
 #[test]
@@ -91,6 +92,113 @@ fn masks_schemes_and_overlapping_credentials() {
     assert_eq!(redactor.text("aaaaa"), "REDACTED");
     assert_eq!(redactor.text("reBearer public"), "reBearer public");
     assert_eq!(redactor.text("token=Bearer synthetic"), "token=REDACTED");
+}
+
+#[test]
+fn scheme_credentials_do_not_stop_early_at_xml_or_query_delimiters() {
+    let redactor = Redactor::default();
+    for (input, expected) in [
+        ("SharedKey <SECRET", "SharedKey REDACTED"),
+        ("SharedKey >SECRET", "SharedKey REDACTED"),
+        ("SharedKey &SECRET", "SharedKey REDACTED"),
+        ("Bearer a&b<c>d rest", "Bearer REDACTED rest"),
+        ("SharedKeyLite <a&b>c", "SharedKeyLite REDACTED"),
+        (
+            r#"{"authorization": "SharedKey <SECRET>"}"#,
+            r#"{"authorization": "SharedKey REDACTED"}"#,
+        ),
+        (
+            "Authorization: SharedKey devstoreaccount1:c2ln&part<tag>end rest",
+            "Authorization: SharedKey REDACTED rest",
+        ),
+    ] {
+        let actual = redactor.text(input);
+        assert_eq!(actual, expected, "{input}");
+        assert!(!actual.contains("SECRET"), "{input} -> {actual}");
+    }
+}
+
+#[test]
+fn chained_schemes_and_combinatorial_matrix_never_expose_credentials() {
+    let redactor = Redactor::new([&b"0123456789abcdef+/="[..]]);
+    for (input, expected) in [
+        ("bearer\tSharedKey SECRET", "bearer\tREDACTED"),
+        ("SharedKey Bearer SECRET", "SharedKey REDACTED"),
+        (
+            "SharedKeyLite\tBearer  SharedKey SECRET rest",
+            "SharedKeyLite\tREDACTED rest",
+        ),
+        ("bearer\tSharedKey <SECRET&tail>", "bearer\tREDACTED"),
+        (r#"bearer	SharedKey "SECRET" rest"#, "bearer\tREDACTED rest"),
+        ("bearer\tsig: SECRET rest", "bearer\tREDACTED rest"),
+        ("sig=bearer\tSharedKey SECRET", "sig=REDACTED"),
+        ("token=SharedKey Bearer <SECRET>", "token=REDACTED"),
+    ] {
+        let actual = redactor.text(input);
+        assert_eq!(actual, expected, "{input}");
+        assert!(!actual.contains("SECRET"), "{input} -> {actual}");
+    }
+
+    // Long chains must stay iterative and never leak the trailing credential.
+    let deep = format!("{}SECRET", "bearer\t".repeat(500));
+    let actual = redactor.text(&deep);
+    assert!(!actual.contains("SECRET"));
+    assert_eq!(actual, "bearer\tREDACTED");
+
+    // Combinatorial matrix: schemes x separators x delimiters x casing.
+    let schemes = [
+        "bearer",
+        "Bearer",
+        "SHAREDKEY",
+        "sHaReDkEy",
+        "SharedKeyLite",
+    ];
+    let separators = [" ", "\t", "  ", "\t "];
+    let payloads = [
+        "SECRET_TOKEN",
+        "<SECRET_TOKEN",
+        ">SECRET_TOKEN",
+        "&SECRET_TOKEN",
+        "a&SECRET_TOKEN<b",
+        "\"SECRET_TOKEN\"",
+        "'SECRET_TOKEN'",
+    ];
+    for first in schemes {
+        for second in schemes {
+            for sep1 in separators {
+                for sep2 in separators {
+                    for payload in payloads {
+                        let input = format!("hdr {first}{sep1}{second}{sep2}{payload} tail");
+                        let masked = redactor.text(&input);
+                        assert!(
+                            !masked.contains("SECRET_TOKEN"),
+                            "leaked in text({input:?}) -> {masked:?}"
+                        );
+                        assert!(
+                            masked.ends_with(" tail"),
+                            "over-masked tail in {input:?} -> {masked:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    // Query strings, embedded credentials, and base64/percent-encoded literals.
+    let query =
+        "sv=2023-11-03&sig=abc%2B%2F%3D&comp=list&pop%72eceipt=cG9w&x-ms-encryption-key=cpk";
+    assert_eq!(
+        redactor.query(query),
+        "sv=2023-11-03&sig=REDACTED&comp=list&pop%72eceipt=REDACTED&x-ms-encryption-key=REDACTED"
+    );
+    let b64 = "MDEyMzQ1Njc4OWFiY2RlZisvPQ==";
+    let pct = "MDEyMzQ1Njc4OWFiY2RlZisvPQ%3D%3D";
+    assert_eq!(
+        redactor.text(&format!(
+            "raw {b64} pct {pct} url https://x/y?sv=1&sig=abc&sr=b"
+        )),
+        "raw REDACTED pct REDACTED url https://x/y?sv=1&sig=REDACTED&sr=b"
+    );
 }
 
 #[test]
@@ -271,7 +379,8 @@ fn fifo_evicts_at_the_actual_ceiling_without_reusing_sequences() {
 #[test]
 fn redacts_every_text_field_before_clipping_or_exporting() {
     let log = RequestLog::new(1, Redactor::new([&b"demo-test/"[..]]).masking(["opaque"])).unwrap();
-    let prefix = "\u{e9}".repeat(507);
+    assert_eq!(log.capacity(), 1);
+    let prefix = "\u{e9}".repeat(MAX_TEXT - 5);
     let path = format!("{prefix}/?%73ig=example-signature&note=public");
     let request = Seen {
         service: "Bearer example-service",
@@ -307,14 +416,23 @@ fn redacts_every_text_field_before_clipping_or_exporting() {
     assert_eq!(entry["duration_ms"], 1.25);
     let path = entry["path"].as_str().unwrap();
     assert!(path.starts_with(&prefix) && path.ends_with("..."));
-    assert_eq!(path.len(), MAX_TEXT);
+    assert_eq!(path.chars().count(), MAX_TEXT + 3);
     assert!(!json.to_string().contains("example-"));
 
     for (source, expected) in [
         ("x".repeat(MAX_TEXT), "x".repeat(MAX_TEXT)),
         (
-            "\u{e9}".repeat(MAX_TEXT),
-            format!("{}...", "\u{e9}".repeat(510)),
+            "x".repeat(MAX_TEXT + 1),
+            format!("{}...", "x".repeat(MAX_TEXT)),
+        ),
+        ("\u{e9}".repeat(MAX_TEXT), "\u{e9}".repeat(MAX_TEXT)),
+        (
+            "\u{e9}".repeat(MAX_TEXT + 1),
+            format!("{}...", "\u{e9}".repeat(MAX_TEXT)),
+        ),
+        (
+            "\u{1f980}".repeat(MAX_TEXT + 5),
+            format!("{}...", "\u{1f980}".repeat(MAX_TEXT)),
         ),
     ] {
         log.record(
@@ -341,7 +459,11 @@ fn redacts_every_text_field_before_clipping_or_exporting() {
     )
     .unwrap();
     let report = log.read(&Filter::default()).unwrap();
-    assert!(report.requests[0].path.ends_with("R..."));
+    assert_eq!(
+        report.requests[0].path,
+        format!("{}REDA...", "x".repeat(MAX_TEXT - 4))
+    );
+    assert!(!report.requests[0].path.contains("demo-test/"));
     let entry = serde_json::to_value(&report.requests[0]).unwrap();
     assert!(entry.get("client_request_id").is_none() && entry.get("query").is_none());
 }
@@ -379,6 +501,7 @@ fn applies_all_filters_before_limiting_newest_first_results() {
         request_id: Some("example-id"),
         after_sequence: Some(1),
         limit: 2,
+        ..Filter::default()
     };
     let report = log.read(&filter).unwrap();
     assert_eq!(report.recorded, 7);
@@ -395,6 +518,113 @@ fn applies_all_filters_before_limiting_newest_first_results() {
     assert_eq!(report.requests[0].sequence, 4);
     filter.limit = 0;
     assert_eq!(log.read(&filter).unwrap().returned, 0);
+}
+
+#[test]
+fn query_parser_supports_multi_service_and_status_classes_with_strict_validation() {
+    let log = RequestLog::new(10, Redactor::default()).unwrap();
+    for (service, status) in [
+        ("alpha", 200),
+        ("beta", 404),
+        ("alpha", 404),
+        ("alpha", 503),
+        ("gamma", 404),
+        ("beta", 302),
+    ] {
+        log.record(
+            &Seen {
+                service,
+                status,
+                ..seen()
+            },
+            UNIX_EPOCH,
+        )
+        .unwrap();
+    }
+    let allowed = ["alpha", "beta", "gamma"];
+    let sequences = |raw: &str| -> Vec<u64> {
+        let filter = Filter::parse_query(Some(raw), log.capacity(), Some(&allowed)).unwrap();
+        log.read(&filter)
+            .unwrap()
+            .requests
+            .iter()
+            .map(|entry| entry.sequence)
+            .collect()
+    };
+    assert_eq!(sequences("service=alpha"), [4, 3, 1]);
+    assert_eq!(sequences("service=ALPHA,beta&status=404"), [3, 2]);
+    assert_eq!(sequences("status=4xx"), [5, 3, 2]);
+    assert_eq!(sequences("status=3XX,5xx"), [6, 4]);
+    assert_eq!(sequences("status=503,200"), [4, 1]);
+    assert_eq!(sequences("status=4xx&limit=2"), [5, 3]);
+
+    // Programmatic multi-service and status-class filter without query parsing.
+    let programmatic = Filter {
+        services: vec!["beta".into(), "gamma".into()],
+        statuses: vec![StatusMatch::Class(3), StatusMatch::Exact(404)],
+        ..Filter::default()
+    };
+    let seqs: Vec<u64> = log
+        .read(&programmatic)
+        .unwrap()
+        .requests
+        .iter()
+        .map(|entry| entry.sequence)
+        .collect();
+    assert_eq!(seqs, [6, 5, 2]);
+
+    // Without an allowlist, any non-empty service name is accepted.
+    let open = Filter::parse_query(Some("service=custom-a,custom-b"), 500, None).unwrap();
+    assert_eq!(open.services, ["custom-a", "custom-b"]);
+    assert_eq!(open.limit, 100);
+    assert_eq!(Filter::parse_query(None, 10, None).unwrap().limit, 10);
+
+    // Strict rejection of invalid, unknown, malformed, or repeated query parameters.
+    assert_eq!(
+        Filter::parse_query(Some("service=bogus"), 10, Some(&allowed)),
+        Err(FilterQueryError::InvalidService("bogus".into()))
+    );
+    assert_eq!(
+        Filter::parse_query(Some("service="), 10, None),
+        Err(FilterQueryError::InvalidService(String::new()))
+    );
+    assert_eq!(
+        Filter::parse_query(Some("service=alpha,"), 10, Some(&allowed)),
+        Err(FilterQueryError::InvalidService(String::new()))
+    );
+    for bad_status in ["6xx", "0xx", "99", "0404", "600", "2x", ""] {
+        assert_eq!(
+            Filter::parse_query(Some(&format!("status={bad_status}")), 10, None),
+            Err(FilterQueryError::InvalidStatus(bad_status.into())),
+            "{bad_status}"
+        );
+    }
+    for bad_limit in ["0", "11", "x", ""] {
+        assert_eq!(
+            Filter::parse_query(Some(&format!("limit={bad_limit}")), 10, None),
+            Err(FilterQueryError::InvalidLimit {
+                value: bad_limit.into(),
+                max: 10
+            }),
+            "{bad_limit}"
+        );
+    }
+    assert_eq!(
+        Filter::parse_query(Some("limit=1&limit=2"), 10, None),
+        Err(FilterQueryError::DuplicateParameter("limit".into()))
+    );
+    assert_eq!(
+        Filter::parse_query(Some("limit=1&%6cimit=2"), 10, None),
+        Err(FilterQueryError::DuplicateParameter("limit".into()))
+    );
+    assert_eq!(
+        Filter::parse_query(Some("since=1"), 10, None),
+        Err(FilterQueryError::UnknownParameter("since".into()))
+    );
+    assert_eq!(
+        Filter::parse_query(Some("limit=%FF"), 10, None),
+        Err(FilterQueryError::InvalidUtf8)
+    );
 }
 
 #[test]
