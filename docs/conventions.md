@@ -47,23 +47,20 @@ keeping Azure service semantics out of the platform core.
 
 ## Still ahead
 
-All 15 workspace packages are on `main` at `0.2.0` and tagged as
+All 15 workspace packages are on `main` at `0.2.0`, published at `0.2.0` on
+crates.io via GitHub OIDC Trusted Publishing, and tagged as
 [`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0) on
 GitHub Releases ([ADR-0011](adr.d/0011-v020-downstream-adoption-contracts.md)):
 fourteen libraries and the optional `azuniverse` host binary (see the
-[crate matrix](../README.md#crates)). All 15 packages are published at `0.1.0`
-on crates.io, with `0.2.0` dry-run verified and awaiting crates.io upload once
-OIDC Trusted Publishing is registered.
+[crate matrix](../README.md#crates)).
 
 1. **Downstream `0.2.0` adoption and verification:** Azuifer and Azcipher have
-   begun phased `0.1.0` adoption; verify full `0.2.0` adoption once `0.2.0` is
-   published on crates.io. The five-SDK `DefaultAzureCredential`
-   managed-identity spike in
+   begun phased `0.1.0` adoption; verify full `=0.2.0` adoption in both
+   products now that `0.2.0` is live on crates.io. The five-SDK
+   `DefaultAzureCredential` managed-identity spike in
    [ADR-0007](adr.d/0007-identity-crate.md#verification-criteria) remains open.
-2. **Trusted Publishing, crates.io `0.2.0` publish & host binary distribution:**
-   Register crates.io Trusted Publishing (GitHub OIDC) for `publish-crates.yml`
-   on each published crate, publish `0.2.0` to crates.io, adopt `release-plz`
-   automation, and package the host for native distribution. See
+2. **Release automation & host binary distribution:** Adopt `release-plz`
+   automation and package the host for native distribution. See
    [Releases](releases.md).
 3. **Optional fuzzing & separate MSRV lane:** Add Bolero fuzz targets for wire/protocol
    parsers and split MSRV CI once `rust-version` diverges from the pinned

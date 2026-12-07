@@ -25,10 +25,10 @@ They use the Microsoft Oxidizer stack verified in Azuifer `v0.4.0`
 hardened `0.2.0` platform contracts
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)).
 GitHub Release [`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0)
-is published; all 15 workspace packages are live at `0.1.0` on
-[crates.io](https://crates.io/users/monk-eee) (`0.2.0` upload awaits crates.io
-OIDC Trusted Publishing registration). Azuifer and Azcipher have begun phased
-`0.1.0` adoption and do not yet consume `0.2.0` or register with the host.
+and all 15 workspace packages at `0.2.0` on
+[crates.io](https://crates.io/users/monk-eee) are published (via GitHub OIDC
+Trusted Publishing). Azuifer and Azcipher have begun phased `0.1.0` adoption
+and are ready to upgrade to `=0.2.0`; they do not yet register with the host.
 The five-SDK `DefaultAzureCredential` managed-identity spike remains open
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)).
 
@@ -49,8 +49,8 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout-3-repos) re
 | Repository | What it owns | Azuniverse dependency |
 | --- | --- | --- |
 | [`monk-eee/azuniverse`](https://github.com/monk-eee/azuniverse) | Shared platform crates, optional `azuniverse` host binary, UI, reusable CI | Nothing in the family |
-| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | Phased `=0.1.0` adoption; `0.2.0` pending |
-| [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | Phased `=0.1.0` adoption; `0.2.0` pending |
+| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | Phased `=0.1.0` adoption (`0.2.0` available) |
+| [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | Phased `=0.1.0` adoption (`0.2.0` available) |
 | *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | Planned |
 
 ## Crates
