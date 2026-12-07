@@ -14,12 +14,13 @@ and the optional [`azuniverse` host binary](crates/azuniverse).
 GitHub Release [`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0)
 and all 15 packages at `0.2.0` on crates.io are published via GitHub OIDC
 Trusted Publishing
-([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)). Azuifer
+([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)). The
+five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,
+Python, JavaScript, Java, and Go
+([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)). Azuifer
 and Azcipher have begun phased `0.1.0` adoption and are ready to upgrade to
-`=0.2.0`. The five-SDK `DefaultAzureCredential` managed-identity spike in
-[ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria) is still
-open. A merged package or green docs check is not evidence that a downstream
-integration works.
+`=0.2.0`. A merged package or green docs check is not evidence that a
+downstream integration works.
 
 ## Before writing
 

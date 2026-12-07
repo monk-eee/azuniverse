@@ -58,11 +58,14 @@ fourteen libraries and the optional `azuniverse` host binary (see the
 1. **Downstream `0.2.0` adoption and verification:** Azuifer and Azcipher have
    begun phased `0.1.0` adoption; verify full `=0.2.0` adoption in both
    products now that `0.2.0` is live on crates.io. The five-SDK
-   `DefaultAzureCredential` managed-identity spike in
-   [ADR-0007](adr.d/0007-identity-crate.md#verification-criteria) remains open.
-2. **Release automation & host binary distribution:** Adopt `release-plz`
-   automation and package the host for native distribution. See
-   [Releases](releases.md).
+   `DefaultAzureCredential` managed-identity spike passes across .NET, Python,
+   JavaScript, Java, and Go
+   ([ADR-0007](adr.d/0007-identity-crate.md#verification-criteria)).
+2. **External release automation:** Adopt `release-plz` automation and
+   `monk-eee/homebrew-tap` auto-sync (6-target native host binary packaging,
+   `cargo-binstall` metadata, and `azuniverse.rb` formula generation are active
+   in [release.yml](../.github/workflows/release.yml); see
+   [Releases](releases.md)).
 3. **Separate MSRV CI lane:** Split a dedicated MSRV check job once
    `rust-version` diverges from the pinned development toolchain (Bolero
    parser fuzz targets and nightly fuzzing in
