@@ -25,9 +25,10 @@ script can do too. The host implements these routes, which are listed in
 | Checkpoints | `GET /checkpoints`, `POST /checkpoints` with `{"name": ...}`, `POST /checkpoints/{name}/restore` |
 | Services | `GET /discovery/services`, the `azuniverse-discovery` public snapshot |
 
-Not every route exists yet. `azuniverse-runtime` serves `/status`, but the
-others belong to the future `azuniverse` host. When a route returns `404`, `405`
-or `501`, its panel says the admin server doesn't provide it.
+Not every route exists on every server. `azuniverse-runtime` serves `/status`,
+and the remaining routes are served by the optional `azuniverse` host (or by
+products that opt into them). When a route returns `404`, `405` or `501`, its
+panel says the admin server doesn't provide it.
 
 The Services panel shows connection-string variable names, never their values.
 

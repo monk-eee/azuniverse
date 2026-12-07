@@ -134,8 +134,11 @@ Consequences:
   - The store passes its existing concurrency suite through `anyspawn`.
 - Track B tests: credential redaction, `observed` events and a ring-only
   loopback HTTP client.
-- Not yet evidenced: a product consuming either track, a musl build (which
-  is expected to fail), and multi-kernel ARM64 allocator checks.
+- Evidenced downstream: `monk-eee/azuifer` (`=0.2.0`, 7 crates including
+  `clock`, `runtime`, `store`, `http`) and `monk-eee/azcipher` (`=0.2.0`, 8
+  crates) consume both Oxidizer tracks from crates.io.
+- Not yet evidenced: a musl build (which is expected to fail) and multi-kernel
+  ARM64 allocator checks.
 
 ## Rollout and rollback
 

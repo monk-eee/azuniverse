@@ -55,11 +55,13 @@ GitHub Releases ([ADR-0011](adr.d/0011-v020-downstream-adoption-contracts.md)):
 fourteen libraries and the optional `azuniverse` host binary (see the
 [crate matrix](../README.md#crates)).
 
-1. **Downstream `0.2.0` adoption and verification:** Azuifer and Azcipher have
-   begun phased `0.1.0` adoption; verify full `=0.2.0` adoption in both
-   products now that `0.2.0` is live on crates.io. The five-SDK
-   `DefaultAzureCredential` managed-identity spike passes across .NET, Python,
-   JavaScript, Java, and Go
+1. **Remaining downstream adoption:** Azuifer pins **7** `=0.2.0` crates
+   (`clock`, `faults`, `http`, `runtime`, `seed`, `store`, `tls`) and Azcipher
+   pins **8** (`clock`, `discovery`, `faults`, `identity`, `runtime`, `seed`,
+   `store`, `tls`, running all five SDKs on `--tls-generate`); optional
+   remaining crates (such as `trace`, `testkit`, `ui`) and host registration
+   can adopt incrementally. The five-SDK `DefaultAzureCredential`
+   managed-identity spike passes across .NET, Python, JavaScript, Java, and Go
    ([ADR-0007](adr.d/0007-identity-crate.md#verification-criteria)).
 2. **External release automation:** Adopt `release-plz` automation and
    `monk-eee/homebrew-tap` auto-sync (6-target native host binary packaging,

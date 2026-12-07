@@ -123,8 +123,12 @@ published.
 - `cargo test --locked --workspace` (default features), `--all-features`,
   `cargo clippy -D warnings`, `cargo deny check`, and all repository Python
   audits pass at `0.2.0`.
-- **Not yet evidenced:** downstream Azuifer and Azcipher CI suites pinned to
-  published `0.2.0` crates on crates.io.
+- **Evidenced downstream at `=0.2.0`:** `monk-eee/azuifer` upgraded to `=0.2.0`
+  across 7 crates (`clock`, `faults`, `http`, `runtime`, `seed`, `store`, `tls`
+  — PRs `#269` and `#271`, with `trace` still evaluated separately) and
+  `monk-eee/azcipher` upgraded to `=0.2.0` across 8 crates (`clock`,
+  `discovery`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls` — PR
+  `#32`, running all five official Azure SDKs on `--tls-generate`).
 
 ## Rollout and rollback
 

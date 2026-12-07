@@ -77,8 +77,8 @@ covers both until they diverge.
   each with a structured error.
 - `cargo tree -p azuniverse-clock` lists no dependency; the public API names
   no HTTP, service or storage type.
-- Not yet evidenced: an Azuifer build consuming this crate with unchanged
-  fixtures, help output and benchmarks, as required by ADR-0002.
+- Evidenced downstream: `monk-eee/azuifer` (ADR-0083 Track A / `=0.2.0`) and
+  `monk-eee/azcipher` (`=0.2.0`) both consume `azuniverse-clock` from crates.io.
 
 ## Rollout and rollback
 

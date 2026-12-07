@@ -18,9 +18,11 @@ Trusted Publishing
 five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,
 Python, JavaScript, Java, and Go
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)). Azuifer
-and Azcipher have begun phased `0.1.0` adoption and are ready to upgrade to
-`=0.2.0`. A merged package or green docs check is not evidence that a
-downstream integration works.
+pins 7 `=0.2.0` crates (`clock`, `faults`, `http`, `runtime`, `seed`, `store`,
+`tls`) and Azcipher pins 8 (`clock`, `discovery`, `faults`, `identity`,
+`runtime`, `seed`, `store`, `tls`, running all five SDKs on `--tls-generate`).
+A merged package or green docs check is not evidence that a downstream
+integration works.
 
 ## Before writing
 

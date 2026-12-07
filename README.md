@@ -30,9 +30,11 @@ and all 15 workspace packages at `0.2.0` on
 Trusted Publishing). The five-SDK `DefaultAzureCredential` managed-identity
 spike passes across .NET, Python, JavaScript, Java, and Go with environment
 variables only ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria),
-[spike harness](tests/managed-identity-spike/README.md)). Azuifer and Azcipher
-have begun phased `0.1.0` adoption and are ready to upgrade to `=0.2.0`; they
-do not yet register with the host.
+[spike harness](tests/managed-identity-spike/README.md)). Azuifer pins **7**
+published `=0.2.0` crates (`clock`, `faults`, `http`, `runtime`, `seed`,
+`store`, `tls`) and Azcipher pins **8** (`clock`, `discovery`, `faults`,
+`identity`, `runtime`, `seed`, `store`, `tls`, running all five SDKs on
+`--tls-generate`); neither registers with the optional host yet.
 
 ## Architecture
 
@@ -51,8 +53,8 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout-3-repos) re
 | Repository | What it owns | Azuniverse dependency |
 | --- | --- | --- |
 | [`monk-eee/azuniverse`](https://github.com/monk-eee/azuniverse) | Shared platform crates, optional `azuniverse` host binary, UI, reusable CI | Nothing in the family |
-| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | Phased `=0.1.0` adoption (`0.2.0` available) |
-| [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | Phased `=0.1.0` adoption (`0.2.0` available) |
+| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | 7 crates pinned at `=0.2.0` (`clock`, `faults`, `http`, `runtime`, `seed`, `store`, `tls`) |
+| [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | 8 crates pinned at `=0.2.0` (`clock`, `discovery`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`) |
 | *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | Planned |
 
 ## Crates
@@ -81,9 +83,10 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout-3-repos) re
 | --- | --- | --- |
 | [Repository checks](.github/workflows/ci.yml) | PRs, pushes to `main`, `workflow_dispatch` | Docs/ADR, source-size and package-input audits + Python tests on Linux/macOS/Windows; reusable Rust gate (`fmt`, `clippy -D warnings`, `cargo test`, `cargo-deny`); LLVM coverage (`coverage.lcov`) |
 | [Reusable Rust checks](.github/workflows/rust.yml) | `workflow_call` | Workspace `cargo metadata --locked`, `fmt`, `clippy -D warnings`, `cargo test --locked --workspace --all-features` across Linux/macOS/Windows, and `cargo-deny` |
-| [Release](.github/workflows/release.yml) | `v*` tags, manual `workflow_dispatch` preview | Runs docs, file-size and package-input audits, audit tests and the full Rust gate; packages the source archive with dual licenses, verifies the Cargo SPDX 2.3 SBOM, signs build provenance, and publishes the GitHub Release (manual runs only preview) |
-| [Publish crates](.github/workflows/publish-crates.yml) | Manual `workflow_dispatch` (`dry_run: true` default) | Verifies audits + 3-OS Rust gate, checks `.crate` archive contents, and publishes all 15 packages in 3-stage dependency order via GitHub OIDC (`rust-lang/crates-io-auth-action`) or one-time `bootstrap_token` (`environment: release`) |
-| [Nightly quality](.github/workflows/quality.yml) | Daily schedule, `workflow_dispatch` | Scoped `cargo-mutants` mutation testing (0-indexed `--shard 0/1`), rotating across workspace crates |
+| [Release](.github/workflows/release.yml) | `v*` tags, manual `workflow_dispatch` preview | Runs docs, file-size, package-input, and `packaging/` audits + 3-OS Rust gate; builds 6 native `azuniverse` host binary archives (`linux-gnu`, `apple-darwin`, `windows-msvc` x64/ARM64), source archive, Cargo SPDX 2.3 SBOM, `SHA256SUMS`, and `azuniverse.rb` Homebrew formula; signs provenance and publishes GitHub Releases (manual runs preview only) |
+| [Publish crates](.github/workflows/publish-crates.yml) | Manual `workflow_dispatch` (`dry_run: true` default) | Verifies audits + 3-OS Rust gate, checks `.crate` archive contents, and publishes all 15 packages in 3-stage dependency order via GitHub OIDC (`rust-lang/crates-io-auth-action`) with bounded HTTP `429` retry/backoff (`environment: release`) |
+| [Nightly quality](.github/workflows/quality.yml) | Daily schedule, `workflow_dispatch` | Bolero parser fuzzing (`libFuzzer` + ASan across `clock`, `trace`, `identity`, `testkit`) and scoped `cargo-mutants` mutation testing (0-indexed `--shard 0/1`) |
+| [Managed-identity 5-SDK spike](.github/workflows/managed-identity-spike.yml) | PRs touching identity/spike, `workflow_dispatch` | Runs unmodified `DefaultAzureCredential` probes across `.NET`, `Python`, `JavaScript`, `Java`, and `Go` against `azuniverse serve --in-memory --managed-identity` with `IDENTITY_ENDPOINT` + `IDENTITY_HEADER` only |
 
 ## Port registry
 
