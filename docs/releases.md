@@ -35,8 +35,9 @@ GitHub build-provenance attestations are not operating-system code signatures.
 
 The GitHub workflow above does not upload to crates.io. All 15 workspace
 packages are published at `0.1.0` on [crates.io](https://crates.io/users/monk-eee)
-(fourteen libraries and the optional host binary); no GitHub `v0.1.0` release
-tag has been pushed yet. The stage order below applies to every workspace
+(fourteen libraries and the optional host binary) and tagged as
+[`v0.1.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.1.0) on
+GitHub Releases. The stage order below applies to every workspace
 release. Before approving a release, confirm the manifest, dependency graph,
 version pins and changelog at the selected commit.
 
