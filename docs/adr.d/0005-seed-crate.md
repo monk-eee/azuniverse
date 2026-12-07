@@ -105,8 +105,8 @@ once a second product needs it.
     client's edit
   - a failing apply reports its index and partial counts.
 - No public type names a Storage, Key Vault or other service concept.
-- Not yet evidenced: Azuifer consuming the crate with unchanged fixtures and
-  messages, which belongs to its adoption PR.
+- Evidenced downstream: `monk-eee/azuifer` (ADR-0083 Track B / `=0.2.0`) and
+  `monk-eee/azcipher` (`=0.2.0`) both consume `azuniverse-seed` from crates.io.
 
 ## Rollout and rollback
 

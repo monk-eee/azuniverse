@@ -1,6 +1,6 @@
 # ADR-0002: Extract a service-independent platform without changing products
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -41,6 +41,14 @@ version skew and rollback easier to isolate.
 - Dependency direction and public types contain no service-specific contracts.
 - The later store upgrade measures the specified 32-client improvement
   independently of extraction.
+- **Downstream adoption evidenced at `=0.2.0`:** `monk-eee/azuifer` adopts 7
+  pinned `=0.2.0` crates (`clock`, `faults`, `http`, `runtime`, `seed`,
+  `store`, `tls`; ADR-0083 PRs `#258`–`#262`, `#269`, `#271`) and
+  `monk-eee/azcipher` adopts 8 pinned `=0.2.0` crates (`clock`, `discovery`,
+  `faults`, `identity`, `runtime`, `seed`, `store`, `tls`; PR `#32`, running
+  all five official Azure SDKs on `--tls-generate`), both running standalone
+  with no `azuniverse` host process. Remaining optional crates (`trace`,
+  `testkit`, `ui`, `bench`, `events`) adopt per product as their contracts align.
 
 ## Rollout and rollback
 

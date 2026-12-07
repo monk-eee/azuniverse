@@ -129,11 +129,12 @@ Consequences:
   - Panicking reads and writes return `Panicked`, and every reader stays
     pooled.
 - No public type names a Storage, Key Vault or other service concept.
+- Evidenced downstream: `monk-eee/azuifer` (ADR-0083 Tracks D & I, PRs `#262`
+  and `#269`) and `monk-eee/azcipher` (`=0.2.0`, PR `#32`) consume
+  `azuniverse-store` from crates.io with existing data opening unchanged.
 - Not yet evidenced:
-  - Azuifer adopting the plumbing with unchanged fixtures and existing data
-    opening.
-  - The separate upgrade PR measuring the specification's 32-client
-    improvement against the mutex baseline.
+  - A standalone 32-client benchmark comparison against the pre-extraction
+    mutex baseline in Azuifer.
 
 ## Rollout and rollback
 

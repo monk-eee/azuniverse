@@ -117,8 +117,9 @@ already used by Azuifer and pass [deny.toml](../../deny.toml).
   default level, an unopenable file returned as an error, and a second
   initialization returned as an error.
 - No public type names a Storage, Key Vault or other service concept.
-- Not yet evidenced: Azuifer consuming the crate with unchanged fixtures, help
-  output, flags, ports and benchmarks. That belongs to Azuifer's adoption PR.
+- Evidenced downstream at `=0.2.0`: `monk-eee/azuifer` (ADR-0083 Track I, PR
+  `#269`) and `monk-eee/azcipher` (`default-features = false`, PR `#32`) both
+  consume `azuniverse-runtime` from crates.io.
 
 ## Rollout and rollback
 

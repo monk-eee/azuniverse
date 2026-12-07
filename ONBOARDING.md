@@ -28,8 +28,10 @@ and all 15 packages at `0.2.0` on crates.io are published
 five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,
 Python, JavaScript, Java, and Go
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)). Azuifer
-and Azcipher have begun phased `0.1.0` adoption and are ready to adopt `=0.2.0`;
-they do not yet register with the host.
+pins 7 `=0.2.0` crates (`clock`, `faults`, `http`, `runtime`, `seed`, `store`,
+`tls`) and Azcipher pins 8 (`clock`, `discovery`, `faults`, `identity`,
+`runtime`, `seed`, `store`, `tls`); neither registers with the optional host
+yet.
 
 ## Read in this order
 

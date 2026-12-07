@@ -5,6 +5,11 @@ a patch release never does.
 
 ## Unreleased
 
+- **Five-SDK `DefaultAzureCredential` managed-identity spike (`tests/managed-identity-spike/`):** Added unmodified `.NET`, `Python`, `JavaScript`, `Java`, and `Go` probes + CI workflow (`.github/workflows/managed-identity-spike.yml`); all 5 official Azure Identity SDKs pass against `azuniverse serve --in-memory --managed-identity` with `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` only ([ADR-0007](docs/adr.d/0007-identity-crate.md)).
+- **Native 6-target host binary distribution (`packaging/`, `.github/workflows/release.yml`):** Added 6-target native `azuniverse` binary builds (`linux-gnu`, `apple-darwin`, `windows-msvc` x64/ARM64), `[package.metadata.binstall]` in `crates/azuniverse/Cargo.toml`, deterministic archive & SPDX 2.3 checksum verification, and `azuniverse.rb` Homebrew formula generation.
+- **Bolero parser fuzzing & advisory update (`.github/workflows/quality.yml`):** Added 6 dev-only Bolero parser fuzz targets across `azuniverse-{clock,trace,identity,testkit}` with nightly `libFuzzer` + ASan fuzzing, upgraded `serde_json` to `1.0.157` (`RUSTSEC-2026-0649`/`0650`), and hardened `azuniverse-runtime` `admin_get` HTTP/1.0 test framing.
+- **Downstream `=0.2.0` adoption recorded & `ADR-0002` accepted:** Recorded Azuifer (`7` crates) and Azcipher (`8` crates, all 5 SDKs on `--tls-generate`) `=0.2.0` adoption across project docs and ADRs.
+
 ## [0.2.0] - 2026-12-07
 
 - **Security hardening (`azuniverse-trace`, `azuniverse-testkit`, `azuniverse-identity`):** Fixed `Redactor` scheme-boundary (`&`, `<`, `>`) and chained-scheme masking leaks, closed `Sanitizer` backstop gaps (`skoid`/`sktid`, double-percent-encoded `sig`, bare base64 keys, real Azure cloud hostnames, `x-ms-copy-source-authorization`), and added explicit `AllowedAlgorithms` (including `RS256`-only enforcement) plus per-request `now` validation with pre-1970 refusal and typed errors.
