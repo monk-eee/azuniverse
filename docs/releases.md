@@ -8,28 +8,79 @@ SPDX SBOM, and signed build-provenance conventions.
 
 1. **Preview first:** Run **Release** manually (`workflow_dispatch`) from
    `main` to build a `release-preview` artifact bundle without creating a GitHub
-   Release. The workflow runs the docs and file-size audits, audit unit
-   tests, and the full 3-OS
-   [reusable Rust gate](../.github/workflows/rust.yml) first.
+   Release. The workflow runs the docs, file-size, package, script, and
+   packaging unit tests, the full 3-OS
+   [reusable Rust gate](../.github/workflows/rust.yml), and the 6-target native
+   host binary matrix first.
 2. **Check the version:** Confirm `[workspace.package].version` in
-   [Cargo.toml](../Cargo.toml), [Cargo.lock](../Cargo.lock), and
-   [CHANGELOG.md](../CHANGELOG.md).
+   [Cargo.toml](../Cargo.toml), internal `azuniverse-*` path dependency pins
+   across all 15 crates, [Cargo.lock](../Cargo.lock), and
+   [CHANGELOG.md](../CHANGELOG.md). Run `python packaging/release.py version` to
+   verify the workspace version and internal pins offline.
 3. **Tag and publish:** Push a tag matching the workspace version (such as
-   `v0.1.0`). A tag/manifest mismatch fails the workflow immediately. On a valid
-   tag, the workflow packages the workspace source tarball, both license texts
-   (`LICENSE-MIT`, `LICENSE-APACHE`), a Cargo SPDX 2.3 SBOM verified against
-   every registry crate in `Cargo.lock`, and `SHA256SUMS`, signs GitHub build
-   provenance for every artifact, and publishes the GitHub Release. Versions
-   with a prerelease suffix (such as `0.1.0-rc.1`) publish as prereleases.
+   `v0.2.0`). A tag/manifest mismatch fails the workflow immediately. On a valid
+   tag, the workflow builds and smoke-tests the `azuniverse` host binary across
+   six native targets, packages each binary with `LICENSE-MIT` and
+   `LICENSE-APACHE`, packages the workspace source tarball, copies both license
+   texts, generates a Cargo SPDX 2.3 SBOM verified against every registry crate
+   in `Cargo.lock`, writes `SHA256SUMS`, renders `azuniverse.rb` for Homebrew,
+   signs GitHub build provenance for every artifact, and publishes the GitHub
+   Release. Versions with a prerelease suffix (such as `0.2.0-rc.1`) publish as
+   prereleases.
 
 Verify any downloaded release artifact from the public repository:
 
 ```sh
 sha256sum --check SHA256SUMS
+gh attestation verify azuniverse-<version>-<target>.tar.gz --repo monk-eee/azuniverse
 gh attestation verify azuniverse-<version>-src.tar.gz --repo monk-eee/azuniverse
 ```
 
 GitHub build-provenance attestations are not operating-system code signatures.
+
+## Host binary distribution
+
+The [release workflow](../.github/workflows/release.yml) builds and packages the
+optional [`azuniverse`](../crates/azuniverse) host binary natively for six
+targets using [packaging/release.py](../packaging/release.py):
+
+| Target triple | Runner | Archive format | Notes |
+| --- | --- | --- | --- |
+| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` | `.tar.gz` | Linux glibc required by `seismograph`'s `libc::backtrace` |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | `.tar.gz` | Linux glibc required by `seismograph`'s `libc::backtrace` |
+| `x86_64-apple-darwin` | `macos-15-intel` | `.tar.gz` | macOS Intel |
+| `aarch64-apple-darwin` | `macos-15` | `.tar.gz` | macOS Apple Silicon |
+| `x86_64-pc-windows-msvc` | `windows-2025` | `.zip` | Windows x64 |
+| `aarch64-pc-windows-msvc` | `windows-11-arm` | `.zip` | Windows ARM64 |
+
+Each archive is deterministic (`mtime=0` for `.tar.gz`, fixed DOS timestamp for
+`.zip`) and contains the host executable (`azuniverse` or `azuniverse.exe`)
+alongside `LICENSE-MIT` and `LICENSE-APACHE`.
+
+- **`cargo-binstall`:** [`crates/azuniverse/Cargo.toml`](../crates/azuniverse/Cargo.toml)
+  declares `[package.metadata.binstall]` pointing at the tagged GitHub Release
+  archives (`.tar.gz` by default, `.zip` overrides for both Windows MSVC
+  targets). Once a tagged release with native archives is published, users can
+  install prebuilt binaries with:
+
+  ```sh
+  cargo binstall azuniverse
+  ```
+
+- **Homebrew formula generation:** [packaging/homebrew.py](../packaging/homebrew.py)
+  renders a deterministic `azuniverse.rb` formula targeting `monk-eee/tap` from
+  `SHA256SUMS`, `crates/azuniverse/Cargo.toml` (`description`), and root
+  `Cargo.toml` (`license = "MIT OR Apache-2.0"` → `license any_of: ["MIT", "Apache-2.0"]`),
+  covering macOS ARM64/Intel and Linux ARM64/Intel archives with SHA-256
+  checksums and a `test do` block asserting `azuniverse --version`. The release
+  bundle attaches `azuniverse.rb`; automated push syncing to a `monk-eee/homebrew-tap`
+  repository is not active yet.
+
+Run the packaging unit tests locally with stdlib Python 3.11+:
+
+```sh
+python -m unittest discover -s packaging -p "test_*.py"
+```
 
 ## crates.io publishing
 
@@ -112,17 +163,15 @@ Release for the same tag.
 
 ## Next distribution phases
 
-- **Registry automation:** Adopt `release-plz` after validating the first
-  release so downstream products can pin exact registry versions.
-- **Host binary distribution:** The host builds from source on `main`, but
-  the release workflow packages source, not native binaries. Extend
-  [release.yml](../.github/workflows/release.yml) with Azuifer
-  `v0.4.0`'s six native target archives (Linux glibc `x86_64-unknown-linux-gnu`
-  and `aarch64-unknown-linux-gnu` — required by `seismograph`'s
-  `libc::backtrace` — plus macOS and Windows on x64 and ARM64),
-  `cargo-binstall` metadata, and a `monk-eee/tap` Homebrew formula. Non-root
-  multi-arch Azure Linux `distroless/base` GHCR images labelled
-  `MIT OR Apache-2.0` can be offered as an optional distribution.
+- **Registry automation:** `release-plz` is not active yet; adopt it after
+  validating end-to-end releases so downstream products can pin exact registry
+  versions without manual bump PRs.
+- **Homebrew tap sync:** `release.yml` generates `azuniverse.rb` as a release
+  asset, but `monk-eee/homebrew-tap` and an automated tap-sync workflow are not
+  active yet.
+- **Optional container images:** Non-root multi-arch Azure Linux
+  `distroless/base` GHCR images labelled `MIT OR Apache-2.0` can be offered as
+  an optional distribution.
 
 See [specification §10](specs/azuniverse.md#10-versioning-release-and-publishing)
 and [conventions](conventions.md#still-ahead).

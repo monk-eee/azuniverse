@@ -25,18 +25,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=$(python3 - <<'PY'
-          import os, pathlib, sys, tomllib
-          data = tomllib.loads(pathlib.Path("Cargo.toml").read_text(encoding="utf-8"))
-          version = data["workspace"]["package"]["version"]
-          if os.environ.get("GITHUB_REF_TYPE") == "tag":
-              tag = os.environ["GITHUB_REF_NAME"]
-              expected = f"v{version}"
-              if tag != expected:
-                  sys.exit(f"Tag {tag} does not match Cargo.toml workspace version {expected}")
-          print(version)
-          PY
-          )
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version=$(python3 packaging/release.py version --tag "$GITHUB_REF_NAME")
+          else
+            version=$(python3 packaging/release.py version)
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   audits:
@@ -53,13 +46,66 @@ jobs:
       - run: python scripts/audit-file-size.py
       - run: python scripts/audit-packages.py
       - run: python -m unittest discover -s scripts -p "test_*.py"
+      - run: python -m unittest discover -s packaging -p "test_*.py"
 
   verify:
     needs: [metadata, audits]
     uses: ./.github/workflows/rust.yml
 
-  bundle:
+  archives:
     needs: [metadata, verify]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    env:
+      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+      RELEASE_TARGET: ${{ matrix.target }}
+      RELEASE_BINARY: ${{ format('target/{0}/release/azuniverse{1}', matrix.target, endsWith(matrix.target, '-windows-msvc') && '.exe' || '') }}
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --locked --release -p azuniverse --bin azuniverse --target ${{ matrix.target }}
+      - name: Smoke-test the native binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual=$("$RELEASE_BINARY" --version | tr -d '\r')
+          expected="azuniverse ${RELEASE_VERSION}"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "expected '$expected', got '$actual'" >&2
+            exit 1
+          fi
+          echo "verified: $actual"
+      - name: Package native binary archive with license texts
+        run: python packaging/release.py archive --target "${{ env.RELEASE_TARGET }}" --binary "${{ env.RELEASE_BINARY }}" --output dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  bundle:
+    needs: [metadata, archives]
     runs-on: ubuntu-24.04
     env:
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
@@ -68,6 +114,11 @@ jobs:
         with:
           persist-credentials: false
       - run: mkdir -p dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: native-*
+          path: dist
+          merge-multiple: true
       - name: Package workspace source archive with license texts
         shell: bash
         run: |
@@ -82,36 +133,22 @@ jobs:
           output-file: dist/azuniverse-${{ env.RELEASE_VERSION }}-cargo.spdx.json
           upload-artifact: false
           upload-release-assets: false
-      - name: Verify SPDX SBOM covers every registry package in Cargo.lock
+      - name: Verify release assets, SPDX SBOM inventory, and write SHA256SUMS
         shell: bash
         run: |
-          python3 - <<'PY'
-          import json, os, pathlib, sys, tomllib
-          version = os.environ["RELEASE_VERSION"]
-          lock = tomllib.loads(pathlib.Path("Cargo.lock").read_text(encoding="utf-8"))
-          sbom = json.loads(pathlib.Path(f"dist/azuniverse-{version}-cargo.spdx.json").read_text(encoding="utf-8"))
-          sbom_pkgs = {(p.get("name"), p.get("versionInfo")) for p in sbom.get("packages", [])}
-          missing = [
-              f"{p['name']}@{p['version']}"
-              for p in lock.get("package", [])
-              if p.get("source") and (p["name"], p["version"]) not in sbom_pkgs
-          ]
-          if missing:
-              sys.exit(f"SPDX SBOM missing Cargo.lock registry packages: {', '.join(missing)}")
-          print(f"SBOM verified against Cargo.lock ({len(sbom_pkgs)} SPDX packages)")
-          PY
+          set -euo pipefail
+          python3 packaging/release.py checksums --directory dist
+          (cd dist && sha256sum --check SHA256SUMS)
+      - name: Generate Homebrew formula
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 packaging/homebrew.py --version "v${RELEASE_VERSION}" --checksums dist/SHA256SUMS --repo "${GITHUB_REPOSITORY}" --output dist/azuniverse.rb
       - name: Extract curated release notes from CHANGELOG.md
         shell: bash
         run: |
           set -euo pipefail
           python3 scripts/extract-release-notes.py --version "$RELEASE_VERSION" --output release-notes.md
-      - name: Generate SHA256SUMS
-        working-directory: dist
-        shell: bash
-        run: |
-          set -euo pipefail
-          sha256sum azuniverse-* LICENSE-* > SHA256SUMS
-          sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: ${{ github.event_name == 'workflow_dispatch' && 'release-preview' || 'release-bundle' }}
