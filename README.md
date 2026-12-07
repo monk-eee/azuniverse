@@ -21,13 +21,15 @@ All 15 workspace packages are on `main`: fourteen platform libraries and the
 optional [`azuniverse` host binary](crates/azuniverse)
 ([ADR-0010](docs/adr.d/0010-host-binary.md)).
 They use the Microsoft Oxidizer stack verified in Azuifer `v0.4.0`
-([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)).
-Azuifer and Azcipher do not yet consume the crates or register with the host.
-All 15 workspace packages are published at `0.1.0` on
-[crates.io](https://crates.io/users/monk-eee) and tagged as
-[`v0.1.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.1.0) on
-GitHub Releases. The five-SDK
-`DefaultAzureCredential` managed-identity spike remains open
+([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)) and the
+hardened `0.2.0` platform contracts
+([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)).
+GitHub Release [`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0)
+is published; all 15 workspace packages are live at `0.1.0` on
+[crates.io](https://crates.io/users/monk-eee) (`0.2.0` upload awaits crates.io
+OIDC Trusted Publishing registration). Azuifer and Azcipher have begun phased
+`0.1.0` adoption and do not yet consume `0.2.0` or register with the host.
+The five-SDK `DefaultAzureCredential` managed-identity spike remains open
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)).
 
 ## Architecture
@@ -47,8 +49,8 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout-3-repos) re
 | Repository | What it owns | Azuniverse dependency |
 | --- | --- | --- |
 | [`monk-eee/azuniverse`](https://github.com/monk-eee/azuniverse) | Shared platform crates, optional `azuniverse` host binary, UI, reusable CI | Nothing in the family |
-| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | Not yet adopted |
-| [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | Not yet adopted |
+| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | Phased `=0.1.0` adoption; `0.2.0` pending |
+| [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | Phased `=0.1.0` adoption; `0.2.0` pending |
 | *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | Planned |
 
 ## Crates

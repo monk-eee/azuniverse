@@ -33,13 +33,14 @@ GitHub build-provenance attestations are not operating-system code signatures.
 
 ## crates.io publishing
 
-The GitHub workflow above does not upload to crates.io. All 15 workspace
-packages are published at `0.1.0` on [crates.io](https://crates.io/users/monk-eee)
-(fourteen libraries and the optional host binary) and tagged as
-[`v0.1.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.1.0) on
-GitHub Releases. The stage order below applies to every workspace
-release. Before approving a release, confirm the manifest, dependency graph,
-version pins and changelog at the selected commit.
+The GitHub workflow above does not upload to crates.io. GitHub Release
+[`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0) is
+published; all 15 workspace packages (fourteen libraries and the optional host
+binary) are live at `0.1.0` on [crates.io](https://crates.io/users/monk-eee)
+with `0.2.0` dry-run verified and awaiting upload via Trusted Publishing. The
+stage order below applies to every workspace release. Before approving a
+release, confirm the manifest, dependency graph, version pins and changelog at
+the selected commit.
 
 | Stage | Publish in this order | Workspace dependencies |
 | --- | --- | --- |
