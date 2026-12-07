@@ -42,10 +42,8 @@ pub fn admin_get(admin_url: &str, path: &str) -> Result<AdminResponse, ClientErr
     let mut stream = TcpStream::connect_timeout(&address, TIMEOUT)?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
-    write!(
-        stream,
-        "GET {path} HTTP/1.0\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
-    )?;
+    let request = format!("GET {path} HTTP/1.0\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes())?;
     let mut raw = Vec::new();
     stream
         .take(MAX_ADMIN_RESPONSE_BYTES + 1)
@@ -160,14 +158,21 @@ mod tests {
         let server = thread::spawn(move || -> io::Result<()> {
             for extra in [0usize, 1usize] {
                 let (mut stream, _) = listener.accept()?;
-                let mut req = [0u8; 512];
-                let _ = stream.read(&mut req)?;
+                let mut req = Vec::new();
+                let mut chunk = [0u8; 512];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let read = stream.read(&mut chunk)?;
+                    if read == 0 {
+                        break;
+                    }
+                    req.extend_from_slice(&chunk[..read]);
+                }
                 let body = vec![b'a'; exact_body_len + extra];
                 let _ = stream.write_all(head);
                 let _ = stream.write_all(&body);
                 let _ = stream.flush();
                 let _ = stream.shutdown(std::net::Shutdown::Write);
-                let _ = stream.read(&mut req);
+                while matches!(stream.read(&mut chunk), Ok(n) if n > 0) {}
             }
             Ok(())
         });

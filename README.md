@@ -27,10 +27,12 @@ hardened `0.2.0` platform contracts
 GitHub Release [`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0)
 and all 15 workspace packages at `0.2.0` on
 [crates.io](https://crates.io/users/monk-eee) are published (via GitHub OIDC
-Trusted Publishing). Azuifer and Azcipher have begun phased `0.1.0` adoption
-and are ready to upgrade to `=0.2.0`; they do not yet register with the host.
-The five-SDK `DefaultAzureCredential` managed-identity spike remains open
-([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)).
+Trusted Publishing). The five-SDK `DefaultAzureCredential` managed-identity
+spike passes across .NET, Python, JavaScript, Java, and Go with environment
+variables only ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria),
+[spike harness](tests/managed-identity-spike/README.md)). Azuifer and Azcipher
+have begun phased `0.1.0` adoption and are ready to upgrade to `=0.2.0`; they
+do not yet register with the host.
 
 ## Architecture
 

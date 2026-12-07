@@ -122,10 +122,16 @@ Consequences:
   - The managed-identity endpoint returns a verifiable token, 401 without
     the header, 403 with the wrong header, and 400 without `resource` or
     with another `api-version`.
+- **Managed-identity acceptance spike (evidenced in PR #39):**
+  - `.NET` (`Azure.Identity 1.21.0`), `Python` (`azure-identity 1.27.1`),
+    `JavaScript` (`@azure/identity 4.14.1`), `Java` (`com.azure:azure-identity 1.19.0`),
+    and `Go` (`azidentity v1.15.0`) unmodified `DefaultAzureCredential` probes
+    all acquired valid local `ES256` JWTs from `azuniverse serve --in-memory --managed-identity`
+    using only `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` in a scrubbed
+    environment ([managed-identity-spike.yml](../../.github/workflows/managed-identity-spike.yml),
+    [tests/managed-identity-spike](../../tests/managed-identity-spike/README.md)).
 - **Not yet evidenced:**
-  - .NET, Python, JavaScript, Java and Go `DefaultAzureCredential` acquiring
-    tokens from these endpoints with environment variables only.
-  - Azuifer adopting the validator with unchanged OAuth fixtures.
+  - Azuifer adopting the validator with unchanged OAuth fixtures (ready on `0.2.0`).
 
 ## Rollout and rollback
 
