@@ -46,7 +46,7 @@ jobs:
   publish:
     needs: [verify]
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     environment: release
     permissions:
       contents: read
@@ -152,6 +152,61 @@ jobs:
             done
           }
 
+          publish_crate() {
+            local crate="$1"
+            local ver="$2"
+            local max_attempts=6
+            local attempt=1
+            local log_file
+            log_file=$(mktemp)
+            trap 'rm -f "$log_file"' RETURN
+
+            while (( attempt <= max_attempts )); do
+              if is_indexed "$crate" "$ver"; then
+                echo "Skipping ${crate}@${ver}: already present on crates.io"
+                return 0
+              fi
+              echo "Publishing ${crate}@${ver} (attempt ${attempt}/${max_attempts})"
+              if cargo publish -p "$crate" --registry crates-io --locked >"$log_file" 2>&1; then
+                cat "$log_file"
+                return 0
+              fi
+              cat "$log_file"
+              if ! grep -Eqi 'status 429|Too Many Requests|rate limit' "$log_file"; then
+                echo "::error::Non-rate-limit publish failure for ${crate}@${ver}"
+                return 1
+              fi
+              if (( attempt == max_attempts )); then
+                echo "::error::Exhausted ${max_attempts} rate-limit retry attempts for ${crate}@${ver}"
+                return 1
+              fi
+              local delay
+              delay=$(python3 - "$log_file" "$attempt" <<'PY'
+          import datetime, email.utils, pathlib, re, sys
+          text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+          attempt = int(sys.argv[2])
+          fallback = min(300, 30 * (2 ** (attempt - 1)))
+          match = re.search(r"Please try again after ([^\r\n.]+?)(?:\s+and see|\s*$)", text)
+          if match:
+              try:
+                  target = email.utils.parsedate_to_datetime(match.group(1).strip())
+                  if target.tzinfo is None:
+                      target = target.replace(tzinfo=datetime.timezone.utc)
+                  now = datetime.datetime.now(datetime.timezone.utc)
+                  wait = int((target - now).total_seconds()) + 5
+                  print(max(10, min(900, wait)))
+                  sys.exit(0)
+              except Exception:
+                  pass
+          print(fallback)
+          PY
+              )
+              echo "crates.io rate limit hit for ${crate}@${ver}; sleeping ${delay}s before retry"
+              sleep "$delay"
+              attempt=$((attempt + 1))
+            done
+          }
+
           run_stage() {
             local stage_name="$1"
             shift
@@ -171,8 +226,7 @@ jobs:
                   echo "Archive verified for ${crate}@${version} (skipping dry-run until prior stage versions exist on crates.io)"
                 fi
               else
-                echo "Publishing ${crate}@${version}"
-                cargo publish -p "$crate" --registry crates-io --locked
+                publish_crate "$crate" "$version"
               fi
             done
 

@@ -5,10 +5,12 @@ a patch release never does.
 
 ## Unreleased
 
-All 15 workspace packages below are on `main` and published at `0.1.0` on
-crates.io (`monk-eee`): fourteen libraries and the optional `azuniverse` host
-binary. Azuifer and Azcipher do not yet consume the libraries or register with
-the host, and no GitHub `v0.1.0` release tag has been pushed yet.
+## [0.1.0] - 2026-12-07
+
+- Initial `0.1.0` release of all 15 workspace packages (fourteen `azuniverse-*` platform libraries and the optional `azuniverse` host binary), published on crates.io under `MIT OR Apache-2.0`.
+- Aligned runtime, clock, privacy, observability, and outbound HTTP plumbing with the Microsoft Oxidizer stack verified in Azuifer `v0.4.0` (`arty`/`anyspawn`, `tick`, `data_privacy`, `observed`, `rallocator`, `seismograph`, ring-only `fetch`/`seatbelt`/`uniflight`, `ohno`, `fundle`).
+- Shipped 3-OS CI (`fmt`, `clippy -D warnings`, `cargo test`, `cargo-deny`, LLVM coverage), nightly scoped `cargo-mutants` testing, OIDC crates.io publishing, and tagged release bundles with verified Cargo SPDX 2.3 SBOMs, `SHA256SUMS`, and signed build provenance.
+- Scope note: Azuifer and Azcipher do not yet consume these crates or register with the host, and the five-SDK `DefaultAzureCredential` managed-identity spike ([ADR-0007](docs/adr.d/0007-identity-crate.md)) remains open.
 
 ### Platform packages
 - `azuniverse-clock`: `Clock` trait, `SystemClock`, `TestClock` (`set`, `advance`, `freeze`, `resume`, `reset`), Unix-millisecond conversions, and RFC 3339 / ISO-8601 duration parsers ([ADR-0003](docs/adr.d/0003-workspace-and-clock-crate.md)).

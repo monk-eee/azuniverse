@@ -139,7 +139,7 @@ Consequences:
 
 ## Rollout and rollback
 
-Track B merged in #10. Track A merges in its own PR. Products adopt through
-their own ADRs and exact pins, and must build on glibc Linux. Rolling back
-either track reverts its crate changes, and the other track stays independent.
-Neither track changes persisted formats.
+Track B merged in #10 (with the remote JWKS follow-up in #12), and Track A
+merged in #9. Products adopt through their own ADRs and exact pins, and must
+build on glibc Linux. Rolling back either track reverts its crate changes, and
+the other track stays independent. Neither track changes persisted formats.

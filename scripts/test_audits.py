@@ -29,6 +29,7 @@ def load(name: str):
 DOCS = load("audit-docs")
 SIZES = load("audit-file-size")
 PACKAGES = load("audit-packages")
+RELEASE_NOTES = load("extract-release-notes")
 
 
 class FixtureTests(unittest.TestCase):
@@ -309,6 +310,29 @@ class PackageTests(FixtureTests):
         ):
             with self.subTest(dependency=dependency):
                 self.assert_package_error(f"{dependency} path dependency needs a version")
+
+
+class ReleaseNotesTests(FixtureTests):
+    def test_extracts_bracketed_and_bare_version_sections(self) -> None:
+        self.write(
+            "CHANGELOG.md",
+            "# Changelog\n\n## Unreleased\n\n- Upcoming\n\n"
+            "## [0.2.0] - 2026-12-08\n\n- Second release\n\n"
+            "## 0.1.0\n\n- First release\n",
+        )
+        self.assertEqual(RELEASE_NOTES.extract_notes((self.root / "CHANGELOG.md").read_text(encoding="utf-8"), "v0.2.0"), "- Second release\n")
+        output = self.root / "out" / "notes.md"
+        result = self.run_script("extract-release-notes.py", "--version", "0.1.0", "--output", str(output))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output.read_text(encoding="utf-8"), "- First release\n")
+
+    def test_rejects_missing_and_empty_sections(self) -> None:
+        self.write("CHANGELOG.md", "# Changelog\n\n## Unreleased\n\n## [0.1.0] - 2026-12-07\n\n\n## [0.0.1]\n\n- Old\n")
+        for version, fragment in (("0.9.9", "no section"), ("0.1.0", "is empty")):
+            with self.subTest(version=version):
+                result = self.run_script("extract-release-notes.py", "--version", version)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(fragment, result.stderr)
 
 
 if __name__ == "__main__":
