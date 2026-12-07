@@ -77,7 +77,9 @@ where
 {
     init_logging(&config.log)?;
     boot::disable_seismograph_recording();
-    boot::block_on(move |_| work(config))?
+    let options =
+        boot::BootOptions::new("azuniverse").with_seismograph_monitor(config.seismograph_monitor);
+    boot::block_on_with(&options, move |_| work(config))?
 }
 
 async fn serve(config: RuntimeConfig, args: HostArgs) -> Result<(), AppError> {

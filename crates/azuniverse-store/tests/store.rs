@@ -10,7 +10,9 @@ use future_assert::{FutureTestExt as _, poll_once};
 
 use azuniverse_store::rusqlite::{self, Transaction};
 use azuniverse_store::{
-    DiskLayout, Location, Migration, Schema, Store, StoreError, StoreOptions, inspect, user_version,
+    BlobTarget, DirectoryLock, DiskLayout, InspectOptions, Location, Migration, PostCommit, Schema,
+    Store, StoreError, StoreOptions, inspect, inspect_with_options, is_link, lock_directory,
+    sync_directory, user_version,
 };
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
@@ -436,6 +438,344 @@ async fn a_caller_supplied_spawner_serves_open_reads_and_close() -> TestResult {
     assert_eq!(count(&store, Some(3)).await?, 1);
     insert(&store, 3, 1).await?;
     assert_eq!(count(&store, Some(3)).await?, 2);
+    store.close().await?;
+    Ok(())
+}
+
+#[test]
+fn public_helpers_lock_sync_inspect_and_detect_links() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let dir = root.path().join("data");
+    let lock_path = dir.join("service.lock");
+
+    // lock_directory creates parent directory, acquires exclusive lock, and syncs directory.
+    let guard = lock_directory(&lock_path)?;
+    assert_eq!(guard.path(), lock_path.as_path());
+    sync_directory(&dir)?;
+    assert!(!is_link(&std::fs::symlink_metadata(&dir)?));
+    assert!(!is_link(&std::fs::symlink_metadata(&lock_path)?));
+
+    // A second lock attempt on the same file fails with StoreError::Locked.
+    assert!(matches!(
+        lock_directory(&lock_path),
+        Err(StoreError::Locked { path }) if path == lock_path
+    ));
+    drop(guard);
+
+    // After drop, acquiring through DirectoryLock::acquire succeeds.
+    let reacquired = DirectoryLock::acquire(&dir, "service.lock")?;
+    drop(reacquired);
+
+    // A directory at the lock path is rejected with NotAFile.
+    let dir_lock = dir.join("not-a-file.lock");
+    std::fs::create_dir(&dir_lock)?;
+    assert!(matches!(
+        lock_directory(&dir_lock),
+        Err(StoreError::NotAFile { path }) if path == dir_lock
+    ));
+
+    // inspect_with_options reports database path + (found, supported) and validates content dir.
+    let store_layout = layout(root.path());
+    let content_dir = store_layout.directory.join("content");
+    let inspect_opts = InspectOptions::default().with_content_directory(&content_dir);
+    assert_eq!(
+        inspect_with_options(&store_layout, &SCHEMA, &inspect_opts)?,
+        None
+    );
+
+    std::fs::create_dir_all(&store_layout.directory)?;
+    {
+        let mut db = rusqlite::Connection::open(store_layout.database_path())?;
+        SCHEMA.migrate(&mut db)?;
+    }
+    let report = inspect_with_options(&store_layout, &SCHEMA, &inspect_opts)?
+        .ok_or("expected inspection report")?;
+    assert_eq!(report.database_path, store_layout.database_path());
+    assert_eq!(report.schema_version(), (4, 4));
+
+    // A regular file where the content directory belongs fails inspection.
+    std::fs::write(&content_dir, b"not a directory")?;
+    assert!(matches!(
+        inspect_with_options(&store_layout, &SCHEMA, &inspect_opts),
+        Err(StoreError::NotADirectory { path }) if path == content_dir
+    ));
+
+    // Replacing it with a real directory passes inspection.
+    std::fs::remove_file(&content_dir)?;
+    std::fs::create_dir(&content_dir)?;
+    let report = inspect_with_options(&store_layout, &SCHEMA, &inspect_opts)?
+        .ok_or("expected inspection report with content dir")?;
+    assert_eq!(report.schema_version(), (4, 4));
+    Ok(())
+}
+
+#[test]
+fn store_runs_on_arty_spawner_without_a_tokio_runtime() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let layout = layout(root.path());
+    let runtime = arty::runtime::Runtime::builder()
+        .name("store-arty")
+        .workers(arty::runtime::policy::WorkersPolicy::exactly(2))
+        .monitor(arty::runtime::policy::MonitorPolicy::disabled())
+        .build()?;
+    let outcome = runtime.scheduler().block_on(async move |cx| {
+        let spawner = azuniverse_store::anyspawn::Spawner::new_arty(cx.scheduler().clone());
+        let store = Store::open_with(Location::Disk(layout), SCHEMA, options(2, 8), spawner)
+            .await
+            .map_err(|e| e.to_string())?;
+        store
+            .write(|tx| tx.execute("INSERT INTO items (task, step) VALUES (10, 1)", []))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        let seen: i64 = store
+            .read(|tx| tx.query_row("SELECT COUNT(*) FROM items", [], |row| row.get(0)))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        store.reopen_readers().await.map_err(|e| e.to_string())?;
+        let after: i64 = store
+            .read(|tx| tx.query_row("SELECT COUNT(*) FROM items", [], |row| row.get(0)))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        store.close().await.map_err(|e| e.to_string())?;
+        Ok::<_, String>((seen, after))
+    })?;
+    let _ = runtime.stop();
+    let (seen, after) = outcome.map_err(|e| format!("arty store failed: {e}"))?;
+    assert_eq!((seen, after), (1, 1));
+    Ok(())
+}
+
+const BLOB_SCHEMA: Schema = Schema {
+    product: "Demo",
+    store: "Blobs",
+    migrations: &[Migration::sql(
+        1,
+        "CREATE TABLE blobs (id INTEGER PRIMARY KEY, payload BLOB NOT NULL)",
+    )],
+};
+
+async fn verify_incremental_blob_io(location: Location) -> TestResult {
+    let store = Store::open(location, BLOB_SCHEMA, options(2, 8)).await?;
+    let rowid = store
+        .write(|tx| {
+            tx.execute("INSERT INTO blobs (payload) VALUES (zeroblob(16))", [])?;
+            Ok::<_, rusqlite::Error>(tx.last_insert_rowid())
+        })
+        .await??;
+
+    let target = BlobTarget::main("blobs", "payload", rowid);
+    store.write_blob(target, 0, b"hello ".to_vec()).await?;
+    store.write_blob(target, 6, b"azuniverse".to_vec()).await?;
+
+    let slice = store.read_blob(target, 6, 10).await?;
+    assert_eq!(slice, b"azuniverse");
+    let full = store.read_blob(target, 0, 16).await?;
+    assert_eq!(full, b"hello azuniverse");
+
+    // Streaming read/write via raw Blob handle.
+    store
+        .write_blob_with(target, |blob| blob.write_at(b"WORLD", 6))
+        .await??;
+    let updated = store
+        .read_blob_with(target, |blob| {
+            let mut buf = [0u8; 11];
+            blob.read_at_exact(&mut buf, 0)?;
+            Ok::<_, rusqlite::Error>(buf)
+        })
+        .await??;
+    assert_eq!(&updated, b"hello WORLD");
+
+    // Out-of-bounds read/write are cleanly rejected without panicking.
+    assert!(matches!(
+        store.read_blob(target, 12, 8).await,
+        Err(StoreError::BlobRangeOutOfBounds {
+            offset: 12,
+            len: 8,
+            blob_len: 16
+        })
+    ));
+    assert!(matches!(
+        store.write_blob(target, 14, b"123".to_vec()).await,
+        Err(StoreError::BlobRangeOutOfBounds {
+            offset: 14,
+            len: 3,
+            blob_len: 16
+        })
+    ));
+
+    store.close().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn incremental_blob_io_works_on_disk_and_in_memory() -> TestResult {
+    let root = tempfile::tempdir()?;
+    verify_incremental_blob_io(Location::Disk(layout(root.path()))).await?;
+    verify_incremental_blob_io(Location::Memory).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn write_then_runs_post_commit_off_writer_and_skips_on_rollback() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let retired = root.path().join("retired.extent");
+    std::fs::write(&retired, b"old extent")?;
+
+    let store = Store::open(Location::Disk(layout(root.path())), SCHEMA, options(2, 8)).await?;
+
+    // Rollback must never run the post-commit callback.
+    let ran_on_rollback = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&ran_on_rollback);
+    let rollback = store
+        .write_then(
+            |tx| -> Result<PostCommit<(), ()>, &str> {
+                tx.execute("INSERT INTO items (task, step) VALUES (1, 1)", [])
+                    .map_err(|_| "insert")?;
+                Err("reject")
+            },
+            move |()| {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            },
+        )
+        .await?;
+    assert_eq!(rollback, Err("reject"));
+    assert!(!ran_on_rollback.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(retired.exists());
+
+    // Commit runs post-commit off the writer thread; writer stays unblocked while it runs.
+    let (hook_entered_tx, hook_entered_rx) = tokio::sync::oneshot::channel::<String>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let retired_for_hook = retired.clone();
+
+    let first = tokio::spawn({
+        let store = store.clone();
+        async move {
+            store
+                .write_then(
+                    move |tx| -> Result<PostCommit<i64, std::path::PathBuf>, rusqlite::Error> {
+                        tx.execute("INSERT INTO items (task, step) VALUES (2, 1)", [])?;
+                        Ok(PostCommit::new(42, retired_for_hook))
+                    },
+                    move |path| {
+                        let name = std::thread::current().name().unwrap_or_default().to_owned();
+                        let _ = hook_entered_tx.send(name);
+                        let _ = release_rx.recv();
+                        let _ = std::fs::remove_file(path);
+                    },
+                )
+                .await
+        }
+    });
+
+    let hook_thread = hook_entered_rx.await?;
+    assert_ne!(
+        hook_thread, "azuniverse-store-writer",
+        "post-commit hook must run off the writer thread"
+    );
+
+    // While the first write's post-commit hook is blocked, a second write commits immediately!
+    insert(&store, 2, 2).await?;
+    assert_eq!(count(&store, Some(2)).await?, 2);
+
+    release_tx.send(())?;
+    assert_eq!(first.await???, 42);
+    assert!(!retired.exists(), "post-commit hook unlinked retired file");
+
+    store.close().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reopen_readers_refreshes_every_cached_reader_after_checkpoint_restore() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store_layout = layout(root.path());
+    let backup_path = root.path().join("checkpoint.sqlite3");
+
+    let store = Store::open(Location::Disk(store_layout.clone()), SCHEMA, options(4, 8)).await?;
+
+    // Commit initial state and warm all 4 cached reader connections with prepare_cached.
+    store
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO counters (name, value) VALUES ('generation', 1)",
+                [],
+            )
+        })
+        .await??;
+    for _ in 0..4 {
+        let seen: i64 = store
+            .read(|tx| {
+                tx.prepare_cached("SELECT value FROM counters WHERE name = 'generation'")?
+                    .query_row([], |row| row.get(0))
+            })
+            .await??;
+        assert_eq!(seen, 1);
+    }
+
+    // Take an online SQLite checkpoint backup via with_writer.
+    let backup_for_save = backup_path.clone();
+    store
+        .with_writer(move |db| {
+            db.backup(
+                rusqlite::MAIN_DB,
+                &backup_for_save,
+                None::<fn(rusqlite::backup::Progress)>,
+            )
+        })
+        .await??;
+
+    // Advance state to generation = 2 and verify all readers observe 2.
+    store
+        .write(|tx| {
+            tx.execute(
+                "UPDATE counters SET value = 2 WHERE name = 'generation'",
+                [],
+            )
+        })
+        .await??;
+    for _ in 0..4 {
+        let seen: i64 = store
+            .read(|tx| {
+                tx.prepare_cached("SELECT value FROM counters WHERE name = 'generation'")?
+                    .query_row([], |row| row.get(0))
+            })
+            .await??;
+        assert_eq!(seen, 2);
+    }
+
+    // Restore from checkpoint backup and refresh all cached readers.
+    let backup_for_restore = backup_path.clone();
+    store
+        .with_writer(move |db| {
+            db.restore(
+                rusqlite::MAIN_DB,
+                &backup_for_restore,
+                None::<fn(rusqlite::backup::Progress)>,
+            )
+        })
+        .await??;
+    store.reopen_readers().await?;
+
+    // Every cached reader connection must cleanly observe the restored generation = 1.
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let store = store.clone();
+        readers.push(tokio::spawn(async move {
+            store
+                .read(|tx| {
+                    tx.prepare_cached("SELECT value FROM counters WHERE name = 'generation'")?
+                        .query_row([], |row| row.get::<_, i64>(0))
+                })
+                .await
+        }));
+    }
+    for reader in readers {
+        assert_eq!(reader.await???, 1);
+    }
+
     store.close().await?;
     Ok(())
 }

@@ -19,7 +19,7 @@ use azuniverse_identity::{
 };
 use azuniverse_runtime::{
     Admin, HealthRegistry, Readiness, RuntimeConfig, Shutdown, StatusFields, bind_admin, exec,
-    serve_admin,
+    serve_admin, serve_arty,
 };
 use azuniverse_trace::{Redactor, RequestLog};
 use ohno::{AppError, IntoAppError as _};
@@ -228,9 +228,8 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
         ));
         let stop = shutdown.clone();
         servers.push(exec::spawn(async move {
-            axum::serve(listener, app)
-                .with_graceful_shutdown(async move { stop.wait().await })
-                .await
+            serve_arty(listener, app, stop).await;
+            Ok(())
         }));
         health.register_bound("identity");
     }

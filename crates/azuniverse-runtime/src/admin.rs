@@ -1,7 +1,6 @@
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -14,7 +13,7 @@ use serde_json::{Map, Value};
 use tokio::net::TcpListener;
 
 use crate::Shutdown;
-use crate::health::HealthRegistry;
+use crate::health::{HealthRegistry, Readiness};
 
 const PROMETHEUS_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -24,27 +23,6 @@ pub type StatusFields = Arc<dyn Fn() -> Map<String, Value> + Send + Sync>;
 /// Renders Prometheus text for `GET /metrics` from the process uptime. Runs
 /// on a blocking thread, so it may wait for locks.
 pub type MetricsRenderer = Arc<dyn Fn(Duration) -> String + Send + Sync>;
-
-/// A shared readiness flag for `GET /readyz`. Starts not ready.
-#[derive(Debug, Clone, Default)]
-pub struct Readiness(Arc<AtomicBool>);
-
-impl Readiness {
-    /// A flag that reports not ready until [`Self::set_ready`] is called.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Sets whether the product is ready to serve traffic.
-    pub fn set_ready(&self, ready: bool) {
-        self.0.store(ready, Ordering::SeqCst);
-    }
-
-    /// Whether the product is ready.
-    pub fn is_ready(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
-}
 
 /// Builder for the admin router: `/healthz`, `/readyz`, `/status`, optional
 /// `/metrics`, and product extension routes.
@@ -203,21 +181,20 @@ pub async fn bind_admin(addr: SocketAddr) -> io::Result<TcpListener> {
     TcpListener::bind(addr).await
 }
 
-/// Serves `admin` on `listener` until `shutdown` is triggered, then finishes
-/// in-flight requests and returns.
+/// Serves `admin` on `listener` across `arty` workers until `shutdown` is
+/// triggered, then finishes in-flight requests and returns.
 ///
 /// # Errors
 ///
-/// Returns the I/O error if the listener address cannot be read or serving fails.
+/// Returns the I/O error if the listener address cannot be read.
 pub async fn serve_admin(
     listener: TcpListener,
     admin: Admin,
     shutdown: Shutdown,
 ) -> io::Result<()> {
     let admin_url = format!("http://{}", listener.local_addr()?);
-    axum::serve(listener, admin.into_router(admin_url))
-        .with_graceful_shutdown(async move { shutdown.wait().await })
-        .await
+    crate::serve_arty::serve_arty(listener, admin.into_router(admin_url), shutdown).await;
+    Ok(())
 }
 
 async fn readyz(State(admin): State<Arc<AdminState>>) -> Response {

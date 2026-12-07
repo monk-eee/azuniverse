@@ -53,6 +53,15 @@ pub enum StoreError {
         /// SQLite's first finding.
         detail: String,
     },
+    /// A requested SQLite BLOB byte range exceeds the stored BLOB length.
+    BlobRangeOutOfBounds {
+        /// Requested starting byte offset.
+        offset: usize,
+        /// Requested byte length.
+        len: usize,
+        /// Actual BLOB length in bytes.
+        blob_len: usize,
+    },
     /// SQLite reported an error.
     Sqlite(rusqlite::Error),
     /// The store has been closed, or its writer stopped.
@@ -96,6 +105,14 @@ impl fmt::Display for StoreError {
                 f.write_str("migrations must have positive, strictly increasing versions")
             }
             Self::Corrupt { detail } => write!(f, "the database is corrupt: {detail}"),
+            Self::BlobRangeOutOfBounds {
+                offset,
+                len,
+                blob_len,
+            } => write!(
+                f,
+                "blob range {offset}..+{len} exceeds blob length {blob_len}"
+            ),
             Self::Sqlite(error) => write!(f, "SQLite error: {error}"),
             Self::Closed => f.write_str("the store is closed"),
             Self::Panicked => f.write_str("a storage operation panicked"),

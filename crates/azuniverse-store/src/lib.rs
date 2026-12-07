@@ -3,18 +3,27 @@
 //! Products supply their own [`Schema`] of [`Migration`]s and their own SQL;
 //! this crate knows nothing about what is stored.
 //!
-//! - **Guards** ([`require_directory`], [`require_file_if_present`],
-//!   [`require_database`]): a data directory, lock file, database and its
-//!   `-wal`/`-shm` files must be what they appear to be, never links or
-//!   Windows reparse points.
-//! - **Lock**: a disk store holds an exclusive lock on its lock file, so two
-//!   instances cannot share a directory.
+//! - **Guards & fsync** ([`is_link`], [`require_directory`],
+//!   [`require_file_if_present`], [`require_database`], [`sync_directory`]):
+//!   a data directory, lock file, database and its `-wal`/`-shm` files must be
+//!   what they appear to be, never links or Windows reparse points.
+//! - **Lock** ([`DirectoryLock`], [`lock_directory`]): a disk store holds an
+//!   exclusive lock on its lock file, so two instances cannot share a
+//!   directory.
+//! - **Inspection** ([`inspect`], [`inspect_with_options`],
+//!   [`InspectOptions`], [`InspectionReport`]): read-only health and schema
+//!   version checks for `doctor` commands, optionally validating a sibling
+//!   content directory.
 //! - **Schema**: migrations apply in order, each in a transaction with its
 //!   `PRAGMA user_version` stamp. A database stamped newer than the build
 //!   knows is refused and left unchanged.
-//! - **[`Store`]**: one writer thread owns the only write connection and runs
-//!   queued writes in order; a pool of `query_only` reader connections serves
-//!   reads on Tokio's blocking pool.
+//! - **Incremental BLOB I/O** ([`Blob`], [`BlobTarget`], [`open_blob_read`],
+//!   [`open_blob_write`], [`read_blob_range`], [`write_blob_at`]): range reads
+//!   and writes through `sqlite3_blob_open` without buffering whole payloads.
+//! - **[`Store`]**: spawner-agnostic writer thread and pooled `query_only`
+//!   readers driven by Microsoft Oxidizer's [`anyspawn::Spawner`] (`arty` or
+//!   Tokio), with [`Store::write_then`] / [`PostCommit`] for off-writer
+//!   post-commit work and [`Store::reopen_readers`] for checkpoint restores.
 //!
 //! On disk the database uses WAL, so readers never block the writer.
 //! [`Location::Memory`] uses a uniquely named shared-cache in-memory database
@@ -27,19 +36,25 @@
 //!
 //! Guards, schema checks and connection settings are extracted from Azuifer's
 //! `sqlite.rs`, `store/guard.rs` and `store/schema.rs` (`MIT OR Apache-2.0`);
-//! the writer thread and reader pool are new. Blocking handoff goes through
-//! Microsoft Oxidizer's `anyspawn::Spawner` (Azuifer v0.4.0, ADR-0078), so a
-//! product can pass its own spawner to [`Store::open_with`].
+//! the writer thread and reader pool are spawner-agnostic.
 
+mod blob;
 mod error;
 mod guard;
 mod open;
 mod schema;
 mod store;
+mod sync;
 
+pub use blob::{Blob, BlobTarget, open_blob_read, open_blob_write, read_blob_range, write_blob_at};
 pub use error::StoreError;
-pub use guard::{require_database, require_directory, require_file_if_present};
-pub use open::{DiskLayout, Synchronous, inspect};
+pub use guard::{
+    is_link, require_database, require_directory, require_file_if_present, sync_directory,
+};
+pub use open::{
+    DirectoryLock, DiskLayout, InspectOptions, InspectionReport, Synchronous, inspect,
+    inspect_with_options, lock_directory,
+};
 pub use schema::{Migration, Schema, user_version};
-pub use store::{Location, Store, StoreOptions};
+pub use store::{Location, PostCommit, Store, StoreOptions};
 pub use {anyspawn, rusqlite};

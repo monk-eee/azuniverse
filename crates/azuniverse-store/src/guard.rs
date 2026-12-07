@@ -62,7 +62,12 @@ pub fn require_database(directory: &Path, file_name: &str) -> Result<(), StoreEr
 }
 
 /// Makes a new directory entry durable where the platform allows it.
-pub(crate) fn sync_directory(path: &Path) -> Result<(), StoreError> {
+///
+/// # Errors
+///
+/// Returns [`StoreError::Io`] on Unix if the directory cannot be opened or
+/// synced. On non-Unix platforms this is a no-op and returns `Ok(())`.
+pub fn sync_directory(path: &Path) -> Result<(), StoreError> {
     #[cfg(unix)]
     {
         fs::File::open(path)
@@ -76,7 +81,9 @@ pub(crate) fn sync_directory(path: &Path) -> Result<(), StoreError> {
     }
 }
 
-pub(crate) fn is_link(metadata: &Metadata) -> bool {
+/// Returns whether `metadata` (from [`fs::symlink_metadata`]) describes a
+/// symbolic link or Windows reparse point (such as a junction or symlink).
+pub fn is_link(metadata: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt as _;

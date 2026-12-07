@@ -12,11 +12,11 @@ categories = ["database", "development-tools::testing"]
 
 [dependencies]
 anyspawn.workspace = true
-rusqlite = { version = "0.43", features = ["bundled", "unlock_notify"] }
-tokio = { version = "1", features = ["sync"] }
+rusqlite = { version = "0.43", features = ["backup", "blob", "bundled", "unlock_notify"] }
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+arty.workspace = true
 future_assert.workspace = true
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync"] }

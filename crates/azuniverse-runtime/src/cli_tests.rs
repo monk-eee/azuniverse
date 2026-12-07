@@ -47,7 +47,39 @@ fn defaults_bind_loopback_with_persistent_state() -> TestResult {
     assert_eq!(config.location, Some(PathBuf::from("data")));
     assert_eq!(config.test_clock, TestClockSetting::Off);
     assert!(!config.fault_injection);
+    assert!(!config.seismograph_monitor);
     assert_eq!(config.log.format, LogFormat::Json);
+    Ok(())
+}
+
+#[test]
+fn seismograph_monitor_is_off_unless_requested() -> TestResult {
+    assert_eq!(parse(&["serve"])?.runtime.seismograph_monitor, None);
+    assert!(
+        !parse(&["serve"])?
+            .runtime
+            .resolve(&defaults())?
+            .seismograph_monitor
+    );
+    assert_eq!(
+        parse(&["--seismograph-monitor", "serve"])?
+            .runtime
+            .seismograph_monitor,
+        Some(true)
+    );
+    assert!(
+        parse(&["serve", "--seismograph-monitor=true"])?
+            .runtime
+            .resolve(&defaults())?
+            .seismograph_monitor
+    );
+    assert!(
+        !parse(&["serve", "--seismograph-monitor=false"])?
+            .runtime
+            .resolve(&defaults())?
+            .seismograph_monitor
+    );
+    assert!(parse(&["serve", "--seismograph-monitor=maybe"]).is_err());
     Ok(())
 }
 

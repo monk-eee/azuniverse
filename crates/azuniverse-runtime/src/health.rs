@@ -6,9 +6,31 @@
 //! once it is, this module can be backed by it without changing handlers.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use serde_json::{Value, json};
+
+/// A shared readiness flag for `GET /readyz`. Starts not ready.
+#[derive(Debug, Clone, Default)]
+pub struct Readiness(Arc<AtomicBool>);
+
+impl Readiness {
+    /// A flag that reports not ready until [`Self::set_ready`] is called.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets whether the product is ready to serve traffic.
+    pub fn set_ready(&self, ready: bool) {
+        self.0.store(ready, Ordering::SeqCst);
+    }
+
+    /// Whether the product is ready.
+    pub fn is_ready(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
 
 /// The health of a component, or the worst across components.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
