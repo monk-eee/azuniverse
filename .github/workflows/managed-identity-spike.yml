@@ -1,0 +1,98 @@
+name: Managed-identity 5-SDK spike
+
+on:
+  pull_request:
+    paths:
+      - 'tests/managed-identity-spike/**'
+      - '.github/workflows/managed-identity-spike.yml'
+      - 'crates/azuniverse-identity/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: managed-identity-spike-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build azuniverse & test spike driver
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Run offline spike driver tests
+        run: python -m unittest discover -s tests/managed-identity-spike -p "test_*.py"
+      - run: rustup show
+      - run: cargo build --locked --bin azuniverse
+      - run: target/debug/azuniverse --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: azuniverse-linux-debug
+          path: target/debug/azuniverse
+          retention-days: 1
+          if-no-files-found: error
+
+  spike:
+    name: Managed-identity spike (${{ matrix.sdk }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [dotnet, python, js, java, go]
+    env:
+      SDK: ${{ matrix.sdk }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: azuniverse-linux-debug
+          path: ${{ runner.temp }}/azuniverse-bin
+      - name: Install azuniverse
+        run: |
+          chmod +x "$RUNNER_TEMP/azuniverse-bin/azuniverse"
+          "$RUNNER_TEMP/azuniverse-bin/azuniverse" --version
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.sdk == 'python' && '3.13' || '3.12' }}
+      - if: matrix.sdk == 'dotnet'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+      - if: matrix.sdk == 'js'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - if: matrix.sdk == 'java'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - if: matrix.sdk == 'go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tests/managed-identity-spike/go/go.mod
+          cache: false
+      - name: Report toolchain
+        run: |
+          python --version
+          case "$SDK" in
+            dotnet) dotnet --version ;;
+            js) node --version; npm --version ;;
+            java) java -version; mvn -v ;;
+            go) go version ;;
+          esac
+      - name: Restore and build ${{ matrix.sdk }} probe
+        run: python tests/managed-identity-spike/run_spike.py --sdk "$SDK" --work-dir "$RUNNER_TEMP/mi-spike-work" --venv "$RUNNER_TEMP/mi-spike-venv" --prepare-only
+      - name: Run ${{ matrix.sdk }} DefaultAzureCredential probe
+        run: python tests/managed-identity-spike/run_spike.py --azuniverse "$RUNNER_TEMP/azuniverse-bin/azuniverse" --sdk "$SDK" --work-dir "$RUNNER_TEMP/mi-spike-work" --venv "$RUNNER_TEMP/mi-spike-venv"
