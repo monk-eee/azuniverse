@@ -22,10 +22,11 @@ The Cargo workspace has 15 packages on `main`: the optional
 [`azuniverse-discovery`](crates/azuniverse-discovery),
 [`azuniverse-events`](crates/azuniverse-events), and
 [`azuniverse-ui`](crates/azuniverse-ui).
-Azuifer and Azcipher do not yet consume these libraries or register with the
-host. All 15 packages are published at `0.1.0` on crates.io and tagged as
-[`v0.1.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.1.0) on
-GitHub Releases. The five-SDK
+GitHub Release [`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0)
+is published ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)),
+and all 15 packages are live at `0.1.0` on crates.io (`0.2.0` upload awaits
+OIDC Trusted Publishing). Azuifer and Azcipher have begun phased `0.1.0`
+adoption and do not yet consume `0.2.0` or register with the host. The five-SDK
 `DefaultAzureCredential` managed-identity spike is still open; see
 [ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria).
 
