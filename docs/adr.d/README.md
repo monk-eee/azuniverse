@@ -29,3 +29,4 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0008: Adopt the Microsoft Oxidizer platform stack verified by Azuifer v0.4.0](0008-adopt-microsoft-oxidizer-platform.md) | Accepted |
 | [ADR-0009: Add service-independent event delivery](0009-events-crate.md) | Accepted |
 | [ADR-0010: Add the optional `azuniverse` host binary](0010-host-binary.md) | Accepted |
+| [ADR-0011: Harden 0.2.0 platform contracts for Azuifer and Azcipher adoption](0011-v020-downstream-adoption-contracts.md) | Accepted |
