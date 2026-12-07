@@ -159,25 +159,28 @@ jobs:
             local attempt=1
             local log_file
             log_file=$(mktemp)
-            trap 'rm -f "$log_file"' RETURN
 
             while (( attempt <= max_attempts )); do
               if is_indexed "$crate" "$ver"; then
                 echo "Skipping ${crate}@${ver}: already present on crates.io"
+                rm -f "$log_file"
                 return 0
               fi
               echo "Publishing ${crate}@${ver} (attempt ${attempt}/${max_attempts})"
               if cargo publish -p "$crate" --registry crates-io --locked >"$log_file" 2>&1; then
                 cat "$log_file"
+                rm -f "$log_file"
                 return 0
               fi
               cat "$log_file"
               if ! grep -Eqi 'status 429|Too Many Requests|rate limit' "$log_file"; then
                 echo "::error::Non-rate-limit publish failure for ${crate}@${ver}"
+                rm -f "$log_file"
                 return 1
               fi
               if (( attempt == max_attempts )); then
                 echo "::error::Exhausted ${max_attempts} rate-limit retry attempts for ${crate}@${ver}"
+                rm -f "$log_file"
                 return 1
               fi
               local delay
@@ -205,6 +208,7 @@ jobs:
               sleep "$delay"
               attempt=$((attempt + 1))
             done
+            rm -f "$log_file"
           }
 
           run_stage() {
