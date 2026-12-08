@@ -6,7 +6,7 @@
 //! any async executor (`arty`, Tokio, or a minimal test executor) without
 //! coupling to Tokio's runtime or channels.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -59,6 +59,63 @@ fn pop_waker(waiters: &mut VecDeque<(u64, Option<Waker>)>) -> Option<Waker> {
 
 fn drain_wakers(waiters: &mut VecDeque<(u64, Option<Waker>)>) -> Vec<Waker> {
     waiters.drain(..).filter_map(|(_, waker)| waker).collect()
+}
+
+fn readers_below(active: &BTreeMap<u64, usize>, target_generation: u64) -> bool {
+    active
+        .keys()
+        .next()
+        .is_some_and(|&oldest| oldest < target_generation)
+}
+
+fn register_generation_waker(
+    waiters: &mut Vec<(u64, u64, Option<Waker>)>,
+    next_id: &mut u64,
+    slot: &mut Option<u64>,
+    target_generation: u64,
+    waker: &Waker,
+) {
+    if let Some(id) = *slot {
+        if let Some((_, _, existing)) = waiters.iter_mut().find(|(entry_id, _, _)| *entry_id == id)
+        {
+            *existing = Some(waker.clone());
+            return;
+        }
+        waiters.push((id, target_generation, Some(waker.clone())));
+        return;
+    }
+    let id = *next_id;
+    *next_id = next_id.wrapping_add(1);
+    *slot = Some(id);
+    waiters.push((id, target_generation, Some(waker.clone())));
+}
+
+fn remove_generation_waker(waiters: &mut Vec<(u64, u64, Option<Waker>)>, slot: &mut Option<u64>) {
+    if let Some(id) = slot.take()
+        && let Some(pos) = waiters.iter().position(|(entry_id, _, _)| *entry_id == id)
+    {
+        waiters.swap_remove(pos);
+    }
+}
+
+fn take_ready_generation_waiters(
+    waiters: &mut Vec<(u64, u64, Option<Waker>)>,
+    oldest_active: Option<u64>,
+) -> Vec<Waker> {
+    let mut ready = Vec::new();
+    let mut index = 0;
+    while index < waiters.len() {
+        let target = waiters[index].1;
+        if oldest_active.is_none_or(|oldest| oldest >= target) {
+            let (_, _, waker) = waiters.swap_remove(index);
+            if let Some(waker) = waker {
+                ready.push(waker);
+            }
+        } else {
+            index += 1;
+        }
+    }
+    ready
 }
 
 // ---------------------------------------------------------------------------
@@ -299,11 +356,15 @@ impl<T> Drop for SendFuture<T> {
 struct ReaderPoolState {
     idle: Vec<Connection>,
     in_flight: usize,
+    commit_generation: u64,
+    active_generations: BTreeMap<u64, usize>,
     post_commit_in_flight: usize,
     paused: bool,
     closed: bool,
     read_waiters: VecDeque<(u64, Option<Waker>)>,
     drain_waiters: VecDeque<(u64, Option<Waker>)>,
+    post_commit_waiters: VecDeque<(u64, Option<Waker>)>,
+    generation_waiters: Vec<(u64, u64, Option<Waker>)>,
     next_id: u64,
 }
 
@@ -319,11 +380,15 @@ impl ReaderPool {
             state: Mutex::new(ReaderPoolState {
                 idle: readers,
                 in_flight: 0,
+                commit_generation: 0,
+                active_generations: BTreeMap::new(),
                 post_commit_in_flight: 0,
                 paused: false,
                 closed: false,
                 read_waiters: VecDeque::new(),
                 drain_waiters: VecDeque::new(),
+                post_commit_waiters: VecDeque::new(),
+                generation_waiters: Vec::new(),
                 next_id: 0,
             }),
             capacity,
@@ -332,6 +397,53 @@ impl ReaderPool {
 
     pub(crate) fn capacity(&self) -> usize {
         self.capacity
+    }
+
+    pub(crate) fn commit_generation(&self) -> u64 {
+        lock(&self.state).commit_generation
+    }
+
+    pub(crate) fn advance_generation(&self) -> u64 {
+        let mut state = lock(&self.state);
+        state.commit_generation += 1;
+        state.commit_generation
+    }
+
+    pub(crate) fn advance_generation_and_track_post_commit(
+        self: &Arc<Self>,
+    ) -> (u64, PostCommitGuard) {
+        let mut state = lock(&self.state);
+        state.commit_generation += 1;
+        let generation = state.commit_generation;
+        state.post_commit_in_flight += 1;
+        (
+            generation,
+            PostCommitGuard {
+                pool: Arc::clone(self),
+            },
+        )
+    }
+
+    pub(crate) fn has_readers_below(&self, target_generation: u64) -> bool {
+        readers_below(&lock(&self.state).active_generations, target_generation)
+    }
+
+    pub(crate) fn wait_for_readers_below(
+        self: &Arc<Self>,
+        target_generation: u64,
+    ) -> WaitForGenerationFuture {
+        WaitForGenerationFuture {
+            pool: Arc::clone(self),
+            target_generation,
+            waiter_id: None,
+        }
+    }
+
+    pub(crate) fn drain_post_commit(self: &Arc<Self>) -> PostCommitDrainFuture {
+        PostCommitDrainFuture {
+            pool: Arc::clone(self),
+            waiter_id: None,
+        }
     }
 
     pub(crate) fn acquire(self: &Arc<Self>) -> AcquireReaderFuture {
@@ -376,6 +488,7 @@ impl ReaderPool {
 
 pub(crate) struct ReaderLease {
     pool: Arc<ReaderPool>,
+    generation: u64,
     conn: Option<Connection>,
 }
 
@@ -388,9 +501,17 @@ impl ReaderLease {
 impl Drop for ReaderLease {
     fn drop(&mut self) {
         let conn = self.conn.take();
-        let (drop_conn, wakers) = {
+        let (drop_conn, wakers, gen_wakers) = {
             let mut state = lock(&self.pool.state);
             state.in_flight = state.in_flight.saturating_sub(1);
+            if let Some(count) = state.active_generations.get_mut(&self.generation) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    state.active_generations.remove(&self.generation);
+                }
+            }
+            let oldest = state.active_generations.keys().next().copied();
+            let gen_wakers = take_ready_generation_waiters(&mut state.generation_waiters, oldest);
             if state.closed {
                 let wakers =
                     if state.in_flight == 0 && state.post_commit_in_flight == 0 && !state.paused {
@@ -398,7 +519,7 @@ impl Drop for ReaderLease {
                     } else {
                         Vec::new()
                     };
-                (conn, wakers)
+                (conn, wakers, gen_wakers)
             } else {
                 if let Some(conn) = conn {
                     state.idle.push(conn);
@@ -412,10 +533,13 @@ impl Drop for ReaderLease {
                 } else {
                     pop_waker(&mut state.read_waiters).into_iter().collect()
                 };
-                (None, wakers)
+                (None, wakers, gen_wakers)
             }
         };
         drop(drop_conn);
+        for waker in gen_wakers {
+            waker.wake();
+        }
         for waker in wakers {
             waker.wake();
         }
@@ -428,19 +552,28 @@ pub(crate) struct PostCommitGuard {
 
 impl Drop for PostCommitGuard {
     fn drop(&mut self) {
-        let wakers = {
+        let (drain_wakers_ready, post_commit_wakers_ready) = {
             let mut state = lock(&self.pool.state);
             state.post_commit_in_flight = state.post_commit_in_flight.saturating_sub(1);
-            if (state.closed || state.paused)
+            let post_commit_wakers_ready = if state.post_commit_in_flight == 0 {
+                drain_wakers(&mut state.post_commit_waiters)
+            } else {
+                Vec::new()
+            };
+            let drain_wakers_ready = if (state.closed || state.paused)
                 && state.in_flight == 0
                 && state.post_commit_in_flight == 0
             {
                 drain_wakers(&mut state.drain_waiters)
             } else {
                 Vec::new()
-            }
+            };
+            (drain_wakers_ready, post_commit_wakers_ready)
         };
-        for waker in wakers {
+        for waker in post_commit_wakers_ready {
+            waker.wake();
+        }
+        for waker in drain_wakers_ready {
             waker.wake();
         }
     }
@@ -466,10 +599,13 @@ impl Future for AcquireReaderFuture {
             && let Some(conn) = state.idle.pop()
         {
             remove_waker(&mut state.read_waiters, &mut this.waiter_id);
+            let generation = state.commit_generation;
             state.in_flight += 1;
+            *state.active_generations.entry(generation).or_insert(0) += 1;
             this.acquired = true;
             return Poll::Ready(Ok(ReaderLease {
                 pool: Arc::clone(&this.pool),
+                generation,
                 conn: Some(conn),
             }));
         }
@@ -650,5 +786,81 @@ impl Drop for ClosePoolFuture {
     fn drop(&mut self) {
         let mut state = lock(&self.pool.state);
         remove_waker(&mut state.drain_waiters, &mut self.waiter_id);
+    }
+}
+
+pub(crate) struct WaitForGenerationFuture {
+    pool: Arc<ReaderPool>,
+    target_generation: u64,
+    waiter_id: Option<u64>,
+}
+
+impl Future for WaitForGenerationFuture {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut state = lock(&this.pool.state);
+        if !readers_below(&state.active_generations, this.target_generation) {
+            remove_generation_waker(&mut state.generation_waiters, &mut this.waiter_id);
+            return Poll::Ready(());
+        }
+        let ReaderPoolState {
+            generation_waiters,
+            next_id,
+            ..
+        } = &mut *state;
+        register_generation_waker(
+            generation_waiters,
+            next_id,
+            &mut this.waiter_id,
+            this.target_generation,
+            cx.waker(),
+        );
+        Poll::Pending
+    }
+}
+
+impl Drop for WaitForGenerationFuture {
+    fn drop(&mut self) {
+        let mut state = lock(&self.pool.state);
+        remove_generation_waker(&mut state.generation_waiters, &mut self.waiter_id);
+    }
+}
+
+pub(crate) struct PostCommitDrainFuture {
+    pool: Arc<ReaderPool>,
+    waiter_id: Option<u64>,
+}
+
+impl Future for PostCommitDrainFuture {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut state = lock(&this.pool.state);
+        if state.post_commit_in_flight == 0 {
+            remove_waker(&mut state.post_commit_waiters, &mut this.waiter_id);
+            return Poll::Ready(());
+        }
+        let ReaderPoolState {
+            post_commit_waiters,
+            next_id,
+            ..
+        } = &mut *state;
+        register_waker(
+            post_commit_waiters,
+            next_id,
+            &mut this.waiter_id,
+            cx.waker(),
+        );
+        Poll::Pending
+    }
+}
+
+impl Drop for PostCommitDrainFuture {
+    fn drop(&mut self) {
+        let mut state = lock(&self.pool.state);
+        remove_waker(&mut state.post_commit_waiters, &mut self.waiter_id);
     }
 }

@@ -10,7 +10,7 @@ use rustls::{
 };
 use zeroize::Zeroizing;
 
-use crate::{TlsError, files};
+use crate::{FileLoadPolicy, TlsError, files};
 
 /// How multi-key PEM files and multi-identity PKCS#12 bundles are handled.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -20,6 +20,15 @@ pub enum SelectionPolicy {
     StrictSingle,
     /// Select the first valid key/identity that matches the certificate chain.
     FirstValid,
+}
+
+/// Options controlling caller-supplied TLS file loading and identity selection.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LoadOptions {
+    /// How multi-key PEM files and multi-identity PFX bundles are handled.
+    pub selection: SelectionPolicy,
+    /// How caller-supplied PEM/PFX file paths are validated before reading.
+    pub file_policy: FileLoadPolicy,
 }
 
 /// A leaf-first certificate chain and its private key. Does not expose key material in `Debug`.
@@ -45,10 +54,25 @@ impl Identity {
         key: &Path,
         policy: SelectionPolicy,
     ) -> Result<Self, TlsError> {
+        Self::load_pem_with_options(
+            cert,
+            key,
+            LoadOptions {
+                selection: policy,
+                file_policy: FileLoadPolicy::Strict,
+            },
+        )
+    }
+
+    pub fn load_pem_with_options(
+        cert: &Path,
+        key: &Path,
+        options: LoadOptions,
+    ) -> Result<Self, TlsError> {
         Self::from_pem_with_policy(
-            &files::read(cert, false)?,
-            &files::read(key, false)?,
-            policy,
+            &files::read_with_policy(cert, false, options.file_policy)?,
+            &files::read_with_policy(key, false, options.file_policy)?,
+            options.selection,
         )
     }
 
@@ -118,7 +142,28 @@ impl Identity {
         password: &str,
         policy: SelectionPolicy,
     ) -> Result<Self, TlsError> {
-        Self::from_pfx_with_policy(&files::read(path, false)?, password, policy)
+        Self::load_pfx_with_options(
+            path,
+            password,
+            LoadOptions {
+                selection: policy,
+                file_policy: FileLoadPolicy::Strict,
+            },
+        )
+    }
+
+    /// Loads a trusted PKCS#12 file using explicit file-loading and
+    /// multi-identity selection options.
+    pub fn load_pfx_with_options(
+        path: &Path,
+        password: &str,
+        options: LoadOptions,
+    ) -> Result<Self, TlsError> {
+        Self::from_pfx_with_policy(
+            &files::read_with_policy(path, false, options.file_policy)?,
+            password,
+            options.selection,
+        )
     }
 
     /// Decodes a trusted PKCS#12 bundle using strict import rules.

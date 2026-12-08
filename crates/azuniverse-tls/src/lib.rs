@@ -19,7 +19,8 @@ use serde::Deserialize;
 use zeroize::Zeroizing;
 
 pub use ca::{CA_BUNDLE_NAME, LocalCa, SELF_SIGNED_BUNDLE_NAME, SelfSignedLeaf};
-pub use identity::{Identity, SelectionPolicy};
+pub use files::FileLoadPolicy;
+pub use identity::{Identity, LoadOptions, SelectionPolicy};
 
 /// Which kind of development certificate [`Settings::Generate`] creates.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -117,13 +118,39 @@ impl Settings {
         generate_mode: GenerateMode,
         selection_policy: SelectionPolicy,
     ) -> Result<PreparedTls, TlsError> {
+        self.build_with_options(
+            data_dir,
+            extra_sans,
+            now,
+            generate_mode,
+            LoadOptions {
+                selection: selection_policy,
+                file_policy: FileLoadPolicy::Strict,
+            },
+        )
+    }
+
+    /// Loads the selected identity using explicit generation, key-selection,
+    /// and file-loading options and builds a TLS 1.2/1.3 server configuration.
+    ///
+    /// Generated identities return the public trust PEM (the CA certificate for
+    /// [`GenerateMode::LocalCa`], or the self-signed certificate for
+    /// [`GenerateMode::SelfSignedLeaf`]).
+    pub fn build_with_options(
+        &self,
+        data_dir: &Path,
+        extra_sans: &[&str],
+        now: SystemTime,
+        generate_mode: GenerateMode,
+        load_options: LoadOptions,
+    ) -> Result<PreparedTls, TlsError> {
         let (identity, ca_certificate_pem) = match self {
             Self::Pem { cert, key } => (
-                Identity::load_pem_with_policy(cert, key, selection_policy)?,
+                Identity::load_pem_with_options(cert, key, load_options)?,
                 None,
             ),
             Self::Pfx { path, password } => (
-                Identity::load_pfx_with_policy(path, password, selection_policy)?,
+                Identity::load_pfx_with_options(path, password, load_options)?,
                 None,
             ),
             Self::Generate => match generate_mode {

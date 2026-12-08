@@ -534,6 +534,25 @@ fn store_runs_on_arty_spawner_without_a_tokio_runtime() -> TestResult {
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
         store.reopen_readers().await.map_err(|e| e.to_string())?;
+        let deferred_ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&deferred_ran);
+        store
+            .write_then_deferred(
+                |tx| -> Result<PostCommit<(), ()>, rusqlite::Error> {
+                    tx.execute("INSERT INTO items (task, step) VALUES (10, 2)", [])?;
+                    Ok(PostCommit::new((), ()))
+                },
+                move |()| {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                },
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        store.drain_deferred().await;
+        if !deferred_ran.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err("deferred hook did not run on arty".into());
+        }
         let after: i64 = store
             .read(|tx| tx.query_row("SELECT COUNT(*) FROM items", [], |row| row.get(0)))
             .await
@@ -544,7 +563,7 @@ fn store_runs_on_arty_spawner_without_a_tokio_runtime() -> TestResult {
     })?;
     let _ = runtime.stop();
     let (seen, after) = outcome.map_err(|e| format!("arty store failed: {e}"))?;
-    assert_eq!((seen, after), (1, 1));
+    assert_eq!((seen, after), (1, 2));
     Ok(())
 }
 
@@ -777,5 +796,183 @@ async fn reopen_readers_refreshes_every_cached_reader_after_checkpoint_restore()
     }
 
     store.close().await?;
+    Ok(())
+}
+
+struct HeldReader {
+    entered: tokio::sync::oneshot::Receiver<()>,
+    release: std::sync::mpsc::Sender<()>,
+    handle: tokio::task::JoinHandle<Result<Result<i64, rusqlite::Error>, StoreError>>,
+}
+
+fn spawn_held_reader(store: &Store, sql: &'static str) -> HeldReader {
+    let (entered_tx, entered) = tokio::sync::oneshot::channel();
+    let (release, release_rx) = std::sync::mpsc::channel();
+    let store = store.clone();
+    let handle = tokio::spawn(async move {
+        store
+            .read(move |tx| {
+                let count: i64 = tx.query_row(sql, [], |row| row.get(0))?;
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                Ok(count)
+            })
+            .await
+    });
+    HeldReader {
+        entered,
+        release,
+        handle,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn write_then_deferred_waits_for_pre_commit_readers_without_blocking_new_work() -> TestResult
+{
+    let root = tempfile::tempdir()?;
+    let retired = root.path().join("retired.extent");
+    std::fs::write(&retired, b"old extent")?;
+    let store = Store::open(Location::Disk(layout(root.path())), SCHEMA, options(4, 8)).await?;
+
+    // Start a pre-commit WAL reader at generation 0 and pause inside its snapshot.
+    let r0 = spawn_held_reader(&store, "SELECT COUNT(*) FROM items");
+    r0.entered.await?;
+
+    // Commit a write with a deferred post-commit hook while R0 is still active.
+    let (hook_ran_tx, mut hook_ran_rx) = tokio::sync::oneshot::channel::<String>();
+    let retired_for_hook = retired.clone();
+    let value = store
+        .write_then_deferred(
+            move |tx| -> Result<PostCommit<i64, std::path::PathBuf>, rusqlite::Error> {
+                tx.execute("INSERT INTO items (task, step) VALUES (10, 1)", [])?;
+                Ok(PostCommit::new(99, retired_for_hook))
+            },
+            move |path| {
+                let name = std::thread::current().name().unwrap_or_default().to_owned();
+                let _ = std::fs::remove_file(path);
+                let _ = hook_ran_tx.send(name);
+            },
+        )
+        .await??;
+    assert_eq!(value, 99);
+    assert_eq!(store.commit_generation(), 1);
+
+    // Subsequent writes and reads proceed immediately while R0 holds back the deferred hook.
+    insert(&store, 10, 2).await?;
+    assert_eq!(count(&store, Some(10)).await?, 2);
+
+    // Start a post-commit reader (generation >= 1) and hold it open.
+    let r1 = spawn_held_reader(&store, "SELECT COUNT(*) FROM items WHERE task = 10");
+    r1.entered.await?;
+
+    // While R0 is still active, the deferred hook has NOT executed yet.
+    assert!(retired.exists(), "pre-commit reader holds back hook");
+    assert!(matches!(
+        hook_ran_rx.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    ));
+    {
+        let mut pending_drain = pin!(store.drain_deferred());
+        assert!(matches!(poll_once(&mut pending_drain), Poll::Pending));
+    }
+
+    // Finish R0 while post-commit reader R1 is STILL held open: the hook must run now.
+    r0.release.send(())?;
+    assert_eq!(
+        r0.handle.await???,
+        0,
+        "R0 observed its pre-commit WAL snapshot"
+    );
+    let hook_thread = hook_ran_rx.await?;
+    assert_ne!(hook_thread, "azuniverse-store-writer");
+    assert!(!retired.exists(), "post-commit readers do not starve hooks");
+
+    r1.release.send(())?;
+    assert_eq!(r1.handle.await???, 2);
+    store.drain_deferred().await;
+    store.close().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn write_then_deferred_handles_rollback_panics_and_drains_on_close() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store_layout = layout(root.path());
+    let store = Store::open(Location::Disk(store_layout.clone()), SCHEMA, options(4, 8)).await?;
+
+    // 1. Rolled-back write never advances generation or runs deferred hook.
+    let ran_on_rollback = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = std::sync::Arc::clone(&ran_on_rollback);
+    let gen_before = store.commit_generation();
+    let rollback = store
+        .write_then_deferred(
+            |tx| -> Result<PostCommit<(), ()>, &str> {
+                tx.execute("INSERT INTO items (task, step) VALUES (1, 1)", [])
+                    .map_err(|_| "insert")?;
+                Err("reject")
+            },
+            move |()| flag.store(true, std::sync::atomic::Ordering::SeqCst),
+        )
+        .await?;
+    assert_eq!(rollback, Err("reject"));
+    assert_eq!(store.commit_generation(), gen_before);
+    store.drain_deferred().await;
+    assert!(!ran_on_rollback.load(std::sync::atomic::Ordering::SeqCst));
+
+    // 2. A panicking deferred hook is caught without poisoning the pool or blocking drain.
+    store
+        .write_then_deferred(
+            |tx| -> Result<PostCommit<(), ()>, rusqlite::Error> {
+                tx.execute("INSERT INTO items (task, step) VALUES (2, 1)", [])?;
+                Ok(PostCommit::new((), ()))
+            },
+            |()| std::panic::resume_unwind(Box::new("deferred hook panic")),
+        )
+        .await??;
+    store.drain_deferred().await;
+    insert(&store, 2, 2).await?;
+    assert_eq!(count(&store, Some(2)).await?, 2);
+
+    // 3. Store::close() waits for pending deferred hooks before returning and releasing lock.
+    let close_retired = root.path().join("close-retired.extent");
+    std::fs::write(&close_retired, b"pending close cleanup")?;
+    let r0 = spawn_held_reader(&store, "SELECT COUNT(*) FROM items");
+    r0.entered.await?;
+
+    let (hook_entered_tx, hook_entered_rx) = tokio::sync::oneshot::channel::<()>();
+    let (hook_release_tx, hook_release_rx) = std::sync::mpsc::channel::<()>();
+    let hook_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hook_done_flag = std::sync::Arc::clone(&hook_done);
+    let close_retired_for_hook = close_retired.clone();
+    store
+        .write_then_deferred(
+            move |tx| -> Result<PostCommit<(), std::path::PathBuf>, rusqlite::Error> {
+                tx.execute("INSERT INTO items (task, step) VALUES (3, 1)", [])?;
+                Ok(PostCommit::new((), close_retired_for_hook))
+            },
+            move |path| {
+                let _ = hook_entered_tx.send(());
+                let _ = hook_release_rx.recv();
+                let _ = std::fs::remove_file(path);
+                hook_done_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            },
+        )
+        .await??;
+
+    let close_task = tokio::spawn(async move { store.close().await });
+    r0.release.send(())?;
+    r0.handle.await???;
+    hook_entered_rx.await?;
+    assert!(!close_task.is_finished(), "close waits for deferred hook");
+    assert!(close_retired.exists());
+
+    hook_release_tx.send(())?;
+    close_task.await??;
+    assert!(hook_done.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(!close_retired.exists());
+    Store::open(Location::Disk(store_layout), SCHEMA, options(2, 8))
+        .await?
+        .close()
+        .await?;
     Ok(())
 }

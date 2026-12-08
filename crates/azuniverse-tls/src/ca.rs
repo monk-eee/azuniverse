@@ -193,6 +193,76 @@ impl SelfSignedLeaf {
         }
     }
 
+    /// Loads or creates a self-signed server leaf stored as separate
+    /// certificate and private-key PEM files inside an existing,
+    /// caller-controlled local data directory.
+    ///
+    /// Both filenames must be distinct single normal path components (no `/`,
+    /// `\`, `..`, control characters, or empty strings). Existing invalid,
+    /// partial, mismatched, or expired files are never silently replaced.
+    pub fn load_or_create_split(
+        data_dir: &Path,
+        cert_filename: &str,
+        key_filename: &str,
+        extra_sans: &[&str],
+        now: SystemTime,
+    ) -> Result<Self, TlsError> {
+        files::validate_filename(cert_filename)?;
+        files::validate_filename(key_filename)?;
+        if cert_filename == key_filename
+            || (cfg!(windows) && cert_filename.eq_ignore_ascii_case(key_filename))
+        {
+            return Err(TlsError::UnsafePath);
+        }
+        files::require_directory(data_dir)?;
+        let cert_path = data_dir.join(cert_filename);
+        let key_path = data_dir.join(key_filename);
+        match (files::read(&cert_path, false), files::read(&key_path, true)) {
+            (Ok(cert_bytes), Ok(key_bytes)) => Self::from_split_pem(&cert_bytes, &key_bytes, now),
+            (Err(cert_err), Err(key_err))
+                if files::is_missing(&cert_err) && files::is_missing(&key_err) =>
+            {
+                let leaf = Self::generate(extra_sans, now)?;
+                let key_pem = leaf.identity.private_key_pem();
+                match files::persist_new(&key_path, key_pem.as_bytes()) {
+                    Ok(()) => {
+                        if let Err(err) =
+                            files::persist_new(&cert_path, leaf.certificate_pem().as_bytes())
+                        {
+                            if !matches!(
+                                &err,
+                                TlsError::Io { source, .. }
+                                    if source.kind() == io::ErrorKind::AlreadyExists
+                            ) {
+                                let _ = std::fs::remove_file(&key_path);
+                            }
+                            return Err(err);
+                        }
+                        Ok(leaf)
+                    }
+                    Err(TlsError::Io { source, .. })
+                        if source.kind() == io::ErrorKind::AlreadyExists =>
+                    {
+                        Self::from_split_pem(
+                            &files::read(&cert_path, false)?,
+                            &files::read(&key_path, true)?,
+                            now,
+                        )
+                    }
+                    Err(err) => Err(err),
+                }
+            }
+            (Ok(_), Err(err)) | (Err(err), Ok(_)) => Err(err),
+            (Err(cert_err), Err(key_err)) => {
+                if !files::is_missing(&cert_err) {
+                    Err(cert_err)
+                } else {
+                    Err(key_err)
+                }
+            }
+        }
+    }
+
     /// Generates an in-memory self-signed ECDSA server leaf with RFC 5280
     /// extensions for loopback and optional caller-supplied DNS/IP SANs.
     pub fn generate(extra_sans: &[&str], now: SystemTime) -> Result<Self, TlsError> {
@@ -231,6 +301,15 @@ impl SelfSignedLeaf {
     fn from_bundle(bundle: &[u8], now: SystemTime) -> Result<Self, TlsError> {
         let identity =
             Identity::from_pem(bundle, bundle).map_err(|_| TlsError::InvalidCertificate)?;
+        Self::from_identity(identity, checked_now(now)?)
+    }
+
+    fn from_split_pem(
+        cert_bytes: &[u8],
+        key_bytes: &[u8],
+        now: SystemTime,
+    ) -> Result<Self, TlsError> {
+        let identity = Identity::from_pem(cert_bytes, key_bytes)?;
         Self::from_identity(identity, checked_now(now)?)
     }
 
