@@ -148,7 +148,15 @@ impl Store {
         T: Send + 'static,
         E: Send + 'static,
     {
-        self.enqueue_write(move |db| run_write(db, op)).await
+        let readers = Arc::clone(&self.inner.readers);
+        self.enqueue_write(move |db| {
+            let outcome = run_write(db, op)?;
+            if outcome.is_ok() {
+                readers.advance_generation();
+            }
+            Ok(outcome)
+        })
+        .await
     }
 
     /// Runs `op` in the next write transaction and, if and only if SQLite
@@ -197,6 +205,89 @@ impl Store {
             }
             Err(error) => Ok(Err(error)),
         }
+    }
+
+    /// Runs `op` in the next write transaction and, if and only if SQLite
+    /// commits the transaction, schedules `after_readers_drain` to run **off
+    /// the writer thread** once every pooled WAL reader transaction that began
+    /// before this commit has finished.
+    ///
+    /// Returns `Ok(Ok(value))` immediately after commit and scheduling, without
+    /// waiting for pre-commit readers to finish or blocking new reads or writes.
+    /// Readers started after this commit observe the new commit generation and
+    /// never hold back `after_readers_drain`.
+    ///
+    /// Panics inside `after_readers_drain` are caught and ignored so the reader
+    /// pool and drain tracking are never poisoned. Pending deferred hooks are
+    /// drained by [`Self::drain_deferred`], [`Self::reopen_readers`], and
+    /// [`Self::close`].
+    ///
+    /// If `op` returns `Err(_)` or `commit()` fails, `after_readers_drain` is
+    /// not invoked.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] when the store is closed, `op` panics, or SQLite
+    /// fails to begin or commit.
+    pub async fn write_then_deferred<T, P, E, F, H>(
+        &self,
+        op: F,
+        after_readers_drain: H,
+    ) -> Result<Result<T, E>, StoreError>
+    where
+        F: FnOnce(&Transaction<'_>) -> Result<PostCommit<T, P>, E> + Send + 'static,
+        H: FnOnce(P) + Send + 'static,
+        T: Send + 'static,
+        P: Send + 'static,
+        E: Send + 'static,
+    {
+        let readers = Arc::clone(&self.inner.readers);
+        let outcome = self
+            .enqueue_write(move |db| match run_write(db, op)? {
+                Ok(PostCommit {
+                    value,
+                    after_commit: payload,
+                }) => {
+                    let (generation, guard) = readers.advance_generation_and_track_post_commit();
+                    Ok(Ok((value, payload, generation, guard)))
+                }
+                Err(error) => Ok(Err(error)),
+            })
+            .await?;
+        match outcome {
+            Ok((value, payload, generation, guard)) => {
+                if !self.inner.readers.has_readers_below(generation) {
+                    drop(self.inner.spawner.spawn_blocking(move || {
+                        let _guard = guard;
+                        let _ = catch_unwind(AssertUnwindSafe(|| after_readers_drain(payload)));
+                    }));
+                } else {
+                    let readers = Arc::clone(&self.inner.readers);
+                    let spawner = self.inner.spawner.clone();
+                    drop(self.inner.spawner.spawn(async move {
+                        readers.wait_for_readers_below(generation).await;
+                        drop(spawner.spawn_blocking(move || {
+                            let _guard = guard;
+                            let _ = catch_unwind(AssertUnwindSafe(|| after_readers_drain(payload)));
+                        }));
+                    }));
+                }
+                Ok(Ok(value))
+            }
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    /// Waits until all currently pending post-commit and deferred hooks
+    /// scheduled by [`Self::write_then`] and [`Self::write_then_deferred`] have
+    /// completed, without pausing or closing the store.
+    pub async fn drain_deferred(&self) {
+        self.inner.readers.drain_post_commit().await;
+    }
+
+    /// The monotonic commit generation incremented on each committed write.
+    pub fn commit_generation(&self) -> u64 {
+        self.inner.readers.commit_generation()
     }
 
     /// Runs `op` directly on the writer connection outside a transaction,
@@ -402,6 +493,7 @@ impl Store {
                 .then_some(())
                 .ok_or(StoreError::Panicked)?;
         }
+        inner.readers.drain_post_commit().await;
         drop(lock(&inner.lock).take());
         Ok(())
     }

@@ -11,8 +11,8 @@ use std::{
 };
 
 use azuniverse_tls::{
-    CA_BUNDLE_NAME, GenerateMode, Identity, LocalCa, SELF_SIGNED_BUNDLE_NAME, SelectionPolicy,
-    SelfSignedLeaf, Settings, TlsError, TlsOptions,
+    CA_BUNDLE_NAME, FileLoadPolicy, GenerateMode, Identity, LoadOptions, LocalCa,
+    SELF_SIGNED_BUNDLE_NAME, SelectionPolicy, SelfSignedLeaf, Settings, TlsError, TlsOptions,
 };
 use rustls::{
     ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
@@ -779,4 +779,216 @@ fn python_313_strict_x509_handshake_accepts_generated_ca_leaf_and_self_signed_le
         self_signed.server_config().unwrap(),
         self_signed.certificate_pem(),
     );
+}
+
+fn assert_unsafe<T>(result: Result<T, TlsError>) {
+    assert!(matches!(result, Err(TlsError::UnsafePath)));
+}
+
+fn make_dir_link(target: &std::path::Path, link: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_dir(target, link).is_ok()
+            || Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(target)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, link);
+        false
+    }
+}
+
+#[test]
+fn file_load_policy_strict_vs_allow_links_and_parent_components() {
+    let (temp, root) = directory();
+    let (real, sibling) = (root.join("real"), root.join("sibling"));
+    fs::create_dir(&real).unwrap();
+    fs::create_dir(&sibling).unwrap();
+
+    let ca = LocalCa::load_or_create(&real, now()).unwrap();
+    let leaf = ca.issue_server(&[], now()).unwrap();
+    let (cert_real, key_real, pfx_real) = (
+        real.join("server.pem"),
+        real.join("server.key"),
+        real.join("server.pfx"),
+    );
+    fs::write(&cert_real, leaf.certificate_pem()).unwrap();
+    fs::write(&key_real, leaf.private_key_pem().as_bytes()).unwrap();
+    fs::write(&pfx_real, leaf.export_pfx("pw").unwrap().as_slice()).unwrap();
+
+    let ok = |cfg: ServerConfig| {
+        handshake(
+            cfg,
+            ca.certificate_pem(),
+            "localhost",
+            &rustls::version::TLS13,
+        )
+        .unwrap()
+    };
+    let ok_id = |res: Result<Identity, TlsError>| ok(res.unwrap().server_config().unwrap());
+    let via_parent = |f: &str| temp.path().join("sibling").join("..").join("real").join(f);
+    let (c_rel, k_rel, p_rel) = (
+        via_parent("server.pem"),
+        via_parent("server.key"),
+        via_parent("server.pfx"),
+    );
+
+    let strict = LoadOptions::default();
+    assert_eq!(strict.file_policy, FileLoadPolicy::Strict);
+    let allow = LoadOptions {
+        selection: SelectionPolicy::StrictSingle,
+        file_policy: FileLoadPolicy::AllowLinksAndParentComponents,
+    };
+
+    let mut cases = vec![(c_rel.clone(), k_rel.clone(), p_rel.clone())];
+    let linked_dir = root.join("mounted");
+    if make_dir_link(&real, &linked_dir) {
+        cases.push((
+            linked_dir.join("server.pem"),
+            linked_dir.join("server.key"),
+            linked_dir.join("server.pfx"),
+        ));
+        assert_unsafe(Identity::load_pem_with_options(
+            &linked_dir,
+            &key_real,
+            allow,
+        ));
+    }
+    for (c, k, p) in cases {
+        assert_unsafe(Identity::load_pem(&c, &k));
+        assert_unsafe(Identity::load_pfx(&p, "pw"));
+        ok_id(Identity::load_pem_with_options(&c, &k, allow));
+        ok_id(Identity::load_pfx_with_options(&p, "pw", allow));
+    }
+
+    let pem_cfg = Settings::Pem {
+        cert: c_rel,
+        key: k_rel,
+    };
+    assert_unsafe(pem_cfg.build_with_options(&real, &[], now(), GenerateMode::LocalCa, strict));
+    for cfg in [
+        pem_cfg,
+        Settings::Pfx {
+            path: p_rel,
+            password: "pw".to_owned().into(),
+        },
+    ] {
+        ok(cfg
+            .build_with_options(&real, &[], now(), GenerateMode::LocalCa, allow)
+            .unwrap()
+            .config);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let (cl, kl) = (sibling.join("c.pem"), sibling.join("k.key"));
+        symlink(&cert_real, &cl).unwrap();
+        symlink(&key_real, &kl).unwrap();
+        assert_unsafe(Identity::load_pem(&cl, &kl));
+        ok_id(Identity::load_pem_with_options(&cl, &kl, allow));
+    }
+}
+
+#[test]
+fn self_signed_leaf_load_or_create_split_persists_validates_and_rejects_unsafe_inputs() {
+    let (_temp, dir) = directory();
+    let sans = ["*.blob.localhost", "*.queue.localhost", "*.dfs.localhost"];
+    let split = |d: &std::path::Path, c: &str, k: &str, t: SystemTime| {
+        SelfSignedLeaf::load_or_create_split(d, c, k, &sans, t)
+    };
+    let created = split(&dir, "azuifer-dev.crt", "azuifer-dev.key", now()).unwrap();
+    let (cert_path, key_path) = (dir.join("azuifer-dev.crt"), dir.join("azuifer-dev.key"));
+    assert!(
+        cert_path.is_file() && key_path.is_file() && !dir.join(SELF_SIGNED_BUNDLE_NAME).exists()
+    );
+    let (cert_disk, key_disk) = (
+        fs::read_to_string(&cert_path).unwrap(),
+        fs::read_to_string(&key_path).unwrap(),
+    );
+    assert!(cert_disk.contains("BEGIN CERTIFICATE") && !cert_disk.contains("PRIVATE KEY"));
+    assert!(key_disk.contains("BEGIN PRIVATE KEY") && !key_disk.contains("CERTIFICATE"));
+
+    // RFC 5280 strict extensions + reload persistence + TLS 1.3 handshakes.
+    let (rem, x509) =
+        parse_x509_certificate(created.identity().certificates()[0].as_ref()).unwrap();
+    let bc = x509.basic_constraints().unwrap().unwrap();
+    let ku = x509.key_usage().unwrap().unwrap();
+    let eku = x509.extended_key_usage().unwrap().unwrap();
+    assert!(
+        rem.is_empty()
+            && bc.critical
+            && !bc.value.ca
+            && ku.critical
+            && ku.value.digital_signature()
+            && eku.value.server_auth
+    );
+    assert_eq!(subject_key_id(&x509), authority_key_id(&x509));
+
+    let reloaded = split(&dir, "azuifer-dev.crt", "azuifer-dev.key", now()).unwrap();
+    assert_eq!(reloaded.certificate_pem(), created.certificate_pem());
+    assert_eq!(fs::read_to_string(&cert_path).unwrap(), cert_disk);
+    assert_eq!(fs::read_to_string(&key_path).unwrap(), key_disk);
+    for host in ["localhost", "127.0.0.1", "::1", "acct.blob.localhost"] {
+        handshake(
+            reloaded.server_config().unwrap(),
+            reloaded.certificate_pem(),
+            host,
+            &rustls::version::TLS13,
+        )
+        .unwrap();
+    }
+
+    // Unsafe/duplicate filenames and expired cert refusal.
+    for bad in ["", "..", "sub/a.crt", "sub\\a.crt"] {
+        assert_unsafe(split(&dir, bad, "ok.key", now()));
+        assert_unsafe(split(&dir, "ok.crt", bad, now()));
+    }
+    assert_unsafe(split(&dir, "same.pem", "same.pem", now()));
+    let expired = now() + Duration::from_secs(4000 * 86_400);
+    assert!(matches!(
+        split(&dir, "azuifer-dev.crt", "azuifer-dev.key", expired),
+        Err(TlsError::InvalidTime)
+    ));
+
+    // Corrupted, mismatched, and partial files are refused without overwriting.
+    let sub = dir.join("invalid");
+    fs::create_dir(&sub).unwrap();
+    let (sc, sk) = (sub.join("s.crt"), sub.join("s.key"));
+    let other = SelfSignedLeaf::generate(&[], now()).unwrap();
+    let try_sub = || split(&sub, "s.crt", "s.key", now());
+    fs::write(&sc, created.certificate_pem()).unwrap();
+    fs::write(&sk, other.identity().private_key_pem().as_bytes()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            fs::metadata(&key_path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::set_permissions(&sk, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert!(matches!(try_sub(), Err(TlsError::UnusableIdentity)));
+    fs::write(&sc, b"bad cert").unwrap();
+    assert!(matches!(try_sub(), Err(TlsError::InvalidCertificate)));
+    assert_eq!(fs::read(&sc).unwrap(), b"bad cert");
+    fs::write(&sc, cert_disk.as_bytes()).unwrap();
+    fs::write(&sk, b"bad key").unwrap();
+    assert!(matches!(try_sub(), Err(TlsError::InvalidPrivateKey)));
+    assert_eq!(fs::read(&sk).unwrap(), b"bad key");
+    fs::remove_file(&sk).unwrap();
+    assert!(
+        matches!(try_sub(), Err(TlsError::Io { source, .. }) if source.kind() == ErrorKind::NotFound)
+    );
+    assert!(!sk.exists());
 }

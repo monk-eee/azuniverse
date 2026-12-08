@@ -22,8 +22,10 @@
 //!   and writes through `sqlite3_blob_open` without buffering whole payloads.
 //! - **[`Store`]**: spawner-agnostic writer thread and pooled `query_only`
 //!   readers driven by Microsoft Oxidizer's [`anyspawn::Spawner`] (`arty` or
-//!   Tokio), with [`Store::write_then`] / [`PostCommit`] for off-writer
-//!   post-commit work and [`Store::reopen_readers`] for checkpoint restores.
+//!   Tokio), with [`Store::write_then`] / [`Store::write_then_deferred`] /
+//!   [`PostCommit`] for off-writer and reader-generation-deferred post-commit
+//!   work, [`Store::drain_deferred`] for awaiting pending deferred hooks, and
+//!   [`Store::reopen_readers`] for checkpoint restores.
 //!
 //! On disk the database uses WAL, so readers never block the writer.
 //! [`Location::Memory`] uses a uniquely named shared-cache in-memory database
