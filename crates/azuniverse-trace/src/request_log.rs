@@ -93,7 +93,7 @@ impl RequestLog {
             return Ok(None);
         }
         let text = |value| self.redactor.redact(value, false, MAX_TEXT);
-        let mut entry = Entry {
+        let entry = Entry {
             sequence: 0,
             timestamp: timestamp(time)?,
             request_id: text(seen.request_id),
@@ -107,6 +107,40 @@ impl RequestLog {
             error_code: (!seen.error_code.is_empty()).then(|| text(seen.error_code)),
             duration_ms: seen.elapsed.as_secs_f64() * 1000.0,
         };
+        self.push(entry).map(Some)
+    }
+
+    /// Appends a request whose text fields have already been redacted by the caller.
+    ///
+    /// Text fields are still clipped to [`MAX_TEXT`] characters (appending `...` when truncated)
+    /// without re-running the log's [`Redactor`]. Use [`Self::record`] whenever any field may
+    /// still contain unredacted credentials.
+    pub fn record_redacted(
+        &self,
+        seen: &Seen<'_>,
+        time: SystemTime,
+    ) -> Result<Option<u64>, RequestLogError> {
+        if self.capacity == 0 {
+            return Ok(None);
+        }
+        let entry = Entry {
+            sequence: 0,
+            timestamp: timestamp(time)?,
+            request_id: clip(seen.request_id),
+            client_request_id: clip(seen.client_request_id),
+            service: clip(seen.service),
+            operation: clip(seen.operation),
+            method: clip(seen.method),
+            path: clip(seen.path),
+            query: clip(seen.query),
+            status: seen.status,
+            error_code: (!seen.error_code.is_empty()).then(|| clip(seen.error_code)),
+            duration_ms: seen.elapsed.as_secs_f64() * 1000.0,
+        };
+        self.push(entry).map(Some)
+    }
+
+    fn push(&self, mut entry: Entry) -> Result<u64, RequestLogError> {
         let mut inner = self.inner.lock().map_err(|_| RequestLogError::Poisoned)?;
         let sequence = inner
             .recorded
@@ -118,7 +152,7 @@ impl RequestLog {
         }
         inner.entries.push_back(entry);
         inner.recorded = sequence;
-        Ok(Some(sequence))
+        Ok(sequence)
     }
 
     /// Returns matching entries newest first. All text comparisons use the stored redacted view.
@@ -214,10 +248,10 @@ impl FromStr for StatusMatch {
 /// Errors returned when parsing a raw request-log query string.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FilterQueryError {
-    InvalidUtf8,
+    InvalidUtf8(String),
     DuplicateParameter(String),
     UnknownParameter(String),
-    InvalidService(String),
+    InvalidService { value: String, allowed: Vec<String> },
     InvalidStatus(String),
     InvalidLimit { value: String, max: usize },
 }
@@ -225,7 +259,9 @@ pub enum FilterQueryError {
 impl fmt::Display for FilterQueryError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidUtf8 => out.write_str("query parameter must be valid UTF-8"),
+            Self::InvalidUtf8(value) => {
+                write!(out, "query parameter `{value}` must be valid UTF-8")
+            }
             Self::DuplicateParameter(name) => {
                 write!(out, "query parameter `{name}` was given twice")
             }
@@ -233,7 +269,17 @@ impl fmt::Display for FilterQueryError {
                 out,
                 "unknown query parameter `{name}`; expected service, status or limit"
             ),
-            Self::InvalidService(name) => write!(out, "unknown or empty service `{name}`"),
+            Self::InvalidService { value, allowed } => {
+                if allowed.is_empty() {
+                    write!(out, "unknown service `{value}`")
+                } else {
+                    write!(
+                        out,
+                        "unknown service `{value}`; expected one of {}",
+                        allowed.join(", ")
+                    )
+                }
+            }
             Self::InvalidStatus(token) => write!(
                 out,
                 "invalid status `{token}`; expected a code such as 404 or a class 1xx to 5xx"
@@ -315,7 +361,8 @@ impl Filter<'static> {
 }
 
 impl Filter<'_> {
-    fn accepts(&self, entry: &Entry) -> bool {
+    /// Returns whether `entry` satisfies all predicates in this filter.
+    pub fn accepts(&self, entry: &Entry) -> bool {
         self.service
             .is_none_or(|value| entry.service.eq_ignore_ascii_case(value))
             && (self.services.is_empty()
@@ -345,19 +392,30 @@ fn parse_services(
     value: &str,
     allowed_services: Option<&[&str]>,
 ) -> Result<Vec<String>, FilterQueryError> {
+    let allowed_list = || {
+        allowed_services
+            .map(|list| list.iter().map(|&service| service.to_owned()).collect())
+            .unwrap_or_default()
+    };
     value
         .split(',')
         .map(|token| {
             let name = token.trim();
             if name.is_empty() {
-                return Err(FilterQueryError::InvalidService(String::new()));
+                return Err(FilterQueryError::InvalidService {
+                    value: String::new(),
+                    allowed: allowed_list(),
+                });
             }
             match allowed_services {
                 Some(allowed) => allowed
                     .iter()
                     .find(|service| service.eq_ignore_ascii_case(name))
                     .map(|service| (*service).to_owned())
-                    .ok_or_else(|| FilterQueryError::InvalidService(name.to_owned())),
+                    .ok_or_else(|| FilterQueryError::InvalidService {
+                        value: name.to_owned(),
+                        allowed: allowed_list(),
+                    }),
                 None => Ok(name.to_owned()),
             }
         })
@@ -394,7 +452,14 @@ fn percent_decode_utf8(input: &str) -> Result<String, FilterQueryError> {
             i += 1;
         }
     }
-    String::from_utf8(decoded).map_err(|_| FilterQueryError::InvalidUtf8)
+    String::from_utf8(decoded).map_err(|_| FilterQueryError::InvalidUtf8(input.to_owned()))
+}
+
+fn clip(text: &str) -> String {
+    match text.char_indices().nth(MAX_TEXT) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_owned(),
+    }
 }
 
 fn hex_nibble(byte: u8) -> Option<u8> {
