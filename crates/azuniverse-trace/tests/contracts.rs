@@ -70,6 +70,37 @@ fn masks_builtin_and_extra_names_without_redacting_longer_names() {
         redactor.query("token=some synthetic text&note=public"),
         "token=REDACTED&note=public"
     );
+
+    // Percent-prefixed sensitive names must not be suppressed by the name boundary check,
+    // while percent-encoded name bytes remain recognized.
+    for input in [
+        "%token=SECRET",
+        "%access_token:SECRET",
+        "%sig=SECRET",
+        "%73ig=SECRET",
+        "pop%72eceipt=SECRET",
+        "foo%token=SECRET",
+    ] {
+        let masked_text = redactor.text(input);
+        assert!(
+            !masked_text.contains("SECRET"),
+            "text({input:?}) -> {masked_text:?}"
+        );
+        assert!(
+            masked_text.ends_with("REDACTED"),
+            "text({input:?}) -> {masked_text:?}"
+        );
+        let masked_query = redactor.query(input);
+        assert!(
+            !masked_query.contains("SECRET"),
+            "query({input:?}) -> {masked_query:?}"
+        );
+        assert!(
+            masked_query.ends_with("REDACTED"),
+            "query({input:?}) -> {masked_query:?}"
+        );
+    }
+    assert_eq!(redactor.text("x%73ig=public"), "x%73ig=public");
 }
 
 #[test]
@@ -120,7 +151,7 @@ fn scheme_credentials_do_not_stop_early_at_xml_or_query_delimiters() {
 
 #[test]
 fn chained_schemes_and_combinatorial_matrix_never_expose_credentials() {
-    let redactor = Redactor::new([&b"0123456789abcdef+/="[..]]);
+    let redactor = Redactor::new([&b"0123456789abcdef+/="[..]]).masking(["cachebust"]);
     for (input, expected) in [
         ("bearer\tSharedKey SECRET", "bearer\tREDACTED"),
         ("SharedKey Bearer SECRET", "SharedKey REDACTED"),
@@ -133,10 +164,47 @@ fn chained_schemes_and_combinatorial_matrix_never_expose_credentials() {
         ("bearer\tsig: SECRET rest", "bearer\tREDACTED rest"),
         ("sig=bearer\tSharedKey SECRET", "sig=REDACTED"),
         ("token=SharedKey Bearer <SECRET>", "token=REDACTED"),
+        ("accountkey= :-SharedKeyLite SECRET", "accountkey= REDACTED"),
+        ("sig\t=cachebust:\tSECRET", "sig\t=REDACTED"),
+        ("pop%72eceipt=%bearer SECRET", "pop%72eceipt=REDACTED"),
+        ("Bearer foo:sig: SECRET", "Bearer REDACTED"),
+        ("SharedKey <token: SECRET", "SharedKey REDACTED"),
+        ("bearer\tsig: <SECRET>", "bearer\tREDACTED"),
+        (
+            "accountkey= :-SharedKeyLite foo:token: bar-Bearer SECRET rest",
+            "accountkey= REDACTED rest",
+        ),
+        (
+            r#"{"token": "my bearer ", "note": "public"}"#,
+            r#"{"token": "REDACTED", "note": "public"}"#,
+        ),
     ] {
         let actual = redactor.text(input);
         assert_eq!(actual, expected, "{input}");
         assert!(!actual.contains("SECRET"), "{input} -> {actual}");
+        assert_eq!(redactor.text(&actual), actual, "idempotence: {input}");
+    }
+
+    for input in [
+        "accountkey= :-SharedKeyLite SECRET",
+        "sig\t=cachebust:\tSECRET",
+        "pop%72eceipt=%bearer SECRET",
+        "sig=foo bearer &SECRET",
+        "sig=foo bearer &SECRET rest&next=1",
+        "sig=foo bearer a&SECRET",
+        "Bearer a&sig=foo bar&x=1",
+    ] {
+        let actual = redactor.query(input);
+        assert!(!actual.contains("SECRET"), "query({input:?}) -> {actual:?}");
+        assert!(
+            !actual.contains("foo bar"),
+            "query({input:?}) -> {actual:?}"
+        );
+        assert_eq!(
+            redactor.query(&actual),
+            actual,
+            "query idempotence: {input}"
+        );
     }
 
     // Long chains must stay iterative and never leak the trailing credential.
@@ -580,24 +648,42 @@ fn query_parser_supports_multi_service_and_status_classes_with_strict_validation
     assert_eq!(Filter::parse_query(None, 10, None).unwrap().limit, 10);
 
     // Strict rejection of invalid, unknown, malformed, or repeated query parameters.
+    let err = Filter::parse_query(Some("service=bogus"), 10, Some(&allowed)).unwrap_err();
     assert_eq!(
-        Filter::parse_query(Some("service=bogus"), 10, Some(&allowed)),
-        Err(FilterQueryError::InvalidService("bogus".into()))
+        err,
+        FilterQueryError::InvalidService {
+            value: "bogus".into(),
+            allowed: vec!["alpha".into(), "beta".into(), "gamma".into()],
+        }
     );
     assert_eq!(
-        Filter::parse_query(Some("service="), 10, None),
-        Err(FilterQueryError::InvalidService(String::new()))
+        err.to_string(),
+        "unknown service `bogus`; expected one of alpha, beta, gamma"
     );
+    let err = Filter::parse_query(Some("service="), 10, None).unwrap_err();
+    assert_eq!(
+        err,
+        FilterQueryError::InvalidService {
+            value: String::new(),
+            allowed: Vec::new(),
+        }
+    );
+    assert_eq!(err.to_string(), "unknown service ``");
     assert_eq!(
         Filter::parse_query(Some("service=alpha,"), 10, Some(&allowed)),
-        Err(FilterQueryError::InvalidService(String::new()))
+        Err(FilterQueryError::InvalidService {
+            value: String::new(),
+            allowed: vec!["alpha".into(), "beta".into(), "gamma".into()],
+        })
     );
     for bad_status in ["6xx", "0xx", "99", "0404", "600", "2x", ""] {
+        let err = Filter::parse_query(Some(&format!("status={bad_status}")), 10, None).unwrap_err();
         assert_eq!(
-            Filter::parse_query(Some(&format!("status={bad_status}")), 10, None),
-            Err(FilterQueryError::InvalidStatus(bad_status.into())),
+            err,
+            FilterQueryError::InvalidStatus(bad_status.into()),
             "{bad_status}"
         );
+        assert!(err.to_string().contains("1xx to 5xx"), "{err}");
     }
     for bad_limit in ["0", "11", "x", ""] {
         assert_eq!(
@@ -621,10 +707,56 @@ fn query_parser_supports_multi_service_and_status_classes_with_strict_validation
         Filter::parse_query(Some("since=1"), 10, None),
         Err(FilterQueryError::UnknownParameter("since".into()))
     );
-    assert_eq!(
-        Filter::parse_query(Some("limit=%FF"), 10, None),
-        Err(FilterQueryError::InvalidUtf8)
-    );
+    let err = Filter::parse_query(Some("limit=%FF"), 10, None).unwrap_err();
+    assert_eq!(err, FilterQueryError::InvalidUtf8("%FF".into()));
+    assert_eq!(err.to_string(), "query parameter `%FF` must be valid UTF-8");
+    let err = Filter::parse_query(Some("%FE=1"), 10, None).unwrap_err();
+    assert_eq!(err, FilterQueryError::InvalidUtf8("%FE".into()));
+    assert_eq!(err.to_string(), "query parameter `%FE` must be valid UTF-8");
+}
+
+#[test]
+fn record_redacted_preserves_pre_redacted_text_and_filter_accepts_is_public() {
+    let disabled = RequestLog::new(0, Redactor::default()).unwrap();
+    assert_eq!(disabled.record_redacted(&seen(), UNIX_EPOCH), Ok(None));
+
+    let log = RequestLog::new(2, Redactor::default()).unwrap();
+    let long_path = format!("/{}", "\u{e9}".repeat(MAX_TEXT + 4));
+    let pre_redacted = Seen {
+        service: "blob",
+        operation: "GetBlob",
+        method: "GET",
+        path: &long_path,
+        query: "key=REDACTED  acctBearer\t",
+        request_id: "req-1",
+        client_request_id: "client-1",
+        status: 404,
+        error_code: "BlobNotFound",
+        elapsed: Duration::from_millis(3),
+    };
+    assert_eq!(log.record_redacted(&pre_redacted, UNIX_EPOCH), Ok(Some(1)));
+    let report = log.read(&Filter::default()).unwrap();
+    let entry = &report.requests[0];
+    assert_eq!(entry.query, "key=REDACTED  acctBearer\t");
+    assert_eq!(entry.path.chars().count(), MAX_TEXT + 3);
+    assert!(entry.path.ends_with("..."));
+    assert_eq!(entry.error_code.as_deref(), Some("BlobNotFound"));
+
+    // Public Filter::accepts can evaluate entries directly.
+    let matching = Filter {
+        services: vec!["BLOB".into()],
+        statuses: vec![StatusMatch::Class(4)],
+        path_prefix: Some("/"),
+        request_id: Some("req-1"),
+        after_sequence: Some(0),
+        ..Filter::default()
+    };
+    assert!(matching.accepts(entry));
+    let non_matching = Filter {
+        statuses: vec![StatusMatch::Class(5)],
+        ..matching
+    };
+    assert!(!non_matching.accepts(entry));
 }
 
 #[test]

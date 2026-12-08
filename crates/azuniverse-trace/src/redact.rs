@@ -189,39 +189,83 @@ impl Redactor {
             })
     }
 
-    fn scheme_credential(&self, bytes: &[u8], start: usize) -> Option<Range<usize>> {
-        let credential = match_scheme_prefix(bytes, start)?;
-        let mut pos = credential;
-        loop {
-            if let Some(next) = match_scheme_prefix(bytes, pos) {
-                pos = next;
-                continue;
+    fn extend_chained_end(
+        &self,
+        bytes: &[u8],
+        mut scan: usize,
+        mut end: usize,
+        query: bool,
+        kind: SpanKind,
+    ) -> usize {
+        while scan < end && end < bytes.len() {
+            if (scan == 0 || !bytes[scan - 1].is_ascii_alphanumeric())
+                && let Some(cred) = match_scheme_prefix(bytes, scan)
+            {
+                let nested_end = if cred >= end {
+                    if let Some(b'"' | b'\'') = bytes.get(cred) {
+                        (quoted_end(bytes, cred) + 1).min(bytes.len())
+                    } else {
+                        scheme_credential_end(bytes, cred)
+                    }
+                } else if matches!(bytes[end], b'&' | b'<' | b'>')
+                    && !bytes[cred..end]
+                        .iter()
+                        .any(|b| b.is_ascii_whitespace() || matches!(b, b'"' | b'\''))
+                {
+                    scheme_credential_end(bytes, end)
+                } else {
+                    end
+                };
+                if nested_end > end {
+                    end = kind.align_end(bytes, nested_end);
+                }
             }
-            if let Some((next, _)) = self.match_assignment_prefix(bytes, pos) {
-                pos = next;
-                continue;
+            if (scan == 0 || !is_name_byte(bytes[scan - 1]))
+                && let Some((val_start, separator)) = self.match_assignment_prefix(bytes, scan)
+            {
+                let query_pair = query && (scan == 0 || bytes[scan - 1] == b'&');
+                let nested_end = if val_start >= end {
+                    if query_pair && separator == b'=' {
+                        val_start
+                            + bytes[val_start..]
+                                .iter()
+                                .take_while(|&&b| b != b'&')
+                                .count()
+                    } else if let Some(b'"' | b'\'') = bytes.get(val_start) {
+                        (quoted_end(bytes, val_start) + 1).min(bytes.len())
+                    } else {
+                        value_end(bytes, val_start)
+                    }
+                } else if query_pair && separator == b'=' && !bytes[val_start..end].contains(&b'&')
+                {
+                    end + bytes[end..].iter().take_while(|&&b| b != b'&').count()
+                } else {
+                    end
+                };
+                if nested_end > end {
+                    end = kind.align_end(bytes, nested_end);
+                }
             }
-            break;
+            scan += 1;
         }
-        if pos == credential
-            && let Some(b'"' | b'\'') = bytes.get(pos)
-        {
-            return Some(pos + 1..quoted_end(bytes, pos));
-        }
-        let end = if let Some(b'"' | b'\'') = bytes.get(pos) {
-            let close = quoted_end(bytes, pos);
-            (close + 1).min(bytes.len())
-        } else {
-            scheme_credential_end(bytes, pos)
-        };
-        Some(credential..end)
+        end
     }
 
     fn field(&self, bytes: &[u8], index: usize, query: bool) -> Option<Range<usize>> {
         if (index == 0 || !bytes[index - 1].is_ascii_alphanumeric())
-            && let Some(span) = self.scheme_credential(bytes, index)
+            && let Some(credential) = match_scheme_prefix(bytes, index)
         {
-            return Some(span);
+            if let Some(b'"' | b'\'') = bytes.get(credential) {
+                return Some(credential + 1..quoted_end(bytes, credential));
+            }
+            let end = self.extend_chained_end(
+                bytes,
+                credential,
+                scheme_credential_end(bytes, credential),
+                query,
+                SpanKind::Scheme,
+            );
+            return Some(credential..end);
         }
         if index != 0 && is_name_byte(bytes[index - 1]) {
             return None;
@@ -230,15 +274,38 @@ impl Redactor {
         let query_pair = query && (index == 0 || bytes[index - 1] == b'&');
         if query_pair && separator == b'=' {
             let len = bytes[start..].iter().take_while(|&&b| b != b'&').count();
-            return Some(start..start + len);
+            let end =
+                self.extend_chained_end(bytes, start, start + len, query, SpanKind::QueryPair);
+            return Some(start..end);
         }
         if let Some(b'"' | b'\'') = bytes.get(start) {
             return Some(start + 1..quoted_end(bytes, start));
         }
-        let end = self
-            .scheme_credential(bytes, start)
-            .map_or_else(|| value_end(bytes, start), |span| span.end);
+        let end = self.extend_chained_end(
+            bytes,
+            start,
+            value_end(bytes, start),
+            query,
+            SpanKind::Assignment,
+        );
         Some(start..end)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SpanKind {
+    Scheme,
+    QueryPair,
+    Assignment,
+}
+
+impl SpanKind {
+    fn align_end(self, bytes: &[u8], pos: usize) -> usize {
+        match self {
+            Self::Scheme => scheme_credential_end(bytes, pos),
+            Self::QueryPair => pos + bytes[pos..].iter().take_while(|&&b| b != b'&').count(),
+            Self::Assignment => value_end(bytes, pos),
+        }
     }
 }
 
@@ -295,7 +362,7 @@ fn percent_byte(input: &[u8]) -> Option<u8> {
 }
 
 fn is_name_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'%')
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
 }
 
 fn name_end(bytes: &[u8], mut index: usize, name: &str) -> Option<usize> {
