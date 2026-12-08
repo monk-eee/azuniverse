@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::io::Read as _;
 
 use azuniverse_testkit::{
-    Cassette, CassetteError, Exchange, MAX_CASSETTE_BYTES, PROJECTED_SCHEMA_VERSION,
+    Cassette, CassetteError, Exchange, MAX_CASSETTE_BYTES, PROJECTED_SCHEMA_VERSIONS,
     ProjectedCassette, RecordedRequest, RecordedResponse, RecordingSource, Sanitizer, Scope,
     Timing,
 };
@@ -50,7 +50,7 @@ fn fuzz_cassette_and_sanitizer() {
             };
             let _ = Cassette::from_json(input);
             if let Ok(projected) = ProjectedCassette::<Value>::from_json(input) {
-                assert_eq!(projected.schema_version, PROJECTED_SCHEMA_VERSION);
+                assert!(PROJECTED_SCHEMA_VERSIONS.contains(&projected.schema_version));
             }
 
             // Inputs strictly exceeding MAX_CASSETTE_BYTES must always be rejected.
@@ -78,6 +78,8 @@ fn fuzz_cassette_and_sanitizer() {
             let sktid_val = "SKTID_SECRET_55667788";
             let copy_auth_val = "COPY_AUTH_SECRET_99aabbcc";
             let double_sig_val = "DOUBLE_SIG_SECRET_ddeeff00";
+            let bare_guid_val = "72f988bf-86f1-41af-91ab-2d7cd011db47";
+            let zoned_host_val = "prodacct.z12.blob.storage.azure.net";
 
             let mut req_headers = BTreeMap::new();
             req_headers.insert(
@@ -91,6 +93,14 @@ fn fuzz_cassette_and_sanitizer() {
             req_headers.insert(
                 "x-fuzz-sktid".to_owned(),
                 format!("{snippet}&sktid={sktid_val}"),
+            );
+            req_headers.insert(
+                "x-fuzz-guid".to_owned(),
+                format!("{snippet} https://login.microsoftonline.com/{bare_guid_val}/oauth2/token"),
+            );
+            req_headers.insert(
+                "x-fuzz-zoned".to_owned(),
+                format!("https://{zoned_host_val}/c/b?q={snippet}"),
             );
 
             let cassette = Cassette {
@@ -122,7 +132,14 @@ fn fuzz_cassette_and_sanitizer() {
                 panic!("sanitized JSON must be valid UTF-8");
             };
 
-            for secret in [skoid_val, sktid_val, copy_auth_val, double_sig_val] {
+            for secret in [
+                skoid_val,
+                sktid_val,
+                copy_auth_val,
+                double_sig_val,
+                bare_guid_val,
+                zoned_host_val,
+            ] {
                 assert!(
                     !encoded_str.contains(secret),
                     "Sanitizer leaked secret {secret} in {encoded_str}"
@@ -135,6 +152,12 @@ fn fuzz_cassette_and_sanitizer() {
                 json!({ "note": format!("{snippet} sktid={sktid_val}") }),
                 json!({ "x-ms-copy-source-authorization": format!("{copy_auth_val} {snippet}") }),
                 json!({ "target": format!("/item?%2573%2569%2567={double_sig_val}&p={snippet}") }),
+                json!({ "authority": format!("https://login.microsoftonline.com/{bare_guid_val}/v2/{snippet}") }),
+                json!({ "endpoint": format!("https://{zoned_host_val}/{snippet}") }),
+                json!({ "tenantId": format!("tenant-{snippet}") }),
+                json!({ "objectId": format!("object-{snippet}") }),
+                json!({ "accountName": format!("acct-{snippet}") }),
+                json!({ "copySourceAuthorization": format!("auth-{snippet}") }),
             ] {
                 let projected = ProjectedCassette::new(
                     RecordingSource::Synthetic,
