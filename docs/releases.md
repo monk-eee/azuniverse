@@ -85,12 +85,13 @@ python -m unittest discover -s packaging -p "test_*.py"
 ## crates.io publishing
 
 The GitHub workflow above does not upload to crates.io. GitHub Release
-[`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0) and all
-15 workspace packages (fourteen libraries and the optional host binary) are
-published at `0.2.0` on [crates.io](https://crates.io/users/monk-eee) via
-GitHub OIDC Trusted Publishing. The stage order below applies to every
-workspace release. Before approving a release, confirm the manifest, dependency
-graph, version pins and changelog at the selected commit.
+[`v0.2.1`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.1) (with
+six native host binary archives and `azuniverse.rb`) and all 15 workspace
+packages (fourteen libraries and the optional host binary) are published at
+`0.2.1` on [crates.io](https://crates.io/users/monk-eee) via GitHub OIDC
+Trusted Publishing. The stage order below applies to every workspace release.
+Before approving a release, confirm the manifest, dependency graph, version
+pins and changelog at the selected commit.
 
 | Stage | Publish in this order | Workspace dependencies |
 | --- | --- | --- |

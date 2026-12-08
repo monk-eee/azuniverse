@@ -22,16 +22,16 @@ The Cargo workspace has 15 packages on `main`: the optional
 [`azuniverse-discovery`](crates/azuniverse-discovery),
 [`azuniverse-events`](crates/azuniverse-events), and
 [`azuniverse-ui`](crates/azuniverse-ui).
-GitHub Release [`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0)
-and all 15 packages at `0.2.0` on crates.io are published
+GitHub Release [`v0.2.1`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.1)
+and all 15 packages at `0.2.1` on crates.io are published
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)). The
 five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,
 Python, JavaScript, Java, and Go
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)). Azuifer
-pins 7 `=0.2.0` crates (`clock`, `faults`, `http`, `runtime`, `seed`, `store`,
-`tls`) and Azcipher pins 8 (`clock`, `discovery`, `faults`, `identity`,
-`runtime`, `seed`, `store`, `tls`); neither registers with the optional host
-yet.
+pins 8 `=0.2.0` crates (`clock`, `faults`, `http`, `identity`, `runtime`,
+`seed`, `store`, `tls`) and Azcipher pins 8 (`clock`, `discovery`, `faults`,
+`identity`, `runtime`, `seed`, `store`, `tls`); neither registers with the
+optional host yet.
 
 ## Read in this order
 
