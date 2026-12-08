@@ -24,17 +24,18 @@ They use the Microsoft Oxidizer stack verified in Azuifer `v0.4.0`
 ([ADR-0008](docs/adr.d/0008-adopt-microsoft-oxidizer-platform.md)) and the
 hardened `0.2.0` platform contracts
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)).
-GitHub Release [`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0)
-and all 15 workspace packages at `0.2.0` on
-[crates.io](https://crates.io/users/monk-eee) are published (via GitHub OIDC
-Trusted Publishing). The five-SDK `DefaultAzureCredential` managed-identity
-spike passes across .NET, Python, JavaScript, Java, and Go with environment
-variables only ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria),
-[spike harness](tests/managed-identity-spike/README.md)). Azuifer pins **7**
-published `=0.2.0` crates (`clock`, `faults`, `http`, `runtime`, `seed`,
-`store`, `tls`) and Azcipher pins **8** (`clock`, `discovery`, `faults`,
-`identity`, `runtime`, `seed`, `store`, `tls`, running all five SDKs on
-`--tls-generate`); neither registers with the optional host yet.
+GitHub Release [`v0.2.1`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.1)
+(with 6 native host binary archives and `azuniverse.rb`) and all 15 workspace
+packages at `0.2.1` on [crates.io](https://crates.io/users/monk-eee) are
+published via GitHub OIDC Trusted Publishing. The five-SDK
+`DefaultAzureCredential` managed-identity spike passes across .NET, Python,
+JavaScript, Java, and Go with environment variables only
+([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria),
+[spike harness](tests/managed-identity-spike/README.md)). Azuifer pins **8**
+published `=0.2.0` crates (`clock`, `faults`, `http`, `identity`, `runtime`,
+`seed`, `store`, `tls`) and Azcipher pins **8** (`clock`, `discovery`,
+`faults`, `identity`, `runtime`, `seed`, `store`, `tls`, running all five SDKs
+on `--tls-generate`); neither registers with the optional host yet.
 
 ## Architecture
 
@@ -53,7 +54,7 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout-3-repos) re
 | Repository | What it owns | Azuniverse dependency |
 | --- | --- | --- |
 | [`monk-eee/azuniverse`](https://github.com/monk-eee/azuniverse) | Shared platform crates, optional `azuniverse` host binary, UI, reusable CI | Nothing in the family |
-| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | 7 crates pinned at `=0.2.0` (`clock`, `faults`, `http`, `runtime`, `seed`, `store`, `tls`) |
+| [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | 8 crates pinned at `=0.2.0` (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`) |
 | [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | 8 crates pinned at `=0.2.0` (`clock`, `discovery`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`) |
 | *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | Planned |
 

@@ -11,16 +11,17 @@ The workspace has 15 packages on `main`: fourteen platform libraries
 `azuniverse-testkit`, `azuniverse-http`, `azuniverse-identity`, `azuniverse-tls`,
 `azuniverse-bench`, `azuniverse-discovery`, `azuniverse-events` and `azuniverse-ui`)
 and the optional [`azuniverse` host binary](crates/azuniverse).
-GitHub Release [`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0)
-and all 15 packages at `0.2.0` on crates.io are published via GitHub OIDC
-Trusted Publishing
+GitHub Release [`v0.2.1`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.1)
+(with 6 native host binary archives and `azuniverse.rb`) and all 15 packages
+at `0.2.1` on crates.io are published via GitHub OIDC Trusted Publishing
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)). The
 five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,
 Python, JavaScript, Java, and Go
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)). Azuifer
-pins 7 `=0.2.0` crates (`clock`, `faults`, `http`, `runtime`, `seed`, `store`,
-`tls`) and Azcipher pins 8 (`clock`, `discovery`, `faults`, `identity`,
-`runtime`, `seed`, `store`, `tls`, running all five SDKs on `--tls-generate`).
+pins 8 `=0.2.0` crates (`clock`, `faults`, `http`, `identity`, `runtime`,
+`seed`, `store`, `tls`) and Azcipher pins 8 (`clock`, `discovery`, `faults`,
+`identity`, `runtime`, `seed`, `store`, `tls`, running all five SDKs on
+`--tls-generate`).
 A merged package or green docs check is not evidence that a downstream
 integration works.
 

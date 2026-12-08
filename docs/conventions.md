@@ -48,19 +48,21 @@ keeping Azure service semantics out of the platform core.
 
 ## Still ahead
 
-All 15 workspace packages are on `main` at `0.2.0`, published at `0.2.0` on
+All 15 workspace packages are on `main` at `0.2.1`, published at `0.2.1` on
 crates.io via GitHub OIDC Trusted Publishing, and tagged as
-[`v0.2.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.0) on
-GitHub Releases ([ADR-0011](adr.d/0011-v020-downstream-adoption-contracts.md)):
+[`v0.2.1`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.1) on
+GitHub Releases with six native host binary archives and `azuniverse.rb`
+([ADR-0011](adr.d/0011-v020-downstream-adoption-contracts.md)):
 fourteen libraries and the optional `azuniverse` host binary (see the
 [crate matrix](../README.md#crates)).
 
-1. **Remaining downstream adoption:** Azuifer pins **7** `=0.2.0` crates
-   (`clock`, `faults`, `http`, `runtime`, `seed`, `store`, `tls`) and Azcipher
-   pins **8** (`clock`, `discovery`, `faults`, `identity`, `runtime`, `seed`,
-   `store`, `tls`, running all five SDKs on `--tls-generate`); optional
-   remaining crates (such as `trace`, `testkit`, `ui`) and host registration
-   can adopt incrementally. The five-SDK `DefaultAzureCredential`
+1. **Remaining downstream adoption:** Azuifer pins **8** `=0.2.0` crates
+   (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`)
+   and Azcipher pins **8** (`clock`, `discovery`, `faults`, `identity`,
+   `runtime`, `seed`, `store`, `tls`, running all five SDKs on
+   `--tls-generate`); `0.2.1` unblocks Azuifer's remaining `trace` and
+   `testkit` adoption (plus optional `store`/`tls` hooks), and host
+   registration can adopt incrementally. The five-SDK `DefaultAzureCredential`
    managed-identity spike passes across .NET, Python, JavaScript, Java, and Go
    ([ADR-0007](adr.d/0007-identity-crate.md#verification-criteria)).
 2. **External release automation:** Adopt `release-plz` automation and
