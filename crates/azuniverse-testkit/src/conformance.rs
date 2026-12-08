@@ -2,7 +2,9 @@ use std::{collections::BTreeMap, error::Error, fmt, io::Write};
 
 use serde::Serialize;
 
-use crate::{Cassette, FieldRule, MatchReport, RecordingSource, Scope, compare};
+use crate::{
+    Cassette, FieldRule, MatchReport, ProjectedCassette, Scope, compare, compare_projected,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -70,7 +72,7 @@ impl VerifiedLiveEvidence {
         verify_full_scope: impl FnOnce(&str, &Cassette) -> bool,
     ) -> Result<Self, ConformanceError> {
         validate_scope(&live.scope)?;
-        if live.source != RecordingSource::Live {
+        if !live.source.is_live() {
             return Err(ConformanceError::LiveEvidenceRequired);
         }
         if live.exchanges.is_empty() {
@@ -88,6 +90,62 @@ impl VerifiedLiveEvidence {
             reference: reference.to_owned(),
             matched_exchanges: live.exchanges.len(),
         })
+    }
+
+    /// Verifies live conformance evidence from a [`ProjectedCassette`] whose source is live
+    /// (`RecordingSource::Live` or `RecordingSource::Azure`).
+    ///
+    /// When `live.scope` is present it must equal `scope`; when `live.api_version` is present
+    /// it must match `scope.api_version`.
+    pub fn verify_projected<E: Serialize>(
+        reference: &str,
+        scope: Scope,
+        live: &ProjectedCassette<E>,
+        replay: &ProjectedCassette<E>,
+        rules: &[FieldRule<'_>],
+        verify_full_scope: impl FnOnce(&str, &ProjectedCassette<E>) -> bool,
+    ) -> Result<Self, ConformanceError> {
+        validate_scope(&scope)?;
+        if let Some(live_scope) = &live.scope
+            && live_scope != &scope
+        {
+            return Err(ConformanceError::InvalidScope);
+        }
+        if let Some(api_version) = &live.api_version
+            && api_version != &scope.api_version
+        {
+            return Err(ConformanceError::InvalidScope);
+        }
+        if !live.source.is_live() {
+            return Err(ConformanceError::LiveEvidenceRequired);
+        }
+        if live.exchanges.is_empty() {
+            return Err(ConformanceError::EmptyEvidence);
+        }
+        if reference.trim().is_empty() || !verify_full_scope(reference, live) {
+            return Err(ConformanceError::UnverifiedEvidence);
+        }
+        let report = compare_projected(live, replay, rules);
+        if !report.is_match() {
+            return Err(ConformanceError::ReplayMismatch(report));
+        }
+        Ok(Self {
+            scope,
+            reference: reference.to_owned(),
+            matched_exchanges: live.exchanges.len(),
+        })
+    }
+
+    pub fn scope(&self) -> &Scope {
+        &self.scope
+    }
+
+    pub fn reference(&self) -> &str {
+        &self.reference
+    }
+
+    pub const fn matched_exchanges(&self) -> usize {
+        self.matched_exchanges
     }
 }
 
