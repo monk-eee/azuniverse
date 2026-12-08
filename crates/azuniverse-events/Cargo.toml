@@ -9,8 +9,8 @@ description = "Service-independent event envelopes and opt-in outbound delivery"
 
 [dependencies]
 anyspawn.workspace = true
-azuniverse-clock = { path = "../azuniverse-clock", version = "=0.2.0" }
-azuniverse-http = { path = "../azuniverse-http", version = "=0.2.0" }
+azuniverse-clock = { path = "../azuniverse-clock", version = "=0.2.1" }
+azuniverse-http = { path = "../azuniverse-http", version = "=0.2.1" }
 http = "1"
 layered = { version = "0.3.10", default-features = false }
 recoverable = "0.3"
@@ -21,7 +21,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["sync"] }
 
 [dev-dependencies]
-azuniverse-clock = { path = "../azuniverse-clock", version = "=0.2.0", features = ["test-util"] }
+azuniverse-clock = { path = "../azuniverse-clock", version = "=0.2.1", features = ["test-util"] }
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "time"] }
 

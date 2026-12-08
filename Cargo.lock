@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "azuniverse-clock",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-bench"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -371,7 +371,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-clock"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bolero",
  "tick",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-discovery"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dotenvy",
  "http",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-events"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyspawn",
  "azuniverse-clock",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-faults"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -415,7 +415,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-http"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyspawn",
  "bytesbuf",
@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-identity"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "azuniverse-clock",
@@ -460,7 +460,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-runtime"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyspawn",
  "arty",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-seed"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "serde",
@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-store"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyspawn",
  "arty",
@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-testkit"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bolero",
  "httpdate",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-tls"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "p12-keystore",
@@ -534,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-trace"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "bolero",
@@ -554,7 +554,7 @@ dependencies = [
 
 [[package]]
 name = "azuniverse-ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "tokio",

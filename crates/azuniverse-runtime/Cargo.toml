@@ -27,7 +27,7 @@ fundle.workspace = true
 ohno.workspace = true
 rallocator.workspace = true
 seismograph.workspace = true
-azuniverse-clock = { path = "../azuniverse-clock", version = "=0.2.0" }
+azuniverse-clock = { path = "../azuniverse-clock", version = "=0.2.1" }
 axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio"], optional = true }
 clap = { version = "4.5", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 hyper = { version = "1", default-features = false }
