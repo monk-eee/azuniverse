@@ -34,6 +34,7 @@ Azuifer (Storage) already contains roughly a platform's worth of non-storage cod
 | `monk-eee/azuniverse` | Platform crates, `azuniverse` host binary, UI, reusable CI | Nothing in the family |
 | `monk-eee/azuifer` | Storage emulator (Blob, DFS, Files, Queue, Table) | `azuniverse-*` (pinned) |
 | `monk-eee/azcipher` | Key Vault emulator (Secrets, Keys, Certificates) | `azuniverse-*` (pinned) |
+| `monk-eee/azbus` | Service Bus emulator (AMQP 1.0, queues, topics/subscriptions, AtomPub) | `azuniverse-*` (pinned) |
 | *(future)* Event Grid product, name TBD | Event delivery for Blob events | `azuniverse-*` (pinned) |
 
 ### Design rules (non-negotiable)
@@ -185,7 +186,8 @@ One registry so products never collide. Every port can be overridden.
 | Azuniverse | `10010` admin + UI, `10011` identity / token endpoint | Shared host |
 | Azcipher | `10020` vault (HTTPS), `10021` admin | Moves from 8443/8444 in the earlier draft |
 | Event Grid product | `10030` delivery/API, `10031` admin | Reserved |
-| Future products | `10040+` in blocks of 10 | Reserved |
+| Azbus | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WebSockets, `10042` admin | Service Bus |
+| Future products | `10050+` in blocks of 10 | Reserved |
 
 ---
 

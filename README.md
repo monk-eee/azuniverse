@@ -56,6 +56,7 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout-3-repos) re
 | [`monk-eee/azuniverse`](https://github.com/monk-eee/azuniverse) | Shared platform crates, optional `azuniverse` host binary, UI, reusable CI | Nothing in the family |
 | [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | 8 crates pinned at `=0.2.0` (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`) |
 | [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | 8 crates pinned at `=0.2.0` (`clock`, `discovery`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`) |
+| [`monk-eee/azbus`](https://github.com/monk-eee/azbus) | Azure Service Bus emulator (AMQP 1.0, queues, topics/subscriptions, AtomPub) | 3 crates pinned at `=0.2.1` (`clock`, `runtime`, `store`; initial bootstrap) |
 | *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | Planned |
 
 ## Crates
@@ -99,7 +100,8 @@ Every port can be overridden. Defaults are assigned in blocks of 10 so products 
 | Azuniverse | `10010` admin + UI, `10011` identity / token endpoint | Shared host |
 | Azcipher | `10020` vault (HTTPS), `10021` admin | Key Vault |
 | Event Grid product | `10030` delivery/API, `10031` admin | Reserved |
-| Future products | `10040+` in blocks of 10 | Reserved |
+| Azbus | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WebSockets, `10042` admin | Service Bus |
+| Future products | `10050+` in blocks of 10 | Reserved |
 
 ## Roadmap
 
