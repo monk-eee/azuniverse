@@ -297,6 +297,7 @@ fn validate_key_pair(
         .map_err(|_| TlsError::UnusableIdentity)
 }
 
+#[allow(deprecated)] // Azuniverse uses a ring-only TLS policy without aws-lc-rs.
 fn provider() -> CryptoProvider {
     ring::default_provider()
 }

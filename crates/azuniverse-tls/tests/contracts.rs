@@ -55,14 +55,13 @@ fn handshake(
     roots
         .add(CertificateDer::from_pem_slice(ca.as_bytes()).unwrap())
         .unwrap();
-    let config_client = ClientConfig::builder_with_details(
-        Arc::new(rustls::crypto::ring::default_provider()),
-        Arc::new(FixedTime),
-    )
-    .with_protocol_versions(&[protocol])
-    .unwrap()
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    #[allow(deprecated)] // Azuniverse uses a ring-only TLS policy without aws-lc-rs.
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config_client = ClientConfig::builder_with_details(provider, Arc::new(FixedTime))
+        .with_protocol_versions(&[protocol])
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let mut client = ClientConnection::new(
         Arc::new(config_client),
         ServerName::try_from(name.to_owned()).unwrap(),
