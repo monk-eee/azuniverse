@@ -76,12 +76,12 @@ fn native_roots() -> &'static rustls::RootCertStore {
 }
 
 fn with_connector(clock: &Clock, connector: TcpConnector) -> Result<HttpClient, rustls::Error> {
-    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_root_certificates(native_roots().clone())
-    .with_no_client_auth();
+    #[allow(deprecated)] // Azuniverse uses a ring-only TLS policy without aws-lc-rs.
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(native_roots().clone())
+        .with_no_client_auth();
     tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
 
     let deps = CustomDeps {
