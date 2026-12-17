@@ -2,7 +2,8 @@
 
 Start here if you want Storage, Key Vault, Service Bus, and Entra ID on the
 same machine. Each emulator runs on its own. You don't need an Azure account,
-Docker, or the Azuniverse host.
+Docker, or the Azuniverse host. If you just want to see all four working
+together, jump to the [end-to-end order example](../examples/local-stack/README.md).
 
 ## Get the binaries
 
@@ -77,13 +78,21 @@ If Windows curl (Schannel) reports that the revocation status is unknown,
 add `--ssl-revoke-best-effort` to the two Vault commands. Keep `--cacert`;
 don't use `--insecure`.
 
-For a Blob upload/download, follow the
-[Azuifer upload/download example](https://github.com/monk-eee/azuifer#2-upload-and-download-a-blob) to
-configure the Storage client. For a real two-service example, try
+For a Blob upload/download on its own, follow the
+[Azuifer upload/download example](https://github.com/monk-eee/azuifer#2-upload-and-download-a-blob).
+For another two-service example, try
 [Storage client-side encryption with Azcipher](https://github.com/monk-eee/azcipher/tree/main/examples/storage-cse).
-The checks on this page show the services working side by side; they don't
-wire Azguard into the other products' authentication or send Service Bus
-messages into Storage. The Event Grid emulator is still planned.
+
+## See them work together
+
+The checks above use each service on its own. To see them work together, try
+the [end-to-end order example](../examples/local-stack/README.md). Azguard
+issues the tokens. Azcipher and Azuifer validate them against Azguard's keys
+and role assignments. Azbus carries a message between a producer and a
+consumer. Everything is driven by a seed file and a short Python script.
+
+Service Bus authenticates with SAS in that example because Azbus can't trust
+Azguard's issuer yet. The Event Grid emulator is still planned.
 
 ## Optional: add the host
 

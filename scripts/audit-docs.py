@@ -43,7 +43,7 @@ def read_text(path: Path) -> str:
 
 def markdown_files(root: Path) -> list[Path]:
     files = set(root.glob("*.md"))
-    for folder in ("docs", ".github"):
+    for folder in ("docs", ".github", "examples"):
         files.update((root / folder).glob("**/*.md"))
     return sorted(files)
 

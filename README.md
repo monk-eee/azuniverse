@@ -33,7 +33,10 @@ JavaScript, Java, and Go with environment variables only
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria),
 [spike harness](tests/managed-identity-spike/README.md)). See
 [the emulator family](#the-az-family) for current downstream pins and the
-[local stack guide](docs/local-stack.md) to try the products together.
+[local stack guide](docs/local-stack.md) to try the products together. The
+[end-to-end example](examples/local-stack/README.md) sends one order through
+all four: Azguard tokens, a Vault secret, a Storage blob, and a Service Bus
+message.
 
 ## Architecture
 

@@ -35,6 +35,7 @@ For current downstream pins, see the [emulator family](README.md#the-az-family).
 
 1. [README](README.md): scope, crate status, pipelines, and local checks.
 2. [Local stack](docs/local-stack.md): start the emulators together and check their endpoints.
+   Then run the [end-to-end example](examples/local-stack/README.md) to see them working together.
 3. [Specification](docs/specs/azuniverse.md): target contracts, port registry, and roadmap.
 4. [ADR index](docs/adr.d/README.md): accepted and proposed design decisions with verification criteria.
 5. [Contributing](CONTRIBUTING.md#validation): Rust and Python validation commands.
