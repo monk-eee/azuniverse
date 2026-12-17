@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
-"""Walk one order through Azguard, Azcipher, Azuifer and Azbus.
+"""Walk one order through the local emulator stack in light or Azguard mode.
 
-Start the four emulators as described in README.md, then run:
+Modes:
+  --mode light    3 services (Azuifer, Azcipher, Azbus) using local keys/SAS.
+                  Fast and minimal — good for CI and quick local checks.
+  --mode azguard  4 services (Azguard + Azuifer, Azcipher, Azbus) using RS256
+                  Entra ID bearer tokens and RBAC across every resource service.
 
-    python3 order_flow.py
+Start the services for your chosen mode (see README.md), then run:
+
+    python3 order_flow.py --mode light
+    python3 order_flow.py --mode azguard
 
 Standard library only. Every value used here is synthetic and local.
 """
 
 from __future__ import annotations
 
+import argparse
 import base64
+import email.utils
 import hashlib
 import hmac
 import json
@@ -33,7 +42,13 @@ CLIENT_SECRET = "local-demo-secret-not-for-prod"
 AZGUARD = os.environ.get("AZGUARD_URL", "http://127.0.0.1:10050")
 VAULT = os.environ.get("VAULT_URL", "https://127.0.0.1:10020")
 VAULT_CA = Path(os.environ.get("VAULT_CA", HERE / "state" / "vault" / "azcipher-ca.pem"))
-BLOB = os.environ.get("BLOB_URL", "http://127.0.0.1:10000/devstoreaccount1")
+BLOB_ACCOUNT = os.environ.get("BLOB_ACCOUNT", "devstoreaccount1")
+BLOB = os.environ.get("BLOB_URL", f"http://127.0.0.1:10000/{BLOB_ACCOUNT}")
+# Public well-known Azurite/Azuifer local development account key (light mode only).
+BLOB_KEY = os.environ.get(
+    "BLOB_KEY",
+    "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==",
+)
 BUS = os.environ.get("SERVICEBUS_URL", "http://127.0.0.1:10041")
 SAS_KEY_NAME = os.environ.get("SERVICEBUS_SAS_KEY_NAME", "RootManageSharedAccessKey")
 SAS_KEY = os.environ.get("SERVICEBUS_SAS_KEY", "SAS_KEY_VALUE")
@@ -99,6 +114,59 @@ def claims(token: str) -> dict:
     return json.loads(base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)))
 
 
+def storage_shared_key_headers(
+    method: str,
+    url: str,
+    extra: dict[str, str] | None = None,
+    body: bytes | None = None,
+) -> dict[str, str]:
+    headers = {
+        "x-ms-date": email.utils.formatdate(usegmt=True),
+        "x-ms-version": STORAGE_VERSION,
+        **(extra or {}),
+    }
+    lower = {k.lower(): v for k, v in headers.items()}
+    length = str(len(body)) if body else ""
+    if length:
+        headers["Content-Length"] = length
+        lower["content-length"] = length
+    canonical_headers = "".join(
+        f"{k}:{v}\n" for k, v in sorted(lower.items()) if k.startswith("x-ms-")
+    )
+    parsed = urllib.parse.urlsplit(url)
+    query_pairs: dict[str, list[str]] = {}
+    for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True):
+        query_pairs.setdefault(k.lower(), []).append(v)
+    canonical_resource = f"/{BLOB_ACCOUNT}{parsed.path}" + "".join(
+        f"\n{k}:{','.join(sorted(vs))}" for k, vs in sorted(query_pairs.items())
+    )
+    string_to_sign = (
+        "\n".join(
+            [
+                method,
+                lower.get("content-encoding", ""),
+                lower.get("content-language", ""),
+                length,
+                lower.get("content-md5", ""),
+                lower.get("content-type", ""),
+                "",  # Date omitted when x-ms-date is sent
+                lower.get("if-modified-since", ""),
+                lower.get("if-match", ""),
+                lower.get("if-none-match", ""),
+                lower.get("if-unmodified-since", ""),
+                lower.get("range", ""),
+            ]
+        )
+        + f"\n{canonical_headers}{canonical_resource}"
+    )
+    key = base64.b64decode(BLOB_KEY)
+    signature = base64.b64encode(
+        hmac.new(key, string_to_sign.encode("utf-8"), hashlib.sha256).digest()
+    ).decode("ascii")
+    headers["Authorization"] = f"SharedKey {BLOB_ACCOUNT}:{signature}"
+    return headers
+
+
 def servicebus_sas(resource: str, ttl: int = 300) -> str:
     expiry = int(time.time()) + ttl
     encoded = urllib.parse.quote(resource, safe="")
@@ -116,48 +184,121 @@ def step(text: str) -> None:
     print(f"  ok  {text}")
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run the end-to-end order flow in light (CI) or azguard (Entra ID) mode."
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("light", "azguard"),
+        default=os.environ.get("LOCAL_STACK_MODE", "light"),
+        help="light: 3 services with local keys/SAS (default, good for CI); "
+        "azguard: 4 services with Azguard RS256 bearer tokens and RBAC.",
+    )
+    return parser.parse_args()
+
+
 def main() -> int:
+    args = parse_args()
+    azguard_mode = args.mode == "azguard"
+    print(f"Mode: {args.mode}")
+
     if not VAULT_CA.is_file():
         raise StepFailed(f"Vault CA not found at {VAULT_CA}. Set VAULT_CA or start Azcipher first.")
     vault_tls = ssl.create_default_context(cafile=str(VAULT_CA))
 
-    print("1. Azguard issues tokens for the order-worker app")
-    vault_token = token_for("https://vault.azure.net")
-    storage_token = token_for("https://storage.azure.com")
-    for name, token in (("Key Vault", vault_token), ("Storage", storage_token)):
-        c = claims(token)
-        step(f"{name}: iss={c['iss']} aud={c['aud']} roles={c.get('roles', [])}")
+    vault_headers: dict[str, str] = {"Content-Type": "application/json"}
+    storage_token: str | None = None
+    bus_token: str | None = None
 
-    print("2. Azcipher stores the signing key (bearer token, Key Vault RBAC)")
-    vault_auth = {"Authorization": f"Bearer {vault_token}", "Content-Type": "application/json"}
+    if azguard_mode:
+        print("1. Azguard issues RS256 tokens for the order-worker app")
+        vault_token = token_for("https://vault.azure.net")
+        storage_token = token_for("https://storage.azure.com")
+        bus_token = token_for("https://servicebus.azure.net")
+        for name, token in (
+            ("Key Vault", vault_token),
+            ("Storage", storage_token),
+            ("Service Bus", bus_token),
+        ):
+            c = claims(token)
+            step(f"{name}: iss={c['iss']} aud={c['aud']} roles={c.get('roles', [])}")
+        vault_headers["Authorization"] = f"Bearer {vault_token}"
+    else:
+        print("1. Light mode (no Azguard; using local keys and SAS)")
+        step("skipping Entra ID token acquisition")
+
     secret_url = f"{VAULT}/secrets/{SECRET_NAME}?api-version=7.4"
-    call("GET", secret_url, ok=(401,), context=vault_tls)
-    step("no token: 401, as Key Vault does")
+    print("2. Azcipher stores the signing key")
+    if azguard_mode:
+        call("GET", secret_url, ok=(401,), context=vault_tls)
+        step("unauthenticated request rejected with 401")
     signing_key = secrets.token_hex(32)
-    call("PUT", secret_url, headers=vault_auth, body=json.dumps({"value": signing_key}).encode(), context=vault_tls)
+    call(
+        "PUT",
+        secret_url,
+        headers=vault_headers,
+        body=json.dumps({"value": signing_key}).encode(),
+        context=vault_tls,
+    )
     step(f"secret '{SECRET_NAME}' written")
 
-    print("3. Azuifer stores the order (bearer token, Blob data role)")
-    storage_auth = {"Authorization": f"Bearer {storage_token}", "x-ms-version": STORAGE_VERSION}
-    call("PUT", f"{BLOB}/{CONTAINER}?restype=container", headers=storage_auth, ok=(201, 409))
+    def blob_headers(
+        method: str, url: str, extra: dict[str, str] | None = None, body: bytes | None = None
+    ) -> dict[str, str]:
+        if storage_token is not None:
+            return {
+                "Authorization": f"Bearer {storage_token}",
+                "x-ms-version": STORAGE_VERSION,
+                **(extra or {}),
+            }
+        return storage_shared_key_headers(method, url, extra, body)
+
+    print("3. Azuifer stores the order")
+    container_url = f"{BLOB}/{CONTAINER}?restype=container"
+    if azguard_mode:
+        call(
+            "PUT",
+            container_url,
+            headers={"Authorization": "Bearer not.a.jwt", "x-ms-version": STORAGE_VERSION},
+            ok=(401,),
+        )
+        step("malformed bearer token rejected with 401")
+    call("PUT", container_url, headers=blob_headers("PUT", container_url), ok=(201, 409))
     order_id = f"order-{secrets.token_hex(4)}"
     order = json.dumps({"id": order_id, "item": "rubber duck", "quantity": 3}).encode()
     blob_url = f"{BLOB}/{CONTAINER}/{order_id}.json"
     call(
         "PUT",
         blob_url,
-        headers={**storage_auth, "x-ms-blob-type": "BlockBlob", "Content-Type": "application/json"},
+        headers=blob_headers(
+            "PUT",
+            blob_url,
+            {"x-ms-blob-type": "BlockBlob", "Content-Type": "application/json"},
+            order,
+        ),
         body=order,
     )
     step(f"blob '{CONTAINER}/{order_id}.json' uploaded")
 
-    print("4. Azbus queues a notification (SAS, like the Service Bus emulator)")
     queue_url = f"{BUS}/{QUEUE}"
-    message = json.dumps({"order_id": order_id, "blob": blob_url, "signature": sign(signing_key, order)})
+
+    def bus_auth() -> str:
+        if bus_token is not None:
+            return f"Bearer {bus_token}"
+        return servicebus_sas(queue_url)
+
+    print("4. Azbus queues a notification")
+    if azguard_mode:
+        call("POST", f"{queue_url}/messages", body=b"{}", ok=(401,))
+        step("unauthenticated request rejected with 401")
+    message = json.dumps(
+        {"order_id": order_id, "blob": blob_url, "signature": sign(signing_key, order)}
+    )
     call(
         "POST",
         f"{queue_url}/messages",
-        headers={"Authorization": servicebus_sas(queue_url), "Content-Type": "application/json"},
+        headers={"Authorization": bus_auth(), "Content-Type": "application/json"},
         body=message.encode(),
     )
     step(f"message sent to queue '{QUEUE}'")
@@ -166,21 +307,22 @@ def main() -> int:
     status, payload = call(
         "DELETE",
         f"{queue_url}/messages/head",
-        headers={"Authorization": servicebus_sas(queue_url)},
+        headers={"Authorization": bus_auth()},
         ok=(200, 204),
     )
     if status == 204:
         raise StepFailed("queue was empty")
     received = json.loads(payload)
     step(f"received message for {received['order_id']}")
-    _, stored = call("GET", received["blob"], headers=storage_auth)
-    _, secret = call("GET", secret_url, headers=vault_auth, context=vault_tls)
+    _, stored = call("GET", received["blob"], headers=blob_headers("GET", received["blob"]))
+    _, secret = call("GET", secret_url, headers=vault_headers, context=vault_tls)
     key = json.loads(secret)["value"]
     if not hmac.compare_digest(sign(key, stored), received["signature"]):
         raise StepFailed("order signature does not match the blob")
     step("blob downloaded and its signature verified with the key from Vault")
 
-    print("\nThe whole flow worked across all four emulators.")
+    service_count = 4 if azguard_mode else 3
+    print(f"\nThe whole flow worked across all {service_count} emulators ({args.mode} mode).")
     return 0
 
 

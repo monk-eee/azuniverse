@@ -34,9 +34,9 @@ JavaScript, Java, and Go with environment variables only
 [spike harness](tests/managed-identity-spike/README.md)). See
 [the emulator family](#the-az-family) for current downstream pins and the
 [local stack guide](docs/local-stack.md) to try the products together. The
-[end-to-end example](examples/local-stack/README.md) sends one order through
-all four: Azguard tokens, a Vault secret, a Storage blob, and a Service Bus
-message.
+[end-to-end example](examples/local-stack/README.md) works in two modes:
+**light mode** (Storage, Key Vault, Service Bus — ideal for CI) or
+**Azguard mode** (adds Entra ID RS256 tokens and RBAC across all three).
 
 ## Architecture
 
@@ -58,7 +58,7 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout) requires c
 | [`monk-eee/azuifer`](https://github.com/monk-eee/azuifer) | Azure Storage emulator (Blob, DFS, Files, Queue, Table) | 10 workspace pins at `=0.2.1` (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `testkit`, `tls`, `trace`) |
 | [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | 8 crates pinned at `=0.2.0` (`clock`, `discovery`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`) |
 | [`monk-eee/azbus`](https://github.com/monk-eee/azbus) | Azure Service Bus emulator (AMQP 1.0, queues, topics/subscriptions, AtomPub) | 8 crates pinned at `=0.2.1` (`clock`, `events`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` for development |
-| Azguard | Microsoft Entra ID emulator (OIDC discovery, OAuth 2.0, RS256 JWKS, managed identity) | 7 crates pinned at `=0.2.1` (`clock`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`) |
+| [`monk-eee/azguard`](https://github.com/monk-eee/azguard) | Microsoft Entra ID emulator (OIDC discovery, OAuth 2.0, RS256 JWKS, managed identity) | 7 crates pinned at `=0.2.1` (`clock`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`) |
 | *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | Planned |
 
 ## Crates

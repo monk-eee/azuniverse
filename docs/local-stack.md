@@ -1,23 +1,34 @@
 # Run the local emulator stack
 
-Start here if you want Storage, Key Vault, Service Bus, and Entra ID on the
-same machine. Each emulator runs on its own. You don't need an Azure account,
-Docker, or the Azuniverse host. If you just want to see all four working
-together, jump to the [end-to-end order example](../examples/local-stack/README.md).
+Start here if you want Storage, Key Vault, Service Bus, and (optionally) Entra
+ID on the same machine. Each emulator runs on its own — you don't need an Azure
+account, Docker, or the Azuniverse host.
+
+You can run the stack in **two modes**:
+
+- **Light mode (recommended for CI and fast local dev):** Storage (`azuifer`),
+  Key Vault (`azcipher`), and Service Bus (`azbus`) using local keys/SAS and no
+  identity server.
+- **Azguard mode (full Entra ID + RBAC):** adds `azguard` so every resource
+  emulator verifies RS256 Entra ID tokens and role assignments.
+
+Jump straight to the [end-to-end order example](../examples/local-stack/README.md)
+for copy-paste commands and a runnable script covering both modes.
 
 ## Get the binaries
 
-Put `azuifer`, `azcipher`, `azbus`, and `azguard` on `PATH`.
+Put `azuifer`, `azcipher`, and `azbus` on `PATH` (plus `azguard` if you want
+Azguard mode).
 
 - **Azuifer:** use [release v0.5.0](https://github.com/monk-eee/azuifer/releases/tag/v0.5.0)
   or build with `cargo build --locked --bin azuifer` from its checkout.
 - **Azcipher:** see [the release and install guide](https://github.com/monk-eee/azcipher/blob/main/docs/releases.md)
   or run `cargo build --locked -p azcipher-server --bin azcipher` from its checkout.
 - **Azbus:** build from the [Azbus source](https://github.com/monk-eee/azbus) with
-  `cargo build --locked -p azbus --bin azbus`. Use a revision with HTTP/AtomPub
-  support for the check below; don't assume an older release includes it.
-- **Azguard:** use your installed `azguard` binary. This guide assumes a
-  working Azguard build is already available.
+  `cargo build --locked -p azbus --bin azbus` (use a build that includes
+  `--jwks-file` / `--jwks-issuer` / `--jwks-audience` for Azguard mode).
+- **Azguard:** build from the [Azguard source](https://github.com/monk-eee/azguard)
+  with `cargo build --locked -p azguard --bin azguard`.
 
 For source builds, put the resulting binary on `PATH` or substitute its full
 path. For the optional host, see the [Azuniverse release guide](releases.md).
@@ -85,14 +96,16 @@ For another two-service example, try
 
 ## See them work together
 
-The checks above use each service on its own. To see them work together, try
-the [end-to-end order example](../examples/local-stack/README.md). Azguard
-issues the tokens. Azcipher and Azuifer validate them against Azguard's keys
-and role assignments. Azbus carries a message between a producer and a
-consumer. Everything is driven by a seed file and a short Python script.
+The smoke checks above hit each emulator on its own. To run a real flow across
+them, use the [end-to-end order example](../examples/local-stack/README.md):
 
-Service Bus authenticates with SAS in that example because Azbus can't trust
-Azguard's issuer yet. The Event Grid emulator is still planned.
+- `python3 order_flow.py --mode light` runs against **Azuifer + Azcipher +
+  Azbus** using local keys and SAS — fast and minimal for CI pipelines.
+- `python3 order_flow.py --mode azguard` adds **Azguard** so Azcipher, Azuifer,
+  and Azbus all validate RS256 Entra ID tokens and RBAC roles issued by
+  Azguard.
+
+The Event Grid emulator is still planned.
 
 ## Optional: add the host
 
