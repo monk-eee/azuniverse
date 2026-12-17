@@ -3,8 +3,9 @@
 ## First-day mental model
 
 Azuniverse is the shared Rust platform beneath the `az*` emulator family, not an
-emulator itself. Azuifer owns Azure Storage semantics; Azcipher owns Key Vault.
-Products are designed to run as standalone binaries without the optional host.
+emulator itself. Azuifer owns Storage, Azcipher owns Key Vault, Azbus owns
+Service Bus, and Azguard owns Entra ID behavior. Each runs standalone without
+the optional host. The host's local token issuer is separate from Azguard.
 
 The Cargo workspace has 15 packages on `main`: the optional
 [`azuniverse` host binary](crates/azuniverse) and fourteen platform libraries:
@@ -27,19 +28,17 @@ and all 15 packages at `0.2.1` on crates.io are published
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)). The
 five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,
 Python, JavaScript, Java, and Go
-([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)). Azuifer
-pins 8 `=0.2.0` crates (`clock`, `faults`, `http`, `identity`, `runtime`,
-`seed`, `store`, `tls`) and Azcipher pins 8 (`clock`, `discovery`, `faults`,
-`identity`, `runtime`, `seed`, `store`, `tls`); neither registers with the
-optional host yet.
+([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)).
+For current downstream pins, see the [emulator family](README.md#the-az-family).
 
 ## Read in this order
 
 1. [README](README.md): scope, crate status, pipelines, and local checks.
-2. [Specification](docs/specs/azuniverse.md): target contracts, port registry, and roadmap.
-3. [ADR index](docs/adr.d/README.md): accepted and proposed design decisions with verification criteria.
-4. [Contributing](CONTRIBUTING.md#validation): Rust and Python validation commands.
-5. [AGENTS.md](AGENTS.md): engineering, safety, and multi-agent rules.
+2. [Local stack](docs/local-stack.md): start the emulators together and check their endpoints.
+3. [Specification](docs/specs/azuniverse.md): target contracts, port registry, and roadmap.
+4. [ADR index](docs/adr.d/README.md): accepted and proposed design decisions with verification criteria.
+5. [Contributing](CONTRIBUTING.md#validation): Rust and Python validation commands.
+6. [AGENTS.md](AGENTS.md): engineering, safety, and multi-agent rules.
 
 ## Where the code lives
 

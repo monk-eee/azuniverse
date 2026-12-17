@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="445" viewBox="0 0 1190 552" role="img" aria-labelledby="title description">
+  <title id="title">Azuniverse platform and standalone emulators</title>
+  <desc id="description">Apps use official SDKs and protocol clients to connect directly to Azuifer for Storage, Azcipher for Key Vault, Azguard for Microsoft Entra ID, and Azbus for Service Bus. Each emulator runs standalone and pins the Azuniverse Rust libraries it uses. The separately installed Azuniverse host uses those libraries for a local token issuer, CA, discovery, and its optional admin UI. It can launch Azbus and receive its opt-in discovery registration. An Event Grid emulator is planned.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0 0 L8 4 L0 8 Z" fill="#334155"/>
+    </marker>
+    <style>
+      text { font-family: system-ui, 'Segoe UI', sans-serif; fill: #0f172a; }
+      .title { font-size: 30px; font-weight: 700; }
+      .heading { font-size: 22px; font-weight: 700; }
+      .copy { font-size: 17px; }
+      .label { font-size: 14px; }
+      .center { text-anchor: middle; }
+      .panel { stroke-width: 2; }
+      .product { fill: #ecfdf5; stroke: #15803d; }
+      .platform { fill: #eff6ff; stroke: #1d4ed8; }
+      .host { fill: #f5f3ff; stroke: #7c3aed; }
+      .flow { fill: none; stroke: #334155; stroke-width: 2; marker-end: url(#arrow); }
+      .optional { stroke-dasharray: 6 4; }
+    </style>
+  </defs>
+
+  <rect width="1190" height="552" rx="16" fill="#f8fafc"/>
+  <text class="title" x="32" y="46">Azuniverse architecture</text>
+  <text class="copy" x="32" y="74">Standalone emulators share Rust libraries, not a required host process.</text>
+
+  <g class="center">
+    <rect class="panel" x="32" y="98" width="860" height="56" rx="10" fill="#fff" stroke="#64748b"/>
+    <text class="heading" x="462" y="133">Your app + official SDKs and protocol clients</text>
+
+    <path class="flow" d="M132 154 V216"/>
+    <path class="flow" d="M348 154 V216"/>
+    <path class="flow" d="M564 154 V216"/>
+    <path class="flow" d="M786 154 V216"/>
+    <text class="label" x="189" y="191">Storage REST</text>
+    <text class="label" x="411" y="191">Key Vault REST</text>
+    <text class="label" x="639" y="191">OIDC / OAuth 2.0</text>
+    <text class="label" x="839" y="191">AMQP 1.0</text>
+
+    <rect class="panel product" x="32" y="216" width="200" height="112" rx="10"/>
+    <text class="heading" x="132" y="248">Azuifer</text>
+    <text class="copy" x="132" y="276">Azure Storage emulator</text>
+    <text class="label" x="132" y="304">Blob, DFS, Files, Queue, Table</text>
+
+    <rect class="panel product" x="248" y="216" width="200" height="112" rx="10"/>
+    <text class="heading" x="348" y="248">Azcipher</text>
+    <text class="copy" x="348" y="276">Key Vault emulator</text>
+    <text class="label" x="348" y="304">Secrets, keys, certificates</text>
+
+    <rect class="panel product" x="464" y="216" width="200" height="112" rx="10"/>
+    <text class="heading" x="564" y="248">Azguard</text>
+    <text class="copy" x="564" y="276">Entra ID emulator</text>
+    <text class="label" x="564" y="304">JWKS and managed identity</text>
+
+    <rect class="panel product" x="680" y="216" width="212" height="112" rx="10"/>
+    <text class="heading" x="786" y="248">Azbus</text>
+    <text class="copy" x="786" y="276">Service Bus emulator</text>
+    <text class="label" x="786" y="304">Queues, topics, subscriptions</text>
+
+    <rect class="panel host" x="956" y="216" width="202" height="112" rx="10"/>
+    <text class="heading" x="1057" y="248">Optional host</text>
+    <text class="copy" x="1057" y="276">Local issuer and CA</text>
+    <text class="label" x="1057" y="304">Discovery and admin UI</text>
+    <path class="flow optional" d="M956 240 H892"/>
+    <path class="flow optional" d="M892 304 H956"/>
+    <text class="label" x="924" y="212">Launch</text>
+    <text class="label" x="924" y="349">Register</text>
+
+    <path class="flow" d="M132 328 V402"/>
+    <path class="flow" d="M348 328 V402"/>
+    <path class="flow" d="M564 328 V402"/>
+    <path class="flow" d="M786 328 V402"/>
+    <path class="flow" d="M1057 328 V402"/>
+    <text class="label" x="239" y="373">Pinned crate dependencies</text>
+    <text class="label" x="971" y="373">Uses platform crates</text>
+
+    <rect class="panel platform" x="32" y="402" width="1126" height="92" rx="10"/>
+    <text class="heading" x="595" y="434">Azuniverse Rust libraries</text>
+    <text class="copy" x="595" y="460">Runtime and admin APIs, clock, SQLite, identity and TLS, discovery, event publishing, and test tooling</text>
+    <text class="label" x="595" y="482">Shared infrastructure only; Azure service behavior stays in each emulator.</text>
+  </g>
+
+  <text class="label" x="32" y="528">Dashed arrows: opt-in host integration</text>
+  <text class="label" x="1158" y="528" text-anchor="end">Planned: standalone Event Grid emulator</text>
+</svg>

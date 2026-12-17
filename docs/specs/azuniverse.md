@@ -27,7 +27,7 @@ Azuifer (Storage) already contains roughly a platform's worth of non-storage cod
 
 ---
 
-## 2. Repository layout (3 repos)
+## 2. Repository layout
 
 | Repo | Contents | Depends on |
 | --- | --- | --- |
@@ -35,6 +35,7 @@ Azuifer (Storage) already contains roughly a platform's worth of non-storage cod
 | `monk-eee/azuifer` | Storage emulator (Blob, DFS, Files, Queue, Table) | `azuniverse-*` (pinned) |
 | `monk-eee/azcipher` | Key Vault emulator (Secrets, Keys, Certificates) | `azuniverse-*` (pinned) |
 | `monk-eee/azbus` | Service Bus emulator (AMQP 1.0, queues, topics/subscriptions, AtomPub) | `azuniverse-*` (pinned) |
+| `monk-eee/azguard` | Microsoft Entra ID emulator (OIDC discovery, OAuth 2.0, RS256 JWKS, managed identity) | `azuniverse-*` (pinned) |
 | *(future)* Event Grid product, name TBD | Event delivery for Blob events | `azuniverse-*` (pinned) |
 
 ### Design rules (non-negotiable)
@@ -125,7 +126,9 @@ A minimal role model products may opt into: role names mapped to allowed operati
 
 - `--test-clock <ISO8601>` starts frozen at that instant.
 - Admin API: `POST /clock/set`, `POST /clock/advance?by=PT1H`, `POST /clock/freeze`, `POST /clock/resume`.
-- When products are launched together by `azuniverse up`, one clock drives all of them (via the admin API) so cross-service expiry tests line up.
+- The host forwards clock changes to registered product admin endpoints only.
+  Running products side by side or launching them with `up` does not itself
+  synchronize their clocks.
 
 ### Fault injection
 
@@ -146,11 +149,11 @@ A minimal role model products may opt into: role names mapped to allowed operati
 
 - Served on the admin port under `/ui`, assets embedded in the binary (no Node runtime at run time).
 - **Feature-gated** (`--features ui`, on in release builds) and **localhost-only**: refuses to serve if the admin port is bound to a non-loopback address unless `--ui-allow-remote` is given.
-- v1 panels:
-  1. **Request inspector:** live request log, filter by product/status/route, view sanitised request and response.
+- Host panels:
+  1. **Request inspector:** redacted host token-issuer requests, not product traffic.
   2. **Clock:** show, set, advance, freeze.
   3. **Faults:** toggle rules on and off.
-  4. **Checkpoints:** snapshot and restore the data directory for all running products.
+  4. **Checkpoints:** save and restore the host test clock and fault rules, not product data.
   5. **Services:** discovery view with endpoints and copy-able connection strings.
 - The UI only uses the public admin API; anything the UI can do, a script can do.
 
@@ -162,17 +165,21 @@ A minimal role model products may opt into: role names mapped to allowed operati
 # Run the shared services only (identity, CA, UI, discovery)
 azuniverse serve
 
-# Launch products together with one clock and one identity
-azuniverse up --with azuifer,azcipher --in-memory
+# Launch Azbus from PATH and let it register with the host
+azuniverse up --with azbus --in-memory
 
-# Print environment for SDKs (connection strings, IDENTITY_ENDPOINT, CA path)
+# Print environment for discovered services and enabled host features
 azuniverse env --shell bash
 
 # Export the local CA for trust stores
 azuniverse ca export --format pem > azuniverse-ca.pem
 ```
 
-`azuniverse up` finds product binaries on `PATH` (or downloads pinned releases with `--fetch`) and supervises them. It never embeds product code.
+`azuniverse up` finds compatible product binaries on `PATH` and supervises
+them. It doesn't download or embed them. Azbus supports discovery registration;
+Azuifer, Azcipher, and Azguard run independently in the
+[local stack example](../local-stack.md). The host's local issuer is separate
+from the Azguard Entra ID emulator.
 
 ---
 
@@ -187,7 +194,8 @@ One registry so products never collide. Every port can be overridden.
 | Azcipher | `10020` vault (HTTPS), `10021` admin | Moves from 8443/8444 in the earlier draft |
 | Event Grid product | `10030` delivery/API, `10031` admin | Reserved |
 | Azbus | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WebSockets, `10042` admin | Service Bus |
-| Future products | `10050+` in blocks of 10 | Reserved |
+| Azguard | `10050` OIDC/OAuth 2.0/managed identity, `10051` admin | Microsoft Entra ID |
+| Future products | `10060+` in blocks of 10 | Reserved |
 
 ---
 
@@ -207,7 +215,9 @@ One registry so products never collide. Every port can be overridden.
 - Reusable GitHub workflows: fmt, clippy, test, `cargo-deny`, `cargo-audit`, file-size gate, fuzz smoke, nightly mutation testing.
 - **Fix before reuse:** verify and fix the nightly mutation shard flag (`--shard 0/1` vs `1/1`) against the pinned `cargo-mutants` release before enabling mutation CI.
 - Shared `deny.toml`, `rustfmt.toml`, and `AGENTS.md` conventions across the family.
-- Every Azuniverse PR runs the **downstream check**: build and test the latest Azuifer and Azcipher against the PR. A red downstream blocks merge.
+- Downstream build and test evidence is required for downstream compatibility
+  claims. The [Azuniverse CI checks](../../README.md#ci-and-release-pipelines)
+  do not run the full emulator stack on every PR.
 - PR checklists must be complete before merge; phases merge in order.
 
 ---
@@ -277,6 +287,6 @@ Azuifer's users must see **no change**. The extraction is a refactor, not a feat
 
 **Open questions**
 
-1. Does `azuniverse up` download products, or only launch ones already installed? (Proposed: launch only; `--fetch` later.)
+1. Should `azuniverse up` learn to download and verify pinned product releases? Today it only launches installed binaries.
 2. Template repo (`cargo generate`) for new products: `v0.3` or later?
 3. Event Grid product name.

@@ -1,19 +1,20 @@
 # azuniverse
 
 `azuniverse` is the optional local host for the az* emulator family. It runs
-shared services that products would otherwise duplicate, and it can launch
-products together under one clock and one identity. It doesn't contain
-product code or Azure service behavior. Decision record:
+shared services and can launch compatible products. Products can also run
+standalone. The host token issuer is not the Azguard Entra ID emulator, and
+the host doesn't contain product code or Azure service behavior. See the
+[local stack guide](../../docs/local-stack.md) and
 [ADR-0010](../../docs/adr.d/0010-host-binary.md).
 
 ```sh
 # Shared services only: admin API and UI, token issuer, local CA, discovery
 azuniverse serve
 
-# Launch products from PATH together, in memory, with one controllable clock
-azuniverse up --with azuifer,azcipher --in-memory --test-clock
+# Launch Azbus from PATH and let it register with the host
+azuniverse up --with azbus --in-memory
 
-# Print SDK environment variables from the running host
+# Print environment for discovered services and enabled host features
 azuniverse env --shell bash
 
 # Export the local CA's public certificate for trust stores
@@ -62,6 +63,11 @@ managed-identity endpoint is experimental and runs only with
 `--location <location>/<name>`, the test-clock and fault-injection flags, and
 the `AZUNIVERSE_ADMIN_URL` and `AZUNIVERSE_IDENTITY_URL` environment
 variables. It never downloads binaries.
+
+Azbus registers with the host. Azuifer, Azcipher, and Azguard do not register;
+launch them independently for the [local stack](../../docs/local-stack.md).
+Launching a product doesn't automatically switch its clients to the host issuer
+or enroll it in clock fan-out.
 
 If any product exits, `up` stops the others and fails. On shutdown it closes
 each product's standard input, waits up to `--shutdown-timeout-secs`, then
