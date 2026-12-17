@@ -106,7 +106,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa9cd163d294584dc1c73df31d46bc36c2bef5152e46d110958a712301a4670"
 dependencies = [
  "arty",
- "observed",
+ "observed 0.31.0",
  "ohno",
  "thread_aware",
  "tokio",
@@ -144,9 +144,9 @@ dependencies = [
  "futures",
  "many_cpus",
  "nonempty",
- "observed",
+ "observed 0.31.0",
  "ohno",
- "performables",
+ "performables 0.5.0",
  "pin-project",
  "plurality",
  "scopeguard",
@@ -155,7 +155,7 @@ dependencies = [
  "smallvec",
  "thread_aware",
  "thread_aware_core",
- "tick",
+ "tick 0.10.0",
 ]
 
 [[package]]
@@ -167,12 +167,12 @@ dependencies = [
  "derive_more",
  "nm",
  "ohno",
- "performables",
+ "performables 0.5.0",
  "pin-project",
  "plurality",
  "seismograph_runtime",
  "thread_aware_core",
- "tick",
+ "tick 0.10.0",
 ]
 
 [[package]]
@@ -193,7 +193,7 @@ dependencies = [
  "arty_io_core",
  "data_privacy",
  "foldhash",
- "observed",
+ "observed 0.31.0",
  "thread_aware_core",
 ]
 
@@ -374,7 +374,7 @@ name = "azuniverse-clock"
 version = "0.2.1"
 dependencies = [
  "bolero",
- "tick",
+ "tick 0.10.0",
 ]
 
 [[package]]
@@ -433,7 +433,7 @@ dependencies = [
  "seatbelt",
  "seatbelt_http",
  "templated_uri",
- "tick",
+ "tick 0.10.0",
  "tokio",
  "tracing",
  "uniflight",
@@ -454,7 +454,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "tick",
+ "tick 0.10.0",
  "tokio",
 ]
 
@@ -539,7 +539,7 @@ dependencies = [
  "base64",
  "bolero",
  "data_privacy",
- "observed",
+ "observed 0.31.0",
  "observed_destination_core",
  "observed_destination_memory",
  "observed_destination_stdout",
@@ -547,7 +547,7 @@ dependencies = [
  "opentelemetry_sdk",
  "serde",
  "serde_json",
- "tick",
+ "tick 0.10.0",
  "tracing",
  "uuid",
 ]
@@ -756,7 +756,7 @@ checksum = "a84b530fc65f49e2e3800429f74c67ba88fc818329e9088ac9b4a96d8ae33a27"
 dependencies = [
  "bytes",
  "nm",
- "performables",
+ "performables 0.5.0",
  "plurality",
  "smallvec",
  "thread_aware",
@@ -1034,9 +1034,9 @@ checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
 name = "data_privacy"
-version = "0.13.3"
+version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc74b4e1595a75900e092f5950dad05e0781eb403b0238ab7b41d7fdfb9fbef1"
+checksum = "9f810c23b2f2a03b51de0397d901ffd1651df55a7f59b4fe25f044d14e8f8fcd"
 dependencies = [
  "data_privacy_core",
  "data_privacy_macros",
@@ -1045,15 +1045,15 @@ dependencies = [
 
 [[package]]
 name = "data_privacy_core"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1b75765c39a140e6884c120d6b94d6519bfb3b10d78a43205a8c5524b236722"
+checksum = "167ce3d478cf9fb093046285b62d179b87786d5cb8855e39ff4f9d2da6cec833"
 
 [[package]]
 name = "data_privacy_macros"
-version = "0.13.3"
+version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4dd1837798aed76067b2b0062bfe73ad8a6933c835a9b5a7780a0a185730d4bb"
+checksum = "6dc4d8f84e2de2ec2f749677276f90570c5393c75706eab53cd9a4fc88adb59c"
 dependencies = [
  "data_privacy_macros_impl",
  "syn 3.0.10",
@@ -1061,9 +1061,9 @@ dependencies = [
 
 [[package]]
 name = "data_privacy_macros_impl"
-version = "0.13.3"
+version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24398088451c7d53137e3fc8fd3a79c8e7a6eef14a5b323007795bf14fd798e9"
+checksum = "c3b2a08fb4856f82c46f630c58a248603f1de48d07313dd8b6470a9520751a14"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1253,13 +1253,13 @@ dependencies = [
  "ohno",
  "opentelemetry",
  "opentelemetry-semantic-conventions",
- "performables",
+ "performables 0.5.0",
  "seatbelt",
  "seatbelt_http",
  "smallvec",
  "templated_uri",
  "thread_aware",
- "tick",
+ "tick 0.10.0",
  "tracing",
 ]
 
@@ -1288,7 +1288,7 @@ dependencies = [
  "rustls",
  "seatbelt",
  "templated_uri",
- "tick",
+ "tick 0.10.0",
  "tower",
  "tracing",
 ]
@@ -1304,9 +1304,9 @@ dependencies = [
 
 [[package]]
 name = "fetch_tls"
-version = "0.5.2"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "196101872917526733532652396ee0f57c93e601ad66647d55456b899ce0805a"
+checksum = "800f854f44d772e0c02f320c14d5c0efcf956063d716d734a7edb37ad311d16a"
 dependencies = [
  "base64",
  "http",
@@ -1356,27 +1356,27 @@ dependencies = [
 
 [[package]]
 name = "fundle"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfe56915faedebb07e893d52d0463a2e3eebd8a734584f88a8ba8c708e13dd7f"
+checksum = "803badede48e78486fb618efa0796f44bdd10a97b5bb756793df8a2281fb3d8f"
 dependencies = [
  "fundle_macros",
 ]
 
 [[package]]
 name = "fundle_macros"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a8e7d429f176e0cdbb3a32d8903057a4ac28e8486c600987f2425f362b4ce64"
+checksum = "ae350f91bdb52d044bce228736193aafbb756808b8411a010cbb22215b519b24"
 dependencies = [
  "fundle_macros_impl",
 ]
 
 [[package]]
 name = "fundle_macros_impl"
-version = "0.4.2"
+version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4ccf5f4c28c2420acfe965d49c767d1364f3bc3b955ef72bdf427b99f409536"
+checksum = "ace961aafbbcfba078dc4abd5e4f95beb66b00d0d085ef635fc0f01dced5b916"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1669,7 +1669,7 @@ dependencies = [
  "recoverable",
  "templated_uri",
  "thread_aware",
- "tick",
+ "tick 0.10.0",
 ]
 
 [[package]]
@@ -1695,9 +1695,9 @@ dependencies = [
 
 [[package]]
 name = "hyper"
-version = "1.13.0"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "229c6ff5584df4c6becbfe00567128bac768c8cd32ebc8a8366bd81ed072e8f3"
+checksum = "0b4103e2402359816f712c8d94e2258d6a1af36030e67bdec27448b22526eb0c"
 dependencies = [
  "atomic-waker",
  "bytes",
@@ -1732,9 +1732,9 @@ dependencies = [
 
 [[package]]
 name = "hyper-util"
-version = "0.1.21"
+version = "0.1.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ddc03d96684f9226b8a787cdb71488417b53ab5ea8fdb1dac946cb9431cc8bff"
+checksum = "94af64f0498600fb68aac31ebe9a148489f3f12b989fc22072be2b82368e268a"
 dependencies = [
  "bytes",
  "futures-channel",
@@ -1746,6 +1746,7 @@ dependencies = [
  "libc",
  "pin-project-lite",
  "socket2",
+ "sync_wrapper",
  "tokio",
  "tower-service",
  "tracing",
@@ -1840,9 +1841,9 @@ dependencies = [
 
 [[package]]
 name = "layered"
-version = "0.3.10"
+version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e74f5becef7b0ebe5250964001ce57d779b451cec619e503d886ced67b55680b"
+checksum = "cc1ecded6f3cc88cc814ad78dd9ecbbbd6e7afb0fe2bd28ea9b03e1ba6239be2"
 dependencies = [
  "plurality",
  "tower-layer",
@@ -2114,21 +2115,38 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8989e290e5a2d7a5e5f6d5f6f0790ba6dc06fe9a4e88c27faa6f44d225de9e0"
 dependencies = [
  "data_privacy",
- "observed_macros",
+ "observed_macros 0.31.0",
  "ohno",
- "performables",
+ "performables 0.5.0",
  "pin-project",
  "smallvec",
  "thread_aware",
  "thread_local",
- "tick",
+ "tick 0.10.0",
+]
+
+[[package]]
+name = "observed"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14a8f8a64a273a484fe8ebe4c853e3931628021577b79dce6c65f0fe8efae446"
+dependencies = [
+ "data_privacy",
+ "observed_macros 0.32.0",
+ "ohno",
+ "performables 0.6.0",
+ "pin-project",
+ "smallvec",
+ "thread_aware",
+ "thread_local",
+ "tick 0.11.0",
 ]
 
 [[package]]
 name = "observed_destination_core"
-version = "0.29.3"
+version = "0.29.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02b729cd524ea18b5a98ee4a92e4d34625263c36b75b003140842a6c653246fe"
+checksum = "42edfb1c7c45bde60e87bf56b4c4e8a7051ae2019c241f7a05981ba40115ecd2"
 dependencies = [
  "jiff",
  "log",
@@ -2139,9 +2157,9 @@ dependencies = [
 
 [[package]]
 name = "observed_destination_memory"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fdfa5d4bfa27a8bfd1de689a0199510f435d6ab633ff2d77ab612683592ddf63"
+checksum = "a6251439f161c1bbd3da674342073999c01ac4d23dab0e33c13225d16db3dc2e"
 dependencies = [
  "bon",
  "derive_more",
@@ -2153,9 +2171,9 @@ dependencies = [
 
 [[package]]
 name = "observed_destination_stdout"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c2604346c646740b64c8b65ce8d9a20bb4c19967dbce6abf53f5327b3e5080a7"
+checksum = "1d7bbdec2b67d390ae7cf8f85214e75e4a5bc5019efc2455cd9ce3a3cb104660"
 dependencies = [
  "bon",
  "derive_more",
@@ -2171,7 +2189,16 @@ version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "182a8cfeb1ba818de2c94d4f41c32e29c850c825bad0fc0910078029348e0f5f"
 dependencies = [
- "observed_macros_impl",
+ "observed_macros_impl 0.31.0",
+]
+
+[[package]]
+name = "observed_macros"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cf74de27dea6292d8a90f31326d36aa1e859cc67f10fd8161884415e420fe5d"
+dependencies = [
+ "observed_macros_impl 0.32.0",
 ]
 
 [[package]]
@@ -2187,23 +2214,35 @@ dependencies = [
 ]
 
 [[package]]
-name = "observed_utils"
-version = "0.7.0"
+name = "observed_macros_impl"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fc312fbd3c96e27759f38931696c88d465473bbc13d0186b9f00f8656af2f1cf"
+checksum = "b89f827fdb10930e92182c73125f6f31926087b1028d3bcb392c5b425cf3cb35"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "smallvec",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "observed_utils"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f1039e3540d3d0c76f4eb5343e95bedbc9f9a50da1fc6656285cf36a4c4da706"
 dependencies = [
  "arrayvec",
  "const-hex",
  "data_privacy",
- "observed",
+ "observed 0.32.0",
  "opentelemetry",
 ]
 
 [[package]]
 name = "ohno"
-version = "0.5.5"
+version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de15680512bfe06ac223ea0606d05e4e94c510cb2d07b583ab360ab2c9f4ff4f"
+checksum = "45c4362095a58581a0c4973438bf4ee6965fecd0cbce0acf94f8336a6fdb5ec8"
 dependencies = [
  "ohno_macros",
  "typeid",
@@ -2211,18 +2250,18 @@ dependencies = [
 
 [[package]]
 name = "ohno_macros"
-version = "0.5.5"
+version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa50aa8b1350ad075799fc22748c15de2461f99b4d9971b9628f88f4942c61e8"
+checksum = "4f141cd74775968121c8c698d6683ed3d2ae6e110569228ecf784eb728a86583"
 dependencies = [
  "ohno_macros_impl",
 ]
 
 [[package]]
 name = "ohno_macros_impl"
-version = "0.5.5"
+version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f2658a5fe38fbd21614a65da1c84e90f8357c2b1cd6942af35038718087a8db"
+checksum = "0a9a56ff888ee2f2777cc76ef0f45b59d4ce4308981a12f2a80d6e1aa76ccdfe"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2367,6 +2406,18 @@ dependencies = [
  "seismograph",
  "thread_aware_core",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "performables"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c6703036f8075694c546f3a79c98590c767b7c5d2e71d4ad69a8727a49fdb00"
+dependencies = [
+ "derive_more",
+ "libc",
+ "thread_aware_core",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2651,9 +2702,9 @@ dependencies = [
 
 [[package]]
 name = "recoverable"
-version = "0.3.1"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bde7bf5d8a5394bdd129cfe21ec8507ec1b0c6f92c480ca352c82cc36b0024c5"
+checksum = "f2f320fa8ee45dd4639fcb9b001f4633b8178844ac1094b2d83996017e6ccb86"
 
 [[package]]
 name = "redox_syscall"
@@ -2875,7 +2926,7 @@ dependencies = [
  "opentelemetry",
  "recoverable",
  "thread_aware",
- "tick",
+ "tick 0.10.0",
  "tracing",
 ]
 
@@ -2889,7 +2940,7 @@ dependencies = [
  "http_extensions",
  "seatbelt",
  "templated_uri",
- "tick",
+ "tick 0.10.0",
 ]
 
 [[package]]
@@ -2955,7 +3006,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06d2acf8d3e02874dca39ddee01dda8acc81fbb6205a696acd65100d4a079adc"
 dependencies = [
  "seismograph",
- "tick",
+ "tick 0.10.0",
 ]
 
 [[package]]
@@ -2966,9 +3017,9 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -2976,18 +3027,18 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3264,9 +3315,9 @@ dependencies = [
 
 [[package]]
 name = "thread_aware"
-version = "0.12.3"
+version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24dd7dfd113bb3ee6d0c17d56e9bacaca50f2460f9813feb8d69b51260b84985"
+checksum = "d306c299637987fd14e402c9c92c5b34f2aec037defd79ad70fc2eb09d72a00d"
 dependencies = [
  "thread_aware_core",
  "thread_aware_macros",
@@ -3274,15 +3325,15 @@ dependencies = [
 
 [[package]]
 name = "thread_aware_core"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "69c66cea75b3da4309161fab0ff8924c981d12fc6ef378fb1178e67df4a12ca6"
+checksum = "945ca176c9baaf94a66c9fac0e8178e05657edd1881117f4575b55461499261b"
 
 [[package]]
 name = "thread_aware_macros"
-version = "0.12.3"
+version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c9c301d24bb88cd0ab170a20b141ce8d9391fcfcfa40f15a86ae7f7d16b0df7"
+checksum = "325c8048dc9f587421c2088d2a5a69f3f71ece2dba97e9779a51e377b84388ab"
 dependencies = [
  "syn 3.0.10",
  "thread_aware_macros_impl",
@@ -3290,9 +3341,9 @@ dependencies = [
 
 [[package]]
 name = "thread_aware_macros_impl"
-version = "0.12.3"
+version = "0.12.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecbe70a1e908c6ff851921e19fe396724e888855b35b7b8373a87b2b4ffe257f"
+checksum = "2b170e316c0fd29a4727d504c17f897d729f0f593e185e2d4d6a48ef49402d83"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3315,11 +3366,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "25234d7f32fa76908a120b09710ebbdb376d20b60faead98ebc2480387066c53"
 dependencies = [
  "libc",
- "performables",
+ "performables 0.5.0",
  "pin-project-lite",
  "thread_aware",
  "tokio",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tick"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b2d5360816b4842558e66d928a8802933209a2204400a4321aae7576a42114b"
+dependencies = [
+ "performables 0.6.0",
+ "pin-project-lite",
+ "thread_aware",
 ]
 
 [[package]]
@@ -3354,9 +3416,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.54.1"
+version = "1.54.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
 dependencies = [
  "bytes",
  "libc",
@@ -3618,7 +3680,7 @@ dependencies = [
  "async-once-cell",
  "dashmap",
  "futures-util",
- "performables",
+ "performables 0.5.0",
  "thread_aware",
 ]
 
@@ -3872,6 +3934,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b39de7c7fe78858b0144c50c3fc000bab3be17d5e9b85b1053871693c7f7415"
 
 [[package]]
+name = "windows-link"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f4e57b2aae53a240c62b65069a63eaf8d5fa747f5d0d8e670c5210a98847bce4"
+
+[[package]]
 name = "windows-numerics"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3933,6 +4001,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
