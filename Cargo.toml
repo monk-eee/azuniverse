@@ -35,13 +35,13 @@ expect_used = "deny"
 # Microsoft Oxidizer crates at the versions and minimal features Azuifer v0.4.0
 # verified in its ADR-0078.
 [workspace.dependencies]
-anyspawn = { version = "0.12", default-features = false, features = ["arty", "observed", "tokio"] }
-arty = { version = "0.7", default-features = false, features = ["rt", "macros"] }
-arty_tokio = "0.3"
+anyspawn = { version = "0.13", default-features = false, features = ["arty", "observed", "tokio"] }
+arty = { version = "0.8", default-features = false, features = ["rt", "macros"] }
+arty_tokio = "0.4"
 bolero = "0.13"
 fundle = "0.4"
 future_assert = "0.1"
 ohno = { version = "0.5", default-features = false, features = ["app-err"] }
 rallocator = "0.5"
-seismograph = { version = "0.6", default-features = false }
-tick = { version = "0.10", default-features = false }
+seismograph = { version = "0.7", default-features = false }
+tick = { version = "0.11", default-features = false }

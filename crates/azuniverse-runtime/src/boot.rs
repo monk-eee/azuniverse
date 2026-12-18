@@ -12,8 +12,8 @@
 
 use std::future::Future;
 
-use arty::runtime::Runtime;
-use arty::runtime::policy::{BlockingPoolPolicy, MonitorPolicy, WorkersPolicy};
+use arty::runtime::policy::MonitorPolicy;
+use arty::runtime::{Runtime, ThreadPool};
 use arty_tokio::TokioCompatExt as _;
 use ohno::{AppError, IntoAppError as _};
 
@@ -33,7 +33,7 @@ pub struct BootOptions {
 
 impl BootOptions {
     /// Production defaults for a runtime named `name`: one `arty` async worker
-    /// per available core (`WorkersPolicy::all()`), up to 512 shared blocking
+    /// per available core (`ThreadPool::per_processor()`), up to 512 shared blocking
     /// threads, a 1-thread passive Tokio reactor named `<name>-reactor`, and
     /// the Seismograph diagnostics monitor disabled.
     pub fn new(name: impl Into<String>) -> Self {
@@ -115,8 +115,9 @@ where
         .into_app_err("could not start the I/O reactor")?;
     let runtime = Runtime::builder()
         .name(options.name.clone())
-        .workers(WorkersPolicy::all())
-        .blocking_pool(BlockingPoolPolicy::shared().max(options.blocking_threads.max(1)))
+        .thread_pool(
+            ThreadPool::per_processor().max_blocking_threads(options.blocking_threads.max(1)),
+        )
         .monitor(monitor_policy(options.seismograph_monitor))
         .tokio_compat_with(reactor.handle())
         .build()

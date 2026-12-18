@@ -11,13 +11,13 @@ description = "Credential redaction, request correlation, and bounded request re
 [dependencies]
 base64 = "0.23"
 data_privacy = { version = "0.13", default-features = false }
-observed = { version = "0.31", default-features = false }
+observed = { version = "0.32", default-features = false }
 observed_destination_core = { version = "0.29", default-features = false }
 observed_destination_stdout = { version = "0.2", default-features = false }
 opentelemetry = { version = "0.33", default-features = false, features = ["logs"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["logs"] }
 serde = { version = "1", features = ["derive"] }
-tick = { version = "0.10", default-features = false }
+tick = { version = "0.11", default-features = false }
 tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
 

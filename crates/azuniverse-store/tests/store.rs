@@ -515,7 +515,7 @@ fn store_runs_on_arty_spawner_without_a_tokio_runtime() -> TestResult {
     let layout = layout(root.path());
     let runtime = arty::runtime::Runtime::builder()
         .name("store-arty")
-        .workers(arty::runtime::policy::WorkersPolicy::exactly(2))
+        .thread_pool(arty::runtime::ThreadPool::new().async_workers(2))
         .monitor(arty::runtime::policy::MonitorPolicy::disabled())
         .build()?;
     let outcome = runtime.scheduler().block_on(async move |cx| {
