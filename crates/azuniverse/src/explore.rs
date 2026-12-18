@@ -4,7 +4,7 @@
 use std::{
     path::PathBuf,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use axum::{
@@ -14,9 +14,9 @@ use axum::{
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse as _, Response},
-    routing::{any, get},
+    routing::{any, get, post},
 };
-use azuniverse_discovery::ServiceSnapshot;
+use azuniverse_discovery::{EndpointEntry, ServiceAnnouncement, ServiceSnapshot};
 use azuniverse_runtime::exec;
 use azuniverse_trace::Filter;
 use azuniverse_ui::{MUTATION_HEADER, is_loopback_host, paths};
@@ -26,6 +26,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     client::{self, ClientError, MAX_RESPONSE_BYTES},
     host::{HostState, PRODUCT},
+    storage_auth,
     time_fmt::rfc3339_millis,
 };
 
@@ -48,9 +49,9 @@ const FAMILY_CATALOG: &[CatalogSpec] = &[
     CatalogSpec {
         service: "azuifer",
         title: "Storage",
-        role: "Blob, Queue & Table Storage",
+        role: "Blob, Queue, Table, DFS & Files Storage",
         launch_command: "azuifer serve",
-        default_ports: "10000-10002 / admin 10005",
+        default_ports: "10000-10004 / admin 10005",
     },
     CatalogSpec {
         service: "azcipher",
@@ -91,6 +92,7 @@ pub fn router(state: Arc<HostState>) -> Router {
 
     Router::new()
         .route(paths::FLEET, get(fleet))
+        .route(paths::FLEET_DISCOVER, post(discover_local_fleet))
         .route(paths::TRACES, get(traces))
         .route(&explore_root_route, any(explore_root))
         .route(&explore_path_route, any(explore_path))
@@ -199,8 +201,22 @@ async fn forward_explore(
         return json_error(StatusCode::BAD_REQUEST, "invalid upstream explorer path");
     };
 
-    let forward_headers = collect_forward_headers(&incoming_headers);
+    let mut forward_headers = collect_forward_headers(&incoming_headers);
     let method_str = method.as_str().to_owned();
+    if service_name.eq_ignore_ascii_case("azuifer") {
+        let now = host
+            .clock
+            .as_ref()
+            .map_or_else(SystemTime::now, |clock| clock.now());
+        storage_auth::maybe_sign_storage_request(
+            endpoint_override.as_deref(),
+            &method_str,
+            &upstream_path,
+            &mut forward_headers,
+            body.len(),
+            now,
+        );
+    }
     let ca_bundle = PathBuf::from(&host.ca_bundle);
     let body_vec = body.to_vec();
 
@@ -392,6 +408,16 @@ fn is_safe_request_header(lower: &str) -> bool {
             | "x-ms-copy-source"
             | "x-ms-delete-snapshots"
             | "x-ms-client-request-id"
+            | "x-ms-type"
+            | "x-ms-content-length"
+            | "x-ms-write"
+            | "x-ms-range"
+            | "x-ms-resource-type"
+            | "x-ms-properties"
+            | "x-ms-file-permission"
+            | "x-ms-file-attributes"
+            | "x-ms-file-creation-time"
+            | "x-ms-file-last-write-time"
             | "brokerproperties"
             | "ocp-apim-subscription-key"
     ) || lower.starts_with("x-ms-meta-")
@@ -402,6 +428,8 @@ fn is_safe_response_header(name: &str) -> bool {
     matches!(
         lower.as_str(),
         "content-type"
+            | "content-length"
+            | "content-disposition"
             | "etag"
             | "last-modified"
             | "content-range"
@@ -411,6 +439,9 @@ fn is_safe_response_header(name: &str) -> bool {
             | "x-ms-blob-type"
             | "x-ms-lease-status"
             | "x-ms-lease-state"
+            | "x-ms-approximate-messages-count"
+            | "x-ms-resource-type"
+            | "x-ms-type"
             | "docker-content-digest"
             | "docker-distribution-api-version"
             | "link"
@@ -502,6 +533,163 @@ async fn fleet(State(host): Host) -> Response {
     .into_response();
     attach_proxy_security_headers(response.headers_mut());
     response
+}
+
+struct LocalDefaultSpec {
+    service: &'static str,
+    admin_port: u16,
+    endpoints: &'static [(&'static str, &'static str, u16)],
+}
+
+const LOCAL_DEFAULT_SPECS: &[LocalDefaultSpec] = &[
+    LocalDefaultSpec {
+        service: "azuifer",
+        admin_port: 10005,
+        endpoints: &[
+            ("blob", "http://127.0.0.1:10000", 10000),
+            ("queue", "http://127.0.0.1:10001", 10001),
+            ("table", "http://127.0.0.1:10002", 10002),
+            ("dfs", "http://127.0.0.1:10003", 10003),
+            ("files", "http://127.0.0.1:10004", 10004),
+        ],
+    },
+    LocalDefaultSpec {
+        service: "azcipher",
+        admin_port: 10021,
+        endpoints: &[("vault", "https://127.0.0.1:10020", 10020)],
+    },
+    LocalDefaultSpec {
+        service: "azbus",
+        admin_port: 10042,
+        endpoints: &[
+            ("amqp", "amqp://127.0.0.1:10040", 10040),
+            ("http", "http://127.0.0.1:10041", 10041),
+        ],
+    },
+    LocalDefaultSpec {
+        service: "azguard",
+        admin_port: 10051,
+        endpoints: &[("entra-oidc", "http://127.0.0.1:10050", 10050)],
+    },
+    LocalDefaultSpec {
+        service: "azcrate",
+        admin_port: 10061,
+        endpoints: &[("registry", "https://127.0.0.1:10060", 10060)],
+    },
+];
+
+/// Opt-in loopback discovery (`POST /ui/api/fleet/discover`, requires `x-azuniverse-ui: 1`).
+///
+/// Probes only the five well-known loopback admin ports for unregistered `az*` emulators
+/// and registers any live service into the host discovery registry.
+async fn discover_local_fleet(State(host): Host) -> Response {
+    let existing: Vec<String> = host
+        .registry
+        .snapshot()
+        .map(|snap| {
+            snap.services
+                .into_iter()
+                .map(|svc| svc.name.to_ascii_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut already_registered = Vec::new();
+    let mut handles = Vec::new();
+    let ca_bundle = PathBuf::from(&host.ca_bundle);
+
+    for spec in LOCAL_DEFAULT_SPECS {
+        if existing.iter().any(|name| name == spec.service) {
+            already_registered.push(spec.service);
+            continue;
+        }
+        let ca = ca_bundle.clone();
+        handles.push(exec::spawn_blocking(move || probe_local_default(spec, &ca)));
+    }
+
+    let mut discovered = Vec::new();
+    for handle in handles {
+        if let Ok(Some(announcement)) = handle.await {
+            let name = announcement.name.clone();
+            if host.registry.register(announcement).is_ok() {
+                discovered.push(name);
+            }
+        }
+    }
+
+    let mut response = Json(json!({
+        "discovered": discovered,
+        "already_registered": already_registered,
+    }))
+    .into_response();
+    attach_proxy_security_headers(response.headers_mut());
+    response
+}
+
+fn probe_local_default(
+    spec: &'static LocalDefaultSpec,
+    ca_bundle: &std::path::Path,
+) -> Option<ServiceAnnouncement> {
+    let admin_url = format!("http://127.0.0.1:{}", spec.admin_port);
+    let discover_timeout = Duration::from_millis(400);
+    let ready = match client::send_loopback(
+        &admin_url,
+        "GET",
+        "/readyz",
+        &[],
+        &[],
+        discover_timeout,
+        Some(ca_bundle),
+    ) {
+        Ok(reply) if (200..300).contains(&reply.status) => true,
+        Ok(reply) if reply.status == 404 => client::send_loopback(
+            &admin_url,
+            "GET",
+            "/healthz",
+            &[],
+            &[],
+            discover_timeout,
+            Some(ca_bundle),
+        )
+        .is_ok_and(|r| (200..300).contains(&r.status)),
+        _ => false,
+    };
+
+    if !ready {
+        return None;
+    }
+
+    // If /status reports a different product name, avoid mis-registering an unrelated local app.
+    if let Ok(reply) = client::send_loopback(
+        &admin_url,
+        "GET",
+        "/status",
+        &[],
+        &[],
+        discover_timeout,
+        Some(ca_bundle),
+    ) && (200..300).contains(&reply.status)
+        && let Ok(parsed) = serde_json::from_slice::<Value>(&reply.body)
+        && let Some(product) = parsed.get("product").and_then(Value::as_str)
+        && !product.eq_ignore_ascii_case(spec.service)
+    {
+        return None;
+    }
+
+    Some(ServiceAnnouncement {
+        name: spec.service.to_owned(),
+        admin_url,
+        endpoints: spec
+            .endpoints
+            .iter()
+            .map(|(name, url, port)| EndpointEntry {
+                name: (*name).to_owned(),
+                url: (*url).to_owned(),
+                port: *port,
+            })
+            .collect(),
+        connection_strings: Vec::new(),
+    })
 }
 
 fn probe_service(service: ServiceSnapshot, ca_bundle: &std::path::Path) -> Value {

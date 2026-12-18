@@ -56,6 +56,8 @@ SERVICE_ENDPOINTS: dict[str, list[dict[str, Any]]] = {
         {"name": "blob", "url": "http://127.0.0.1:10000", "port": 10000},
         {"name": "queue", "url": "http://127.0.0.1:10001", "port": 10001},
         {"name": "table", "url": "http://127.0.0.1:10002", "port": 10002},
+        {"name": "dfs", "url": "http://127.0.0.1:10003", "port": 10003},
+        {"name": "files", "url": "http://127.0.0.1:10004", "port": 10004},
     ],
     "azcipher": [
         {"name": "vault", "url": "https://127.0.0.1:10020", "port": 10020},
