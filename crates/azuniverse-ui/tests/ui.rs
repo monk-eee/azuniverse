@@ -95,7 +95,22 @@ async fn ui_and_assets_are_served_with_security_headers() -> TestResult {
     for (path, content_type, marker) in [
         ("/ui", "text/html", "<title>Azuniverse admin</title>"),
         ("/ui/", "text/html", r#"src="/ui/app.js""#),
-        ("/ui/app.js", "text/javascript", "\"/discovery/services\""),
+        ("/ui/app.js", "text/javascript", "./views/api.js"),
+        (
+            "/ui/views/api.js",
+            "text/javascript",
+            "\"/discovery/services\"",
+        ),
+        ("/ui/views/workbench.js", "text/javascript", "renderFleet"),
+        ("/ui/views/storage.js", "text/javascript", "renderStorage"),
+        ("/ui/views/keyvault.js", "text/javascript", "renderKeyVault"),
+        (
+            "/ui/views/servicebus.js",
+            "text/javascript",
+            "renderServiceBus",
+        ),
+        ("/ui/views/entra.js", "text/javascript", "renderEntra"),
+        ("/ui/views/registry.js", "text/javascript", "renderRegistry"),
         ("/ui/app.css", "text/css", "--border"),
     ] {
         let reply = request(addr, "GET", path, &host).await?;

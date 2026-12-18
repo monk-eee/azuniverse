@@ -1,337 +1,344 @@
-"use strict";
+// Azuniverse modern workbench shell entrypoint (ADR-0012).
+// Pure vanilla ES modules, zero external origins, textContent-only DOM, zero secret storage.
 
-// Every request goes to the public admin API on this origin. Responses are
-// rendered with textContent only, so logged paths cannot inject markup.
-(() => {
-  const PATHS = {
-    status: "/status",
-    requests: "/requests",
-    clock: "/clock",
-    clockSet: "/clock/set",
-    clockAdvance: "/clock/advance",
-    clockFreeze: "/clock/freeze",
-    clockResume: "/clock/resume",
-    faults: "/faults",
-    checkpoints: "/checkpoints",
-    services: "/discovery/services",
-  };
-  const MUTATION_HEADER = "x-azuniverse-ui";
-  const LIVE_INTERVAL_MS = 2000;
+import { PATHS, apiCall, el, toast } from "./views/api.js";
+import { renderCheckpoints, renderFaults, renderFleet, renderTraces } from "./views/workbench.js";
+import { renderStorage } from "./views/storage.js";
+import { renderKeyVault } from "./views/keyvault.js";
+import { renderServiceBus } from "./views/servicebus.js";
+import { renderEntra } from "./views/entra.js";
+import { renderRegistry } from "./views/registry.js";
 
-  const $ = (id) => document.getElementById(id);
+const THEME_KEY = "azuniverse.theme";
 
-  function el(tag, text, className) {
-    const node = document.createElement(tag);
-    if (text !== undefined && text !== null) node.textContent = String(text);
-    if (className) node.className = className;
-    return node;
-  }
+const VIEWS = {
+  fleet: { label: "Fleet Overview", group: "Workbench", render: renderFleet },
+  traces: { label: "Unified Trace Stream", group: "Workbench", render: renderTraces },
+  faults: { label: "Fault Studio", group: "Workbench", render: renderFaults },
+  checkpoints: { label: "Checkpoints", group: "Workbench", render: renderCheckpoints },
+  storage: { label: "Storage Explorer (azuifer)", group: "Explorers", render: renderStorage },
+  keyvault: { label: "Key Vault Explorer (azcipher)", group: "Explorers", render: renderKeyVault },
+  servicebus: { label: "Service Bus Explorer (azbus)", group: "Explorers", render: renderServiceBus },
+  entra: { label: "Entra ID Explorer (azguard)", group: "Explorers", render: renderEntra },
+  registry: { label: "Registry Explorer (azcrate)", group: "Explorers", render: renderRegistry },
+};
 
-  function button(label, onClick, className) {
-    const node = el("button", label, className);
-    node.type = "button";
-    node.addEventListener("click", onClick);
-    return node;
-  }
+const $ = (id) => document.getElementById(id);
 
-  function note(panel, text, kind) {
-    const node = $(`${panel}-message`);
-    node.textContent = text || "";
-    node.classList.toggle("error", kind === "error");
-  }
+let currentView = "fleet";
+let leaveHooks = [];
+let clockState = null;
 
-  function pretty(value) {
-    return typeof value === "string" ? value : JSON.stringify(value, null, 2);
-  }
-
-  async function call(method, path, body) {
-    const headers = { Accept: "application/json" };
-    if (method !== "GET") {
-      headers[MUTATION_HEADER] = "1";
-      headers["Content-Type"] = "application/json";
-    }
-    const response = await fetch(path, {
-      method,
-      headers,
-      body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
-      cache: "no-store",
-      credentials: "same-origin",
-      redirect: "error",
-    });
-    if (response.status === 404 || response.status === 405 || response.status === 501) {
-      throw new Error(`${method} ${path} is not provided by this admin server.`);
-    }
-    const text = await response.text();
-    if (!response.ok) {
-      const detail = text ? `: ${text.slice(0, 200)}` : "";
-      throw new Error(`${method} ${path} failed with ${response.status}${detail}`);
-    }
-    if (!text) return null;
+const ctx = {
+  fleet: null,
+  isRunning(serviceName) {
+    const list = ctx.fleet?.services || [];
+    return list.some(
+      (s) => String(s.name || "").toLowerCase() === serviceName.toLowerCase() && s.state !== "unreachable",
+    );
+  },
+  onLeave(fn) {
+    leaveHooks.push(fn);
+  },
+  async refreshFleet() {
     try {
-      return JSON.parse(text);
+      ctx.fleet = await apiCall("GET", PATHS.fleet);
     } catch {
-      return text;
+      ctx.fleet = null;
+    }
+    syncNavBadges();
+    await refreshClock();
+    return ctx.fleet;
+  },
+  navigate(viewId) {
+    openView(viewId);
+  },
+};
+
+function syncNavBadges() {
+  const services = ctx.fleet?.services || [];
+  const fleetEl = $("nav-count-fleet");
+  if (fleetEl) fleetEl.textContent = String(services.filter((s) => s.ready).length);
+  const faultEl = $("nav-count-faults");
+  if (faultEl && ctx.fleet?.faults) faultEl.textContent = String(ctx.fleet.faults.count ?? 0);
+  const cpEl = $("nav-count-checkpoints");
+  if (cpEl && ctx.fleet?.checkpoints) cpEl.textContent = String(ctx.fleet.checkpoints.count ?? 0);
+
+  for (const name of ["azuifer", "azcipher", "azbus", "azguard", "azcrate"]) {
+    const dot = $(`dot-${name}`);
+    if (!dot) continue;
+    const svc = services.find((s) => String(s.name || "").toLowerCase() === name);
+    dot.className = "dot";
+    if (svc) {
+      if (svc.state === "healthy") dot.classList.add("ok");
+      else if (svc.state === "degraded") dot.classList.add("warn");
+      else dot.classList.add("err");
     }
   }
+}
 
-  async function attempt(panel, work) {
-    try {
-      await work();
-    } catch (error) {
-      note(panel, error.message, "error");
-    }
+async function loadStatus() {
+  try {
+    const status = await apiCall("GET", PATHS.status);
+    const label = status && typeof status === "object"
+      ? [status.product, status.version ? `v${status.version}` : ""].filter(Boolean).join(" ")
+      : "online";
+    $("status").textContent = label || "online";
+  } catch (err) {
+    $("status").textContent = err.message;
   }
+}
 
-  function listFrom(data, key) {
-    if (Array.isArray(data)) return data;
-    if (data && Array.isArray(data[key])) return data[key];
-    return [];
-  }
+// ── Global TestClock Bar ─────────────────────────────────────────────────────
 
-  async function copy(text, panel) {
-    try {
-      await navigator.clipboard.writeText(text);
-      note(panel, `Copied ${text}`);
-    } catch {
-      note(panel, "The browser refused clipboard access.", "error");
-    }
-  }
-
-  // Status header.
-  async function loadStatus() {
-    try {
-      const status = await call("GET", PATHS.status);
-      const label = status && typeof status === "object"
-        ? [status.product, status.version].filter(Boolean).join(" ")
-        : "";
-      $("status").textContent = label || pretty(status ?? "");
-    } catch (error) {
-      $("status").textContent = error.message;
-    }
-  }
-
-  // Request inspector.
-  let liveTimer = null;
-
-  async function loadRequests() {
-    const query = new URLSearchParams();
-    for (const [id, name] of [
-      ["filter-service", "service"],
-      ["filter-status", "status"],
-      ["filter-path", "path_prefix"],
-    ]) {
-      const value = $(id).value.trim();
-      if (value) query.set(name, value);
-    }
-    query.set("limit", "100");
-    await attempt("requests", async () => {
-      const report = await call("GET", `${PATHS.requests}?${query}`);
-      const rows = listFrom(report, "requests");
-      const body = $("requests-body");
-      body.replaceChildren();
-      for (const entry of rows) {
-        const row = el("tr");
-        row.tabIndex = 0;
-        for (const value of [
-          entry.timestamp,
-          entry.service,
-          entry.method,
-          entry.path,
-          entry.status,
-          entry.duration_ms,
-        ]) {
-          row.append(el("td", value ?? ""));
-        }
-        const show = () => {
-          $("request-detail").textContent = pretty(entry);
-        };
-        row.addEventListener("click", show);
-        row.addEventListener("keydown", (event) => {
-          if (event.key === "Enter") show();
-        });
-        body.append(row);
-      }
-      const recorded = report && typeof report.recorded === "number" ? report.recorded : rows.length;
-      note("requests", `${rows.length} shown of ${recorded} recorded.`);
-    });
-  }
-
-  function setLive(on) {
-    if (liveTimer !== null) clearInterval(liveTimer);
-    liveTimer = on ? setInterval(loadRequests, LIVE_INTERVAL_MS) : null;
-  }
-
-  // Clock.
-  async function loadClock() {
-    await attempt("clock", async () => {
-      $("clock-state").textContent = pretty(await call("GET", PATHS.clock) ?? "");
-      note("clock", "");
-    });
-  }
-
-  async function clockAction(path) {
-    await attempt("clock", async () => {
-      await call("POST", path);
-      await loadClock();
-    });
-  }
-
-  function clockWithQuery(path, name, inputId) {
-    const value = $(inputId).value.trim();
-    if (!value) {
-      note("clock", `Enter a value for ${name}.`, "error");
+async function refreshClock() {
+  const bar = $("global-clock");
+  if (!bar) return;
+  try {
+    const data = await apiCall("GET", PATHS.clock);
+    if (!data || typeof data !== "object") {
+      bar.hidden = true;
       return;
     }
-    clockAction(`${path}?${new URLSearchParams({ [name]: value })}`);
+    clockState = data;
+    bar.hidden = false;
+    const iso = data.iso
+      || (typeof data.unix_ms === "number" ? new Date(data.unix_ms).toISOString().replace(".000Z", "Z") : "--");
+    clockState.iso = iso;
+    $("clock-iso").textContent = iso;
+    $("clock-dot").classList.toggle("frozen", Boolean(data.frozen));
+    $("clock-toggle").textContent = data.frozen ? "Resume" : "Freeze";
+  } catch {
+    clockState = null;
+    bar.hidden = true;
   }
+}
 
-  // Faults.
-  async function loadFaults() {
-    await attempt("faults", async () => {
-      const rules = listFrom(await call("GET", PATHS.faults), "rules");
-      const body = $("faults-body");
-      body.replaceChildren();
-      for (const saved of rules) {
-        const id = saved && saved.id !== undefined ? String(saved.id) : "";
-        const row = el("tr");
-        row.append(el("td", id), el("td"));
-        row.lastChild.append(el("pre", pretty(saved && saved.rule !== undefined ? saved.rule : saved)));
-        const cell = el("td");
-        if (id) {
-          cell.append(button("Turn off", () => removeFault(id)));
-        }
-        row.append(cell);
-        body.append(row);
-      }
-      note("faults", rules.length ? "" : "No active rules.");
+async function runClockMutation(path, label) {
+  try {
+    await apiCall("POST", path);
+    await refreshClock();
+    toast(label, "ok");
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+function wireClockBar() {
+  for (const stepBtn of document.querySelectorAll("[data-clock-step]")) {
+    stepBtn.addEventListener("click", () => {
+      const by = stepBtn.dataset.clockStep;
+      const q = new URLSearchParams({ by });
+      runClockMutation(`${PATHS.clockAdvance}?${q}`, `Clock shifted by ${by}`);
     });
   }
-
-  async function addFault() {
-    let rule;
-    try {
-      rule = JSON.parse($("fault-rule").value);
-    } catch {
-      note("faults", "The rule must be valid JSON.", "error");
-      return;
+  $("clock-toggle").addEventListener("click", () => {
+    if (clockState?.frozen) {
+      runClockMutation(PATHS.clockResume, "Clock resumed");
+    } else {
+      runClockMutation(PATHS.clockFreeze, "Clock frozen");
     }
-    await attempt("faults", async () => {
-      await call("POST", PATHS.faults, rule);
-      await loadFaults();
-    });
-  }
-
-  async function removeFault(id) {
-    await attempt("faults", async () => {
-      await call("DELETE", `${PATHS.faults}/${encodeURIComponent(id)}`);
-      await loadFaults();
-    });
-  }
-
-  // Checkpoints.
-  async function loadCheckpoints() {
-    await attempt("checkpoints", async () => {
-      const checkpoints = listFrom(await call("GET", PATHS.checkpoints), "checkpoints");
-      const list = $("checkpoints-list");
-      list.replaceChildren();
-      for (const checkpoint of checkpoints) {
-        const name = typeof checkpoint === "string" ? checkpoint : checkpoint && checkpoint.name;
-        if (!name) continue;
-        const item = el("li", name);
-        item.append(button("Restore", () => restoreCheckpoint(name), "copy"));
-        list.append(item);
-      }
-      note("checkpoints", checkpoints.length ? "" : "No checkpoints.");
-    });
-  }
-
-  async function createCheckpoint() {
-    const name = $("checkpoint-name").value.trim();
-    if (!name) {
-      note("checkpoints", "Enter a checkpoint name.", "error");
-      return;
-    }
-    await attempt("checkpoints", async () => {
-      await call("POST", PATHS.checkpoints, { name });
-      await loadCheckpoints();
-    });
-  }
-
-  async function restoreCheckpoint(name) {
-    if (!window.confirm(`Restore every running product to checkpoint "${name}"?`)) return;
-    await attempt("checkpoints", async () => {
-      await call("POST", `${PATHS.checkpoints}/${encodeURIComponent(name)}/restore`);
-      note("checkpoints", `Restored ${name}.`);
-    });
-  }
-
-  // Services.
-  async function loadServices() {
-    await attempt("services", async () => {
-      const services = listFrom(await call("GET", PATHS.services), "services");
-      const list = $("services-list");
-      list.replaceChildren();
-      for (const service of services) {
-        const card = el("article", undefined, "service");
-        card.append(el("h3", service.name));
-        if (service.admin_url) card.append(el("p", `Admin: ${service.admin_url}`, "muted"));
-        const endpoints = el("ul");
-        for (const endpoint of listFrom(service.endpoints, "endpoints")) {
-          const item = el("li", `${endpoint.name}: ${endpoint.url} (port ${endpoint.port})`);
-          item.append(button("Copy URL", () => copy(String(endpoint.url), "services"), "copy"));
-          endpoints.append(item);
-        }
-        for (const name of listFrom(service.connection_string_env, "connection_string_env")) {
-          const item = el("li", `Connection string: ${name}`);
-          item.append(button("Copy name", () => copy(String(name), "services"), "copy"));
-          endpoints.append(item);
-        }
-        card.append(endpoints);
-        list.append(card);
-      }
-      note("services", services.length ? "" : "No services registered.");
-    });
-  }
-
-  // Panel switching.
-  const LOADERS = {
-    requests: loadRequests,
-    clock: loadClock,
-    faults: loadFaults,
-    checkpoints: loadCheckpoints,
-    services: loadServices,
-  };
-
-  function show(panel) {
-    for (const tab of document.querySelectorAll("nav button[data-panel]")) {
-      const selected = tab.dataset.panel === panel;
-      tab.setAttribute("aria-pressed", String(selected));
-      $(`panel-${tab.dataset.panel}`).hidden = !selected;
-    }
-    if (panel !== "requests") {
-      $("requests-live").checked = false;
-      setLive(false);
-    }
-    LOADERS[panel]();
-  }
-
-  document.addEventListener("DOMContentLoaded", () => {
-    for (const tab of document.querySelectorAll("nav button[data-panel]")) {
-      tab.addEventListener("click", () => show(tab.dataset.panel));
-    }
-    $("requests-refresh").addEventListener("click", loadRequests);
-    $("requests-live").addEventListener("change", (event) => setLive(event.target.checked));
-    $("clock-refresh").addEventListener("click", loadClock);
-    $("clock-set").addEventListener("click", () => clockWithQuery(PATHS.clockSet, "at", "clock-at"));
-    $("clock-advance").addEventListener("click", () => clockWithQuery(PATHS.clockAdvance, "by", "clock-by"));
-    $("clock-freeze").addEventListener("click", () => clockAction(PATHS.clockFreeze));
-    $("clock-resume").addEventListener("click", () => clockAction(PATHS.clockResume));
-    $("faults-refresh").addEventListener("click", loadFaults);
-    $("fault-add").addEventListener("click", addFault);
-    $("checkpoints-refresh").addEventListener("click", loadCheckpoints);
-    $("checkpoint-create").addEventListener("click", createCheckpoint);
-    $("services-refresh").addEventListener("click", loadServices);
-    loadStatus();
-    show("requests");
   });
-})();
+  const dlg = $("clock-dialog");
+  $("clock-set-open").addEventListener("click", () => {
+    $("clock-input-at").value = clockState?.iso || new Date().toISOString();
+    dlg.showModal();
+  });
+  $("clock-cancel").addEventListener("click", () => dlg.close());
+  $("clock-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const at = $("clock-input-at").value.trim();
+    if (!at) return;
+    dlg.close();
+    const q = new URLSearchParams({ at });
+    await runClockMutation(`${PATHS.clockSet}?${q}`, `Clock set to ${at}`);
+  });
+}
+
+// ── Theme Toggle (only non-sensitive UI preference in localStorage) ──────────
+
+function applyTheme(theme) {
+  const next = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  try {
+    window.localStorage.setItem(THEME_KEY, next);
+  } catch {
+    // Ignore restricted storage contexts.
+  }
+}
+
+function initTheme() {
+  let saved = "dark";
+  try {
+    const val = window.localStorage.getItem(THEME_KEY);
+    if (val === "light" || val === "dark") saved = val;
+  } catch {
+    saved = "dark";
+  }
+  applyTheme(saved);
+  $("theme-toggle").addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme");
+    applyTheme(cur === "light" ? "dark" : "light");
+  });
+}
+
+// ── Command Palette (Cmd/Ctrl + K) ───────────────────────────────────────────
+
+function wirePalette() {
+  const dlg = $("cmd-palette");
+  const input = $("palette-input");
+  const list = $("palette-list");
+  let activeIdx = 0;
+  let currentCommands = [];
+
+  function buildCommands() {
+    const cmds = Object.entries(VIEWS).map(([id, def]) => ({
+      title: def.label,
+      meta: def.group,
+      run: () => openView(id),
+    }));
+    cmds.push(
+      {
+        title: "Toggle Dark / Light Theme",
+        meta: "Action",
+        run: () => $("theme-toggle").click(),
+      },
+      {
+        title: "Refresh Fleet Health",
+        meta: "Action",
+        run: () => ctx.refreshFleet().then(() => openView(currentView)),
+      },
+    );
+    if (clockState) {
+      cmds.push(
+        {
+          title: clockState.frozen ? "Resume TestClock" : "Freeze TestClock",
+          meta: "Clock",
+          run: () => $("clock-toggle").click(),
+        },
+        {
+          title: "Advance TestClock +1 hour",
+          meta: "Clock",
+          run: () => runClockMutation(`${PATHS.clockAdvance}?by=PT1H`, "Clock shifted +1h"),
+        },
+      );
+    }
+    return cmds;
+  }
+
+  function renderList() {
+    const q = input.value.trim().toLowerCase();
+    currentCommands = buildCommands().filter(
+      (c) => !q || c.title.toLowerCase().includes(q) || c.meta.toLowerCase().includes(q),
+    );
+    activeIdx = Math.min(activeIdx, Math.max(0, currentCommands.length - 1));
+    list.replaceChildren();
+    if (!currentCommands.length) {
+      list.append(el("li", "No matching commands.", "palette-item muted"));
+      return;
+    }
+    currentCommands.forEach((cmd, idx) => {
+      const li = el("li", undefined, "palette-item");
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", String(idx === activeIdx));
+      li.append(el("span", cmd.title), el("span", cmd.meta, "muted small mono"));
+      li.addEventListener("click", () => {
+        dlg.close();
+        cmd.run();
+      });
+      list.append(li);
+    });
+  }
+
+  function openPalette() {
+    input.value = "";
+    activeIdx = 0;
+    renderList();
+    dlg.showModal();
+    input.focus();
+  }
+
+  $("palette-open").addEventListener("click", openPalette);
+  input.addEventListener("input", () => {
+    activeIdx = 0;
+    renderList();
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      activeIdx = Math.min(activeIdx + 1, Math.max(0, currentCommands.length - 1));
+      renderList();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      activeIdx = Math.max(activeIdx - 1, 0);
+      renderList();
+    } else if (e.key === "Enter" && currentCommands[activeIdx]) {
+      e.preventDefault();
+      dlg.close();
+      currentCommands[activeIdx].run();
+    }
+  });
+  dlg.addEventListener("click", (e) => {
+    if (e.target === dlg) dlg.close();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (dlg.open) dlg.close();
+      else openPalette();
+    }
+  });
+}
+
+// ── View Router ──────────────────────────────────────────────────────────────
+
+async function openView(viewId) {
+  const id = VIEWS[viewId] ? viewId : "fleet";
+  for (const fn of leaveHooks) {
+    try {
+      fn();
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
+  leaveHooks = [];
+  currentView = id;
+
+  if (window.location.hash !== `#${id}`) {
+    window.history.replaceState(null, "", `#${id}`);
+  }
+  for (const item of document.querySelectorAll(".rail-item[data-view]")) {
+    if (item.dataset.view === id) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+
+  const root = $("workspace");
+  await VIEWS[id].render(root, ctx);
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  initTheme();
+  wireClockBar();
+  wirePalette();
+
+  const shell = document.querySelector(".shell");
+  $("rail-toggle").addEventListener("click", () => {
+    const collapsed = shell.classList.toggle("rail-collapsed");
+    $("rail-toggle").setAttribute("aria-expanded", String(!collapsed));
+  });
+
+  for (const item of document.querySelectorAll(".rail-item[data-view]")) {
+    item.addEventListener("click", () => openView(item.dataset.view));
+  }
+
+  window.addEventListener("hashchange", () => {
+    const hash = window.location.hash.replace(/^#/, "");
+    if (VIEWS[hash] && hash !== currentView) openView(hash);
+  });
+
+  await Promise.all([loadStatus(), ctx.refreshFleet()]);
+  const initial = window.location.hash.replace(/^#/, "");
+  await openView(VIEWS[initial] ? initial : "fleet");
+});
+
