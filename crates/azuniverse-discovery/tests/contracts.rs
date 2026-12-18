@@ -102,6 +102,28 @@ fn invalid_overwrite_and_cross_product_conflict_are_atomic() {
         registry.register(announcement("other", "BASH_ENV", "bad")),
         Err(DiscoveryError::InvalidEnvironmentName)
     );
+    assert_eq!(
+        registry.register(announcement("other", "PATH", "/tmp/evil")),
+        Err(DiscoveryError::InvalidEnvironmentName)
+    );
+    for allowed in [
+        ("azcipher", "AZCIPHER_VAULT_URL", "https://127.0.0.1:10020"),
+        (
+            "azguard",
+            "IDENTITY_ENDPOINT",
+            "http://127.0.0.1:10050/metadata/identity/oauth2/token",
+        ),
+        ("azcrate", "AZCRATE_REGISTRY_URL", "https://127.0.0.1:10060"),
+    ] {
+        assert!(
+            registry
+                .register(announcement(allowed.0, allowed.1, allowed.2))
+                .is_ok(),
+            "expected {} to be accepted",
+            allowed.1
+        );
+        assert!(registry.deregister(allowed.0).unwrap());
+    }
     let safe = registry
         .export(Shell::Bash, &EnvironmentOptions::default())
         .unwrap();

@@ -347,3 +347,187 @@ fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> T
     assert!(exit.success());
     Ok(())
 }
+
+#[test]
+fn explore_signs_azuifer_shared_key_and_fleet_discover_requires_header() -> TestResult {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    listener.set_nonblocking(true)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = Arc::clone(&stop);
+
+    let stub_thread = thread::spawn(move || {
+        while !stop_flag.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                    let mut buf = [0u8; 8192];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    if n == 0 {
+                        continue;
+                    }
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    let mut parts = first_line.split_whitespace();
+                    let method = parts.next().unwrap_or("");
+                    let path = parts.next().unwrap_or("");
+                    let lower_head = req.to_ascii_lowercase();
+
+                    let (status, extra_headers, body) = if method == "HEAD"
+                        && path == "/devstoreaccount1/jobs?comp=metadata"
+                    {
+                        (
+                            200,
+                            "X-Ms-Approximate-Messages-Count: 7\r\nContent-Type: application/xml\r\n",
+                            Vec::new(),
+                        )
+                    } else {
+                        let auth = req
+                            .lines()
+                            .find(|l| l.to_ascii_lowercase().starts_with("authorization:"))
+                            .and_then(|l| l.split_once(':'))
+                            .map(|(_, v)| v.trim().to_owned())
+                            .unwrap_or_default();
+                        let has_date = lower_head.contains("\nx-ms-date:");
+                        let has_ver = lower_head.contains("\nx-ms-version:");
+                        let payload = json!({
+                            "path": path,
+                            "auth": auth,
+                            "has_date": has_date,
+                            "has_version": has_ver,
+                        })
+                        .to_string();
+                        (
+                            200,
+                            "Content-Type: application/json\r\n",
+                            payload.into_bytes(),
+                        )
+                    };
+
+                    let resp = format!(
+                        "HTTP/1.1 {status} OK\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    if method != "HEAD" {
+                        let _ = stream.write_all(&body);
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let base_url = format!("http://127.0.0.1:{port}");
+    let host = Host::start(
+        &[
+            "serve",
+            "--in-memory",
+            "--admin-port",
+            "0",
+            "--identity-port",
+            "0",
+            "--shutdown-on-stdin-eof",
+        ],
+        &[],
+    )?;
+
+    let reg = json!({
+        "name": "azuifer",
+        "admin_url": base_url,
+        "endpoints": [
+            { "name": "blob", "url": base_url, "port": port },
+            { "name": "queue", "url": base_url, "port": port },
+            { "name": "table", "url": base_url, "port": port }
+        ]
+    })
+    .to_string();
+    let (status, _, _) = send_raw(
+        &host.admin,
+        "POST",
+        "/discovery/register",
+        &[UI, ("content-type", "application/json")],
+        reg.as_bytes(),
+    )?;
+    assert_eq!(status, 200);
+
+    // 1. Blob request is automatically signed with SharedKey + x-ms-date + x-ms-version.
+    let (status, _, body) = send_raw(
+        &host.admin,
+        "GET",
+        "/ui/api/explore/azuifer/devstoreaccount1?comp=list&__endpoint=blob",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 200);
+    let blob_seen: Value = serde_json::from_slice(&body)?;
+    assert!(
+        blob_seen["auth"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("SharedKey devstoreaccount1:")),
+        "expected SharedKey signature, got {blob_seen}"
+    );
+    assert_eq!(blob_seen["has_date"], true);
+    assert_eq!(blob_seen["has_version"], true);
+
+    // 2. Table request is automatically signed with SharedKeyLite.
+    let (status, _, body) = send_raw(
+        &host.admin,
+        "GET",
+        "/ui/api/explore/azuifer/devstoreaccount1/Tables?__endpoint=table",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 200);
+    let table_seen: Value = serde_json::from_slice(&body)?;
+    assert!(
+        table_seen["auth"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("SharedKeyLite devstoreaccount1:")),
+        "expected SharedKeyLite signature, got {table_seen}"
+    );
+
+    // 3. Queue HEAD passes through x-ms-approximate-messages-count for queue visibility.
+    let (status, head, _) = send_raw(
+        &host.admin,
+        "HEAD",
+        "/ui/api/explore/azuifer/devstoreaccount1/jobs?comp=metadata&__endpoint=queue",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 200);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("x-ms-approximate-messages-count: 7"),
+        "missing queue message count header in: {head}"
+    );
+
+    // 4. POST /ui/api/fleet/discover requires x-azuniverse-ui: 1 and returns JSON with header.
+    let (status, _, _) = send_raw(&host.admin, "POST", "/ui/api/fleet/discover", &[], b"{}")?;
+    assert_eq!(status, 403);
+    let (status, _, disc_body) = send_raw(
+        &host.admin,
+        "POST",
+        "/ui/api/fleet/discover",
+        &[UI, ("content-type", "application/json")],
+        b"{}",
+    )?;
+    assert_eq!(status, 200);
+    let disc: Value = serde_json::from_slice(&disc_body)?;
+    assert!(
+        disc["already_registered"]
+            .as_array()
+            .is_some_and(|arr| arr.iter().any(|v| v == "azuifer")),
+        "expected azuifer in already_registered: {disc}"
+    );
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = stub_thread.join();
+    let exit = host.stop()?;
+    assert!(exit.success());
+    Ok(())
+}

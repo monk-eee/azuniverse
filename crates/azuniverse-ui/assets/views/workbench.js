@@ -37,6 +37,22 @@ export async function renderFleet(root, ctx) {
   root.replaceChildren();
   root.append(
     viewHead("Fleet Overview", "Running local Azure emulators, health probes, endpoints, and launch hints.", [
+      btn("Discover Local", async () => {
+        try {
+          const res = await apiCall("POST", PATHS.fleetDiscover, {});
+          const found = Array.isArray(res?.discovered) ? res.discovered : [];
+          toast(
+            found.length
+              ? `Discovered ${found.join(", ")}`
+              : "No new standalone emulators found on default local ports",
+            found.length ? "ok" : "",
+          );
+          await ctx.refreshFleet();
+          await renderFleet(root, ctx);
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      }, "btn-primary"),
       btn("Refresh", () => ctx.refreshFleet().then(() => renderFleet(root, ctx))),
     ]),
   );

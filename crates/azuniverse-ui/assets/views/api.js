@@ -15,6 +15,7 @@ export const PATHS = {
   checkpoints: "/checkpoints",
   services: "/discovery/services",
   fleet: "/ui/api/fleet",
+  fleetDiscover: "/ui/api/fleet/discover",
   traces: "/ui/api/traces",
   explorePrefix: "/ui/api/explore",
 };
@@ -159,11 +160,21 @@ export async function exploreCall(service, path, options = {}) {
     credentials: "same-origin",
     redirect: "error",
   });
-  const text = await response.text();
   const respHeaders = {};
   response.headers.forEach((v, k) => {
     respHeaders[k.toLowerCase()] = v;
   });
+  if (options.binary) {
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (!response.ok) {
+      const msg = new TextDecoder().decode(bytes).slice(0, 200);
+      const err = new Error(`${service} ${method} /${pathname || ""} -> ${response.status}${msg ? `: ${msg}` : ""}`);
+      err.status = response.status;
+      throw err;
+    }
+    return { status: response.status, headers: respHeaders, bytes };
+  }
+  const text = await response.text();
   if (!response.ok) {
     const err = new Error(`${service} ${method} /${pathname || ""} -> ${response.status}${text ? `: ${text.slice(0, 200)}` : ""}`);
     err.status = response.status;
@@ -186,12 +197,43 @@ export function xmlDoc(text) {
 }
 
 export function xmlAll(root, tagName) {
-  return Array.from(root.getElementsByTagName(tagName));
+  const ns = root.getElementsByTagNameNS ? Array.from(root.getElementsByTagNameNS("*", tagName)) : [];
+  return ns.length ? ns : Array.from(root.getElementsByTagName(tagName));
 }
 
 export function xmlText(node, tagName) {
-  const found = node.getElementsByTagName(tagName)[0];
+  const found = xmlAll(node, tagName)[0];
   return found ? (found.textContent || "").trim() : "";
+}
+
+export function tryDecodeBase64(raw) {
+  const s = String(raw || "").trim();
+  if (!s || s.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(s)) return null;
+  try {
+    const bin = atob(s);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return /[\x00-\x08\x0E-\x1F]/.test(decoded) ? null : decoded;
+  } catch {
+    return null;
+  }
+}
+
+export function encodeBase64(text) {
+  const bytes = new TextEncoder().encode(String(text));
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+export function downloadBytes(bytes, filename, mime = "application/octet-stream") {
+  const blob = new Blob([bytes], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function decodeJwt(token) {
