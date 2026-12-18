@@ -97,13 +97,12 @@ For another two-service example, try
 ## See them work together
 
 The smoke checks above hit each emulator on its own. To run a real flow across
-them, use the [end-to-end order example](../examples/local-stack/README.md):
+them in **one command**, use the [end-to-end order example](../examples/local-stack/README.md):
 
-- `python3 order_flow.py --mode light` runs against **Azuifer + Azcipher +
-  Azbus** using local keys and SAS — fast and minimal for CI pipelines.
-- `python3 order_flow.py --mode azguard` adds **Azguard** so Azcipher, Azuifer,
-  and Azbus all validate RS256 Entra ID tokens and RBAC roles issued by
-  Azguard.
+- `python3 examples/local-stack/up.py --mode light --run-example` starts **Azuifer + Azcipher +
+  Azbus** using local keys and SAS, runs the order flow, and shuts down cleanly — fast and minimal for CI pipelines.
+- `python3 examples/local-stack/up.py --mode azguard --run-example` adds **Azguard** so Azcipher,
+  Azuifer, and Azbus all auto-refresh Azguard's live JWKS URL and enforce RS256 Entra ID tokens and RBAC roles.
 
 The Event Grid emulator is still planned.
 

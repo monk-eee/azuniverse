@@ -21,8 +21,29 @@ synthetic. Don't reuse them anywhere else.
 
 | File | What it does |
 | --- | --- |
+| [up.py](up.py) | One-command launcher that starts the emulators for `--mode light` or `--mode azguard`, waits for `/readyz`, optionally runs `order_flow.py` (`--run-example`), and shuts everything down cleanly |
 | [azguard.toml](azguard.toml) | Seeds the tenant, Key Vault / Storage / Service Bus resource apps, the `order-worker` client, and its role assignments (`azguard` mode only) |
 | [order_flow.py](order_flow.py) | Runs the flow in `--mode light` or `--mode azguard`. Uses only the Python standard library |
+
+## Quickest way: one command
+
+Put the emulator binaries on `PATH` (or pass `--bin-dir <dir>` / set
+`AZUIFER_BIN`, `AZCIPHER_BIN`, `AZBUS_BIN`, `AZGUARD_BIN`) and run:
+
+```sh
+cd examples/local-stack
+
+# Light mode (3 services, fast for CI) — start, run order_flow.py, and stop:
+python3 up.py --mode light --run-example
+
+# Azguard mode (4 services with live --jwks-url auto-refresh + RBAC):
+python3 up.py --mode azguard --run-example
+
+# Or leave the stack running in the foreground until Ctrl-C:
+python3 up.py --mode azguard
+```
+
+Prefer running each service in its own terminal? Follow the manual steps below.
 
 ## Before you start
 
