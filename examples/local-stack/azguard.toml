@@ -40,6 +40,14 @@ app_roles = [
 
 [[apps]]
 tenant = "azuniverse-demo"
+client_id = "8a3e1c9d-4b2f-4e7a-9c5d-1f3a6b8c9d0e"
+display_name = "Azure Container Registry (local)"
+identifier_uris = ["https://containerregistry.azure.net"]
+access_token_version = 1
+app_roles = ["AcrPull", "AcrPush"]
+
+[[apps]]
+tenant = "azuniverse-demo"
 client_id = "0e7d4c2a-5b1f-4a8e-9c3d-1f2a3b4c5d6e"
 display_name = "order-worker"
 client_secret = "local-demo-secret-not-for-prod"
@@ -61,3 +69,9 @@ tenant = "azuniverse-demo"
 resource = "Azure Service Bus (local)"
 principal = "order-worker"
 roles = ["Azure Service Bus Data Owner"]
+
+[[assignments]]
+tenant = "azuniverse-demo"
+resource = "Azure Container Registry (local)"
+principal = "order-worker"
+roles = ["AcrPull", "AcrPush"]

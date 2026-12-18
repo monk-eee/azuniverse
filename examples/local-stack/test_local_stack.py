@@ -108,6 +108,73 @@ class LocalStackLauncherTests(unittest.TestCase):
         self.assertEqual(body["name"], "azuifer")
         self.assertEqual(body["admin_url"], "http://127.0.0.1:10005")
 
+    def test_with_azcrate_light_mode_uses_auth_off_and_https_by_default(self) -> None:
+        bins = {n: Path(f"/fake/{n}") for n in ("azuifer", "azcipher", "azbus", "azcrate")}
+        specs = up.build_commands(
+            "light",
+            bins,
+            Path("/tmp/state"),
+            Path("/tmp/azguard.toml"),
+            with_azcrate=True,
+            azcrate_registry="http://127.0.0.1:5050",
+        )
+        self.assertEqual(
+            [name for name, _, _ in specs],
+            ["azuifer", "azcipher", "azbus", "azcrate"],
+        )
+        azcrate_name, azcrate_cmd, azcrate_port = specs[-1]
+        self.assertEqual(azcrate_name, "azcrate")
+        self.assertEqual(azcrate_port, 10061)
+        self.assertIn("--registry", azcrate_cmd)
+        self.assertIn("http://127.0.0.1:5050", azcrate_cmd)
+        self.assertIn("--auth", azcrate_cmd)
+        self.assertIn("off", azcrate_cmd)
+        self.assertNotIn("--allow-insecure-http", azcrate_cmd)
+
+    def test_with_azcrate_azguard_mode_wires_live_jwks_url_and_ui_registration(self) -> None:
+        bins = {
+            n: Path(f"/fake/{n}")
+            for n in ("azuniverse", "azguard", "azuifer", "azcipher", "azbus", "azcrate")
+        }
+        specs = up.build_commands(
+            "azguard",
+            bins,
+            Path("/tmp/state"),
+            Path("/tmp/azguard.toml"),
+            with_ui=True,
+            with_azcrate=True,
+            azcrate_allow_insecure_http=True,
+        )
+        self.assertEqual(
+            [name for name, _, _ in specs],
+            ["azuniverse", "azguard", "azcipher", "azuifer", "azbus", "azcrate"],
+        )
+        azcrate_cmd = dict((n, c) for n, c, _ in specs)["azcrate"]
+        self.assertIn("--allow-insecure-http", azcrate_cmd)
+        self.assertIn("--jwks-url", azcrate_cmd)
+        self.assertIn(up.JWKS_URL, azcrate_cmd)
+        self.assertIn(up.ISSUER_V1, azcrate_cmd)
+        self.assertIn(up.ISSUER_V2, azcrate_cmd)
+        self.assertIn("--audience", azcrate_cmd)
+        self.assertIn(up.REGISTRY_AUDIENCE, azcrate_cmd)
+
+        https_regs = up.build_registrations("azguard", with_azcrate=True)
+        self.assertEqual(
+            [r["name"] for r in https_regs],
+            ["azguard", "azuifer", "azcipher", "azbus", "azcrate"],
+        )
+        self.assertEqual(
+            https_regs[-1]["endpoints"][0]["url"],
+            "https://127.0.0.1:10060",
+        )
+        http_regs = up.build_registrations(
+            "azguard", with_azcrate=True, azcrate_allow_insecure_http=True
+        )
+        self.assertEqual(
+            http_regs[-1]["endpoints"][0]["url"],
+            "http://127.0.0.1:10060",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
