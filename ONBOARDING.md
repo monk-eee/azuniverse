@@ -24,9 +24,10 @@ The Cargo workspace has 15 packages on `main`: the optional
 [`azuniverse-discovery`](crates/azuniverse-discovery),
 [`azuniverse-events`](crates/azuniverse-events), and
 [`azuniverse-ui`](crates/azuniverse-ui).
-GitHub Release [`v0.2.1`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.1)
-and all 15 packages at `0.2.1` on crates.io are published
-([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)). The
+GitHub Release [`v0.3.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.0)
+and all 15 packages at `0.3.0` on crates.io are published
+([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md),
+[ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md)). The
 five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,
 Python, JavaScript, Java, and Go
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)).
