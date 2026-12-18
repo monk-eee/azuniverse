@@ -1,6 +1,6 @@
 # ADR-0012: Lightweight Modern Azuniverse UI — Full-Family Resource Explorers & Control Plane
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-18
 
 ## Context

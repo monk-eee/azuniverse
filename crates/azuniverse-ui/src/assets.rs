@@ -13,10 +13,20 @@ use crate::{FORBIDDEN_BODY, FORBIDDEN_CONTENT_TYPE, SECURITY_HEADERS, UiOptions,
 pub(crate) const INDEX: &str = include_str!("../assets/index.html");
 pub(crate) const SCRIPT: &str = include_str!("../assets/app.js");
 pub(crate) const STYLE: &str = include_str!("../assets/app.css");
+pub(crate) const VIEW_API: &str = include_str!("../assets/views/api.js");
+pub(crate) const VIEW_WORKBENCH: &str = include_str!("../assets/views/workbench.js");
+pub(crate) const VIEW_STORAGE: &str = include_str!("../assets/views/storage.js");
+pub(crate) const VIEW_KEYVAULT: &str = include_str!("../assets/views/keyvault.js");
+pub(crate) const VIEW_SERVICEBUS: &str = include_str!("../assets/views/servicebus.js");
+pub(crate) const VIEW_ENTRA: &str = include_str!("../assets/views/entra.js");
+pub(crate) const VIEW_REGISTRY: &str = include_str!("../assets/views/registry.js");
 
 const HTML: &str = "text/html; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
+
+/// Maximum total uncompressed size across all unique embedded UI assets (ADR-0012: <= 150 KiB).
+pub const MAX_ASSET_BUDGET_BYTES: usize = 150 * 1024;
 
 /// One embedded static asset served by the admin UI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,37 +61,64 @@ pub const ASSETS: &[Asset] = &[
         content_type: CSS,
         body: STYLE,
     },
+    Asset {
+        path: "/ui/views/api.js",
+        content_type: JAVASCRIPT,
+        body: VIEW_API,
+    },
+    Asset {
+        path: "/ui/views/workbench.js",
+        content_type: JAVASCRIPT,
+        body: VIEW_WORKBENCH,
+    },
+    Asset {
+        path: "/ui/views/storage.js",
+        content_type: JAVASCRIPT,
+        body: VIEW_STORAGE,
+    },
+    Asset {
+        path: "/ui/views/keyvault.js",
+        content_type: JAVASCRIPT,
+        body: VIEW_KEYVAULT,
+    },
+    Asset {
+        path: "/ui/views/servicebus.js",
+        content_type: JAVASCRIPT,
+        body: VIEW_SERVICEBUS,
+    },
+    Asset {
+        path: "/ui/views/entra.js",
+        content_type: JAVASCRIPT,
+        body: VIEW_ENTRA,
+    },
+    Asset {
+        path: "/ui/views/registry.js",
+        content_type: JAVASCRIPT,
+        body: VIEW_REGISTRY,
+    },
 ];
 
-/// Looks up an embedded UI asset by exact request path (`/ui`, `/ui/`,
-/// `/ui/app.js`, or `/ui/app.css`).
+/// Looks up an embedded UI asset by exact request path.
 pub fn asset(path: &str) -> Option<Asset> {
     ASSETS.iter().copied().find(|entry| entry.path == path)
 }
 
 #[cfg(feature = "axum")]
 pub(crate) fn routes(options: UiOptions) -> Router {
-    Router::new()
-        .route("/ui", get(index))
-        .route("/ui/", get(index))
-        .route("/ui/app.js", get(script))
-        .route("/ui/app.css", get(style))
-        .with_state(options)
-}
-
-#[cfg(feature = "axum")]
-async fn index(State(options): State<UiOptions>, headers: HeaderMap) -> Response {
-    serve(options, &headers, HTML, INDEX)
-}
-
-#[cfg(feature = "axum")]
-async fn script(State(options): State<UiOptions>, headers: HeaderMap) -> Response {
-    serve(options, &headers, JAVASCRIPT, SCRIPT)
-}
-
-#[cfg(feature = "axum")]
-async fn style(State(options): State<UiOptions>, headers: HeaderMap) -> Response {
-    serve(options, &headers, CSS, STYLE)
+    let mut router = Router::new();
+    for entry in ASSETS {
+        let content_type = entry.content_type;
+        let body = entry.body;
+        router = router.route(
+            entry.path,
+            get(
+                move |State(opts): State<UiOptions>, headers: HeaderMap| async move {
+                    serve(opts, &headers, content_type, body)
+                },
+            ),
+        );
+    }
+    router.with_state(options)
 }
 
 #[cfg(feature = "axum")]
@@ -132,21 +169,62 @@ mod tests {
 
     #[test]
     fn asset_lookup_matches_only_embedded_paths() {
-        for path in ["/ui", "/ui/", "/ui/app.js", "/ui/app.css"] {
+        for path in [
+            "/ui",
+            "/ui/",
+            "/ui/app.js",
+            "/ui/app.css",
+            "/ui/views/api.js",
+            "/ui/views/workbench.js",
+            "/ui/views/storage.js",
+            "/ui/views/keyvault.js",
+            "/ui/views/servicebus.js",
+            "/ui/views/entra.js",
+            "/ui/views/registry.js",
+        ] {
             let found = asset(path);
             assert!(found.is_some(), "missing {path}");
             assert_eq!(found.map(|entry| entry.path), Some(path));
         }
-        for missing in ["/", "/ui/missing.js", "/ui/app.js/", "/status", ""] {
+        for missing in [
+            "/",
+            "/ui/missing.js",
+            "/ui/app.js/",
+            "/ui/views/evil.js",
+            "/status",
+            "",
+        ] {
             assert!(asset(missing).is_none(), "unexpected match for {missing}");
         }
     }
 
     #[test]
+    fn total_embedded_asset_budget_stays_within_adr_0012_limit() {
+        // Count each unique embedded file once (excluding the `/ui/` alias of `/ui`).
+        let total_bytes: usize = ASSETS
+            .iter()
+            .filter(|entry| entry.path != "/ui/")
+            .map(|entry| entry.body.len())
+            .sum();
+        assert!(
+            total_bytes <= MAX_ASSET_BUDGET_BYTES,
+            "embedded UI asset budget exceeded: {total_bytes} bytes > {MAX_ASSET_BUDGET_BYTES} bytes (150 KiB)"
+        );
+    }
+
+    #[test]
     fn assets_reference_no_other_origin() {
-        for (name, asset) in [("index", INDEX), ("script", SCRIPT), ("style", STYLE)] {
-            assert!(!asset.contains("://"), "{name} names an absolute URL");
-            assert!(!asset.contains("@import"), "{name} imports a stylesheet");
+        for entry in ASSETS.iter().filter(|e| e.path != "/ui/") {
+            assert!(
+                !entry.body.contains("://"),
+                "{} names an absolute URL",
+                entry.path
+            );
+            assert!(
+                !entry.body.contains("@import"),
+                "{} imports a stylesheet",
+                entry.path
+            );
         }
         assert!(!CONTENT_SECURITY_POLICY.contains("http"));
     }
@@ -177,7 +255,14 @@ mod tests {
     }
 
     #[test]
-    fn script_calls_exactly_the_documented_admin_paths() {
+    fn script_calls_documented_admin_paths_and_forbids_unsafe_sinks() {
+        let all_js: String = ASSETS
+            .iter()
+            .filter(|e| e.content_type == JAVASCRIPT)
+            .map(|e| e.body)
+            .collect::<Vec<_>>()
+            .join("\n");
+
         for path in [
             paths::STATUS,
             paths::REQUESTS,
@@ -189,11 +274,37 @@ mod tests {
             paths::FAULTS,
             paths::CHECKPOINTS,
             paths::SERVICES,
+            paths::FLEET,
+            paths::TRACES,
+            paths::EXPLORE_PREFIX,
         ] {
-            assert!(SCRIPT.contains(&format!("\"{path}\"")), "{path}");
+            assert!(all_js.contains(&format!("\"{path}\"")), "missing {path}");
         }
-        assert!(SCRIPT.contains(&format!("\"{}\"", crate::MUTATION_HEADER)));
-        assert!(!SCRIPT.contains("innerHTML"), "render text, not markup");
-        assert!(!SCRIPT.contains("eval("));
+        assert!(all_js.contains(&format!("\"{}\"", crate::MUTATION_HEADER)));
+
+        for entry in ASSETS.iter().filter(|e| e.content_type == JAVASCRIPT) {
+            for forbidden in [
+                "innerHTML",
+                "outerHTML",
+                "insertAdjacentHTML",
+                "document.write",
+                "eval(",
+                "new Function",
+                "sessionStorage",
+            ] {
+                assert!(
+                    !entry.body.contains(forbidden),
+                    "{} contains forbidden sink {forbidden}",
+                    entry.path
+                );
+            }
+            if entry.path != "/ui/app.js" {
+                assert!(
+                    !entry.body.contains("localStorage"),
+                    "{} must not touch localStorage (reserved strictly for theme preference in app.js)",
+                    entry.path
+                );
+            }
+        }
     }
 }

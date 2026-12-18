@@ -11,7 +11,7 @@ use azuniverse_ui::{
 
 #[test]
 fn embedded_assets_and_security_headers_are_available_without_axum() {
-    assert_eq!(ASSETS.len(), 4);
+    assert_eq!(ASSETS.len(), 11);
     for (path, content_type, marker) in [
         (
             "/ui",
@@ -22,7 +22,42 @@ fn embedded_assets_and_security_headers_are_available_without_axum() {
         (
             "/ui/app.js",
             "text/javascript; charset=utf-8",
+            "./views/api.js",
+        ),
+        (
+            "/ui/views/api.js",
+            "text/javascript; charset=utf-8",
             paths::SERVICES,
+        ),
+        (
+            "/ui/views/workbench.js",
+            "text/javascript; charset=utf-8",
+            "renderFleet",
+        ),
+        (
+            "/ui/views/storage.js",
+            "text/javascript; charset=utf-8",
+            "renderStorage",
+        ),
+        (
+            "/ui/views/keyvault.js",
+            "text/javascript; charset=utf-8",
+            "renderKeyVault",
+        ),
+        (
+            "/ui/views/servicebus.js",
+            "text/javascript; charset=utf-8",
+            "renderServiceBus",
+        ),
+        (
+            "/ui/views/entra.js",
+            "text/javascript; charset=utf-8",
+            "renderEntra",
+        ),
+        (
+            "/ui/views/registry.js",
+            "text/javascript; charset=utf-8",
+            "renderRegistry",
         ),
         ("/ui/app.css", "text/css; charset=utf-8", "--border"),
     ] {
