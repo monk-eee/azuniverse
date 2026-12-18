@@ -418,7 +418,7 @@ name = "azuniverse-http"
 version = "0.2.1"
 dependencies = [
  "anyspawn",
- "bytesbuf",
+ "bytesbuf 0.16.0",
  "fetch",
  "fetch_hyper",
  "fetch_tls",
@@ -757,6 +757,20 @@ dependencies = [
  "bytes",
  "nm",
  "performables 0.5.0",
+ "plurality",
+ "smallvec",
+ "thread_aware",
+]
+
+[[package]]
+name = "bytesbuf"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "15abe1bc0c7ffac2991ecfbee16f58d44bae04303371361345eecb2b66020a6e"
+dependencies = [
+ "bytes",
+ "nm",
+ "performables 0.6.0",
  "plurality",
  "smallvec",
  "thread_aware",
@@ -1241,7 +1255,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3e135502eee79a7deac558086ab3272cdc881bccf76c71b8d51b18718ff6242"
 dependencies = [
  "bytes",
- "bytesbuf",
+ "bytesbuf 0.15.0",
  "data_privacy",
  "fetch_options",
  "fetch_tls",
@@ -1270,7 +1284,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b23676a572b5a8e9291714cda6f02afc34514e2667877dec5058e623f80ca331"
 dependencies = [
  "anyspawn",
- "bytesbuf",
+ "bytesbuf 0.15.0",
  "fetch_options",
  "fetch_tls",
  "futures",
@@ -1656,7 +1670,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af578d6b3802f71fb1de3e597c0b16bf78078792611f8b5e4b4aab58f279cecd"
 dependencies = [
  "bytes",
- "bytesbuf",
+ "bytesbuf 0.15.0",
  "derive_more",
  "futures",
  "http",
