@@ -37,7 +37,7 @@ expect_used = "deny"
 [workspace.dependencies]
 anyspawn = { version = "0.12", default-features = false, features = ["arty", "observed", "tokio"] }
 arty = { version = "0.7", default-features = false, features = ["rt", "macros"] }
-arty_tokio = "0.3"
+arty_tokio = "0.4"
 bolero = "0.13"
 fundle = "0.4"
 future_assert = "0.1"
