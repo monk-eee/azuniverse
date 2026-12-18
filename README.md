@@ -59,7 +59,7 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout) requires c
 | [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | 8 crates pinned at `=0.2.0` (`clock`, `discovery`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`) |
 | [`monk-eee/azbus`](https://github.com/monk-eee/azbus) | Azure Service Bus emulator (AMQP 1.0, queues, topics/subscriptions, AtomPub) | 8 crates pinned at `=0.2.1` (`clock`, `events`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` for development |
 | [`monk-eee/azguard`](https://github.com/monk-eee/azguard) | Microsoft Entra ID emulator (OIDC discovery, OAuth 2.0, RS256 JWKS, managed identity) | 7 crates pinned at `=0.2.1` (`clock`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`) |
-| Azcrate | Azure Container Registry / OCI Distribution v2 emulator (images, Helm charts, OCI artifacts, ACR OAuth2) | 8 crates pinned at `=0.2.1` (`clock`, `faults`, `identity`, `runtime`, `seed`, `testkit`, `tls`, `trace`) |
+| [`monk-eee/azcrate`](https://github.com/monk-eee/azcrate) | Azure Container Registry / OCI Distribution v2 compatibility facade (ORAS, streaming proxy, ACR data APIs, faults, local identity) | 7 crates pinned at `=0.2.1` (`clock`, `faults`, `identity`, `runtime`, `seed`, `tls`, `trace`), plus `testkit` for development |
 | *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | Planned |
 
 ## Crates
