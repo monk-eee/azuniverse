@@ -5,6 +5,9 @@ a patch release never does.
 
 ## Unreleased
 
+- **One-command dual-mode local stack launcher (`#66`, `#68`, `#71`):** Added stdlib-only `examples/local-stack/up.py` supporting `--mode light` (3 services, fast for CI) and `--mode azguard` (4 services wired via live `--jwks-url` auto-refresh + RBAC), `--run-example` end-to-end verification, and opt-in `--with-ui` to start the `azuniverse` Workbench UI host and register the running stack via `/discovery/register`.
+- **Unified `=0.3.0` downstream family pin table (`#69`, `#70`):** Synced `README.md` to reflect all five downstream emulators (`azuifer`, `azcipher`, `azbus`, `azguard`, `azcrate`) pinned to `azuniverse-* =0.3.0`.
+
 ## [0.3.0] - 2026-12-18
 
 - **Lightweight Modern Azuniverse UI & Full-Family Resource Explorers ([ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md) — `Accepted`, `#60`, `#62`, `#63`, `#64`):**
