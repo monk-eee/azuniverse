@@ -12,7 +12,31 @@
 
 Azuniverse is **not** an emulator and **not** a monorepo. It contains no Azure service logic (no blobs, queues, or secrets). Products are designed to run as standalone binaries; they don't require an Azuniverse process.
 
-[Run the local stack](docs/local-stack.md) | [Workbench UI](#workbench-ui) | [Interoperability](#interoperability) | [Subservices](#the-az-family) | [Architecture](#architecture) | [Crates](#crates) | [CI & release pipelines](#ci-and-release-pipelines) | [Port registry](#port-registry) | [Project docs](#project-docs)
+[Standalone usage](#standalone-host-usage) | [Run the local stack](docs/local-stack.md) | [Workbench UI](#workbench-ui) | [Interoperability](#interoperability) | [Subservices](#the-az-family) | [CI (GitHub & ADO)](#use-the-az-stack-in-ci-github-actions--azure-devops) | [Crates](#crates) | [Port registry](#port-registry) | [Project docs](#project-docs)
+
+## Standalone host usage
+
+Install the optional `azuniverse` host binary (no orchestrator is required to run any individual emulator):
+
+```sh
+# Homebrew (macOS & Linux)
+brew install monk-eee/tap/azuniverse
+
+# Or crates.io
+cargo install azuniverse --locked
+
+# Start the host + embedded Workbench UI at http://127.0.0.1:10010/ui
+azuniverse serve --in-memory
+```
+
+Export shell environment variables for registered services or export the local dev CA:
+
+```sh
+eval "$(azuniverse env --shell sh)"
+azuniverse --location ./data ca export --format pem --output ./azuniverse-ca.pem
+```
+
+To boot the whole `az*` stack (Storage + Key Vault + Service Bus + Entra ID + Container Registry + Workbench UI) in one command, see the [local stack guide](docs/local-stack.md).
 
 ## Status
 
@@ -126,6 +150,85 @@ Every subservice is a standalone Rust binary with SQLite WAL persistence (or `--
 | [`azuniverse-bench`](crates/azuniverse-bench) | On `main` | Bounded parallel load harness, latency percentiles, startup/RSS measurements, and baseline comparisons |
 | [`azuniverse-ui`](crates/azuniverse-ui) | On `main` | Feature-gated embedded web UI under `/ui` for a loopback admin server |
 | [`azuniverse`](crates/azuniverse) | On `main` | Optional host binary: `serve`, `up`, `env`, and `ca export` |
+
+## Use the `az*` stack in CI (GitHub Actions & Azure DevOps)
+
+Each `az*` emulator publishes a pinned multi-arch GHCR container (`linux/amd64`, `linux/arm64`), Homebrew formula, crates.io package, and signed native archives, so you can pull in only the Azure services your test suite needs.
+
+### GitHub Actions (multi-service example: Storage + Service Bus + Entra ID)
+
+```yaml
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      azuifer:
+        image: ghcr.io/monk-eee/azuifer:0.5.2
+        ports: [10000:10000, 10001:10001, 10002:10002, 10005:10005]
+      azbus:
+        image: ghcr.io/monk-eee/azbus:0.1.2
+        ports: [10040:10040, 10041:10041, 10042:10042]
+      azguard:
+        image: ghcr.io/monk-eee/azguard:0.1.3
+        ports: [10050:10050, 10051:10051]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for emulators
+        run: |
+          for port in 10005 10042 10051; do
+            curl --noproxy 127.0.0.1 --fail --retry 15 --retry-connrefused "http://127.0.0.1:$port/readyz"
+          done
+      - name: Run integration tests
+        env:
+          AZURE_STORAGE_CONNECTION_STRING: UseDevelopmentStorage=true
+          SERVICEBUS_CONNECTION_STRING: "Endpoint=sb://127.0.0.1:10040;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;"
+          IDENTITY_ENDPOINT: http://127.0.0.1:10050/metadata/identity/oauth2/token
+          IDENTITY_HEADER: azguard-local-identity-secret
+        run: dotnet test
+```
+
+### Azure DevOps Pipelines (`azure-pipelines.yml`)
+
+```yaml
+trigger:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+resources:
+  containers:
+    - container: azuifer
+      image: ghcr.io/monk-eee/azuifer:0.5.2
+      ports: [10000:10000, 10001:10001, 10002:10002, 10005:10005]
+    - container: azbus
+      image: ghcr.io/monk-eee/azbus:0.1.2
+      ports: [10040:10040, 10041:10041, 10042:10042]
+    - container: azguard
+      image: ghcr.io/monk-eee/azguard:0.1.3
+      ports: [10050:10050, 10051:10051]
+
+services:
+  azuifer: azuifer
+  azbus: azbus
+  azguard: azguard
+
+steps:
+  - script: |
+      for port in 10005 10042 10051; do
+        curl --noproxy 127.0.0.1 --fail --retry 15 --retry-connrefused "http://127.0.0.1:$port/readyz"
+      done
+    displayName: Wait for az* emulators
+  - script: dotnet test
+    displayName: Run integration tests
+    env:
+      AZURE_STORAGE_CONNECTION_STRING: UseDevelopmentStorage=true
+      SERVICEBUS_CONNECTION_STRING: "Endpoint=sb://127.0.0.1:10040;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;"
+      IDENTITY_ENDPOINT: http://127.0.0.1:10050/metadata/identity/oauth2/token
+      IDENTITY_HEADER: azguard-local-identity-secret
+```
+
+See each product's README for native GitHub Actions (`monk-eee/azuifer@v0.5.2`, `monk-eee/azcipher@v0.2.0`), Key Vault CA mounting (`ghcr.io/monk-eee/azcipher:0.2.0`), and Container Registry (`ghcr.io/monk-eee/azcrate:0.1.2` + `registry:3.0.0`).
 
 ## CI and release pipelines
 
