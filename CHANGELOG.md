@@ -5,8 +5,15 @@ a patch release never does.
 
 ## Unreleased
 
-- **One-command dual-mode local stack launcher (`#66`, `#68`, `#71`):** Added stdlib-only `examples/local-stack/up.py` supporting `--mode light` (3 services, fast for CI) and `--mode azguard` (4 services wired via live `--jwks-url` auto-refresh + RBAC), `--run-example` end-to-end verification, opt-in `--with-ui` to start the `azuniverse` Workbench UI host and register the running stack via `/discovery/register`, and opt-in `--with-azcrate` (`--azcrate-registry`, `--azcrate-allow-insecure-http`) to boot all 5 emulators including `Azcrate` (`v0.1.2+`) with live `--jwks-url` refresh and Workbench UI Registry Explorer registration.
-- **Unified `=0.3.0` downstream family pin table (`#69`, `#70`):** Synced `README.md` to reflect all five downstream emulators (`azuifer`, `azcipher`, `azbus`, `azguard`, `azcrate`) pinned to `azuniverse-* =0.3.0`.
+## [0.3.1] - 2026-12-19
+
+- **Live Authenticated Storage Explorer, Queue Visibility, File Downloads & Universal Discovery ([ADR-0013](docs/adr.d/0013-live-storage-explorer-and-queue-visibility.md) — `Accepted`, `#76`):**
+  - **Host-side loopback Azure Storage `SharedKey` / `SharedKeyLite` signing (`crates/azuniverse/src/storage_auth.rs`):** Signs unsigned `/ui/api/explore/azuifer/...` calls server-side using `ring` HMAC-SHA256 and `host.clock.now()` (`TestClock`-aligned `x-ms-date`) so Storage Explorer works live against default authenticated `azuifer serve` without exposing keys to the browser or logs.
+  - **5-service Storage Explorer & file downloads (`crates/azuniverse-ui/assets/views/storage.js`):** Added full **Blobs**, **Queues**, **Tables**, **Data Lake (DFS)**, and **Azure Files** tabs with binary **Download** across Blobs, DFS, and Files; `<input type="file">` blob uploads (`<= 1 MiB`); live Storage Queue approximate message counts (`x-ms-approximate-messages-count`), non-destructive peek (32), auto-Base64 decode + pretty JSON, message download, enqueue/dequeue/clear/delete, and 3 s auto-refresh.
+  - **Real Service Bus Queue / Topic / Subscription Explorer (`crates/azuniverse-ui/assets/views/servicebus.js`):** Wired directly to `azbus`'s AtomPub REST API (`servicebus-http`: `/$Resources/Queues`, `/$Resources/Topics`, `/{topic}/Subscriptions`, live `<CountDetails>` active/DLQ/scheduled badges), non-destructive `/admin/peek/{entity}` active/DLQ message inspection, message download, send/pop, and 3 s auto-refresh.
+  - **Universal discovery & one-click local probe (`POST /ui/api/fleet/discover` + `azuniverse-discovery` env allowlist):** Added opt-in **Discover Local** Fleet button (`x-azuniverse-ui: 1`) and relaxed `ServiceRegistry::register` to accept scoped `az*` / `AZURE_*` / `IDENTITY_*` / `SSL_CERT_FILE` env vars alongside `*_CONNECTION_STRING` while still rejecting generic OS variables (`PATH`, `BASH_ENV`).
+- **One-command dual-mode local stack launcher (`#66`, `#68`, `#71`, `#73`):** Added stdlib-only `examples/local-stack/up.py` supporting `--mode light` and `--mode azguard`, `--with-ui`, and `--with-azcrate`.
+- **Packaging & documentation (`#70`, `#74`, `#75`):** Updated `packaging/homebrew.py` and `crates/azuniverse/Cargo.toml` for strict `brew audit` compliance (no redundant `version`, `<= 80`-char `desc`), and expanded `README.md` with standalone host usage and GitHub Actions + Azure DevOps Pipelines CI snippets.
 
 ## [0.3.0] - 2026-12-18
 

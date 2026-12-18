@@ -323,6 +323,14 @@ fn select_target_url(service: &ServiceSnapshot, endpoint: Option<&str>) -> Optio
         {
             return Some(found.url.clone());
         }
+        if (ep.eq_ignore_ascii_case("http") || ep.eq_ignore_ascii_case("servicebus-http"))
+            && let Some(found) = service
+                .endpoints
+                .iter()
+                .find(|entry| entry.url.starts_with("http://") || entry.url.starts_with("https://"))
+        {
+            return Some(found.url.clone());
+        }
         return None;
     }
     service
@@ -563,7 +571,7 @@ const LOCAL_DEFAULT_SPECS: &[LocalDefaultSpec] = &[
         admin_port: 10042,
         endpoints: &[
             ("amqp", "amqp://127.0.0.1:10040", 10040),
-            ("http", "http://127.0.0.1:10041", 10041),
+            ("servicebus-http", "http://127.0.0.1:10041", 10041),
         ],
     },
     LocalDefaultSpec {

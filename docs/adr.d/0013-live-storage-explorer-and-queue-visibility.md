@@ -1,6 +1,8 @@
 # ADR-0013: Live Authenticated Storage Explorer, Queue Visibility & Universal Host Registration
 
-- **Status:** Proposed
+- **Status:** Accepted
+
+> **Live verification evidence (2026-12-19):** Verified end-to-end against live compiled binaries (`azuniverse`, `azuifer`, `azbus`, `azcipher`) on isolated loopback ports: all 4 services auto-registered via `AZUNIVERSE_ADMIN_URL` and appeared healthy in `/ui/api/fleet`; Storage Blobs (SharedKey create/binary upload/list/exact-byte download), Storage Queues (SharedKey count=`1` via `x-ms-approximate-messages-count` + non-destructive Base64 JSON peek), Storage Tables (`SharedKeyLite` create/insert/query), Azure Files (SharedKey share create/list), and Service Bus (`servicebus-http` AtomPub list + send + repeated non-destructive `/admin/peek` with `delivery_count == 0`) all passed with 0 errors.
 
 ## Context
 

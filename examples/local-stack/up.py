@@ -64,7 +64,7 @@ SERVICE_ENDPOINTS: dict[str, list[dict[str, Any]]] = {
     ],
     "azbus": [
         {"name": "amqp", "url": "amqp://127.0.0.1:10040", "port": 10040},
-        {"name": "http", "url": "http://127.0.0.1:10041", "port": 10041},
+        {"name": "servicebus-http", "url": "http://127.0.0.1:10041", "port": 10041},
     ],
     "azguard": [
         {"name": "oidc", "url": "http://127.0.0.1:10050", "port": 10050},
