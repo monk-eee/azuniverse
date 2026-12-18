@@ -41,6 +41,10 @@ python3 up.py --mode azguard --run-example
 
 # Or leave the stack running in the foreground until Ctrl-C:
 python3 up.py --mode azguard
+
+# Add --with-ui to also launch the Azuniverse Workbench UI (http://127.0.0.1:10010/ui)
+# and register every running emulator for live health, TestClock, and explorers:
+python3 up.py --mode azguard --with-ui
 ```
 
 Prefer running each service in its own terminal? Follow the manual steps below.

@@ -9,6 +9,7 @@ Modes:
 Examples:
   python3 up.py --mode light --run-example
   python3 up.py --mode azguard --run-example
+  python3 up.py --mode azguard --with-ui        # adds Workbench UI at http://127.0.0.1:10010/ui
   python3 up.py --mode azguard                  # stays running until Ctrl-C
 
 Standard library only; works identically on Linux, macOS, and Windows.
@@ -17,6 +18,7 @@ Standard library only; works identically on Linux, macOS, and Windows.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -24,6 +26,7 @@ import signal
 import subprocess
 import sys
 import time
+from typing import Any
 from urllib.error import URLError
 import urllib.request
 
@@ -37,10 +40,29 @@ STORAGE_AUDIENCE = "e406a681-f3d4-42a8-90b6-c2b029497af1"
 SERVICEBUS_AUDIENCE = "2b8f5c7a-1d4e-4b3a-9c6f-0a1b2c3d4e5f"
 
 ADMIN_PORTS = {
+    "azuniverse": 10010,
     "azguard": 10051,
     "azuifer": 10005,
     "azcipher": 10021,
     "azbus": 10042,
+}
+
+SERVICE_ENDPOINTS: dict[str, list[dict[str, Any]]] = {
+    "azuifer": [
+        {"name": "blob", "url": "http://127.0.0.1:10000", "port": 10000},
+        {"name": "queue", "url": "http://127.0.0.1:10001", "port": 10001},
+        {"name": "table", "url": "http://127.0.0.1:10002", "port": 10002},
+    ],
+    "azcipher": [
+        {"name": "vault", "url": "https://127.0.0.1:10020", "port": 10020},
+    ],
+    "azbus": [
+        {"name": "amqp", "url": "amqp://127.0.0.1:10040", "port": 10040},
+        {"name": "http", "url": "http://127.0.0.1:10041", "port": 10041},
+    ],
+    "azguard": [
+        {"name": "oidc", "url": "http://127.0.0.1:10050", "port": 10050},
+    ],
 }
 
 
@@ -78,11 +100,23 @@ def build_commands(
     binaries: dict[str, Path],
     state_dir: Path,
     seed_file: Path,
+    *,
+    with_ui: bool = False,
 ) -> list[tuple[str, list[str], int]]:
     """Returns ordered (service_name, argv, admin_port) tuples for `mode`."""
     vault_dir = state_dir / "vault"
+    prefix: list[tuple[str, list[str], int]] = []
+    if with_ui:
+        prefix.append(
+            (
+                "azuniverse",
+                [str(binaries["azuniverse"]), "serve", "--in-memory", "--no-identity"],
+                ADMIN_PORTS["azuniverse"],
+            )
+        )
+
     if mode == "light":
-        return [
+        return prefix + [
             (
                 "azuifer",
                 [str(binaries["azuifer"]), "serve", "--in-memory"],
@@ -118,7 +152,7 @@ def build_commands(
         ]
 
     if mode == "azguard":
-        return [
+        return prefix + [
             (
                 "azguard",
                 [
@@ -197,6 +231,43 @@ def build_commands(
     raise LauncherError(f"unsupported mode: {mode}")
 
 
+def build_registrations(mode: str) -> list[dict[str, Any]]:
+    """Builds /discovery/register payloads for every emulator started in `mode`."""
+    names = ["azuifer", "azcipher", "azbus"]
+    if mode == "azguard":
+        names = ["azguard", *names]
+    return [
+        {
+            "name": name,
+            "admin_url": f"http://127.0.0.1:{ADMIN_PORTS[name]}",
+            "endpoints": SERVICE_ENDPOINTS[name],
+        }
+        for name in names
+    ]
+
+
+def register_service(host_admin_url: str, payload: dict[str, Any]) -> None:
+    """Registers a running emulator with the local Azuniverse host."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    req = urllib.request.Request(
+        f"{host_admin_url.rstrip('/')}/discovery/register",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "x-azuniverse-ui": "1",
+        },
+    )
+    try:
+        with opener.open(req, timeout=5.0) as resp:
+            if resp.status != 200:
+                raise LauncherError(
+                    f"failed to register {payload['name']} with host (HTTP {resp.status})"
+                )
+    except (OSError, URLError) as err:
+        raise LauncherError(f"failed to register {payload['name']} with host: {err}") from err
+
+
 def wait_ready(name: str, port: int, proc: subprocess.Popen[str], timeout_s: float) -> None:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     url = f"http://127.0.0.1:{port}/readyz"
@@ -243,6 +314,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="light: 3 services (CI / fast dev, default); azguard: 4 services with live --jwks-url + RBAC.",
     )
     parser.add_argument(
+        "--with-ui",
+        action="store_true",
+        help="Also start the optional `azuniverse` host and register the stack for the /ui Workbench.",
+    )
+    parser.add_argument(
         "--run-example",
         action="store_true",
         help="Run order_flow.py after all emulators report ready, then shut down cleanly.",
@@ -274,10 +350,18 @@ def main(argv: list[str] | None = None) -> int:
     needed = ["azuifer", "azcipher", "azbus"]
     if args.mode == "azguard":
         needed = ["azguard", *needed]
+    if args.with_ui:
+        needed = ["azuniverse", *needed]
 
     binaries = {name: find_binary(name, args.bin_dir) for name in needed}
     (args.state_dir / "vault").mkdir(parents=True, exist_ok=True)
-    specs = build_commands(args.mode, binaries, args.state_dir, HERE / "azguard.toml")
+    specs = build_commands(
+        args.mode,
+        binaries,
+        args.state_dir,
+        HERE / "azguard.toml",
+        with_ui=args.with_ui,
+    )
 
     procs: list[tuple[str, subprocess.Popen[str]]] = []
     stopping = False
@@ -301,7 +385,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             procs.append((name, proc))
             wait_ready(name, admin_port, proc, args.ready_timeout)
-            print(f"  ready  {name:9s} (admin http://127.0.0.1:{admin_port}/readyz)")
+            print(f"  ready  {name:10s} (admin http://127.0.0.1:{admin_port}/readyz)")
+
+        if args.with_ui:
+            host_url = f"http://127.0.0.1:{ADMIN_PORTS['azuniverse']}"
+            for reg in build_registrations(args.mode):
+                register_service(host_url, reg)
+            print(f"  ui     {host_url}/ui")
 
         if args.run_example:
             print()
