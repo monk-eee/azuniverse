@@ -103,6 +103,7 @@ them in **one command**, use the [end-to-end order example](../examples/local-st
   Azbus** using local keys and SAS, runs the order flow, and shuts down cleanly — fast and minimal for CI pipelines.
 - `python3 examples/local-stack/up.py --mode azguard --run-example` adds **Azguard** so Azcipher,
   Azuifer, and Azbus all auto-refresh Azguard's live JWKS URL and enforce RS256 Entra ID tokens and RBAC roles.
+- Append `--with-ui` to either command to also start `azuniverse serve --in-memory --no-identity` and register the running emulators into the [Workbench UI](http://127.0.0.1:10010/ui).
 
 The Event Grid emulator is still planned.
 

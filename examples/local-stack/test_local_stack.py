@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -45,6 +48,65 @@ class LocalStackLauncherTests(unittest.TestCase):
             self.assertEqual(up.find_binary("azbus", [root]), fake)
         with self.assertRaises(up.LauncherError):
             up.find_binary("definitely-not-a-real-binary-xyz", [])
+
+    def test_with_ui_prepends_azuniverse_host_and_builds_registrations(self) -> None:
+        bins = {
+            n: Path(f"/fake/{n}")
+            for n in ("azuniverse", "azguard", "azuifer", "azcipher", "azbus")
+        }
+        specs = up.build_commands(
+            "azguard",
+            bins,
+            Path("/tmp/state"),
+            Path("/tmp/azguard.toml"),
+            with_ui=True,
+        )
+        self.assertEqual(
+            [name for name, _, _ in specs],
+            ["azuniverse", "azguard", "azcipher", "azuifer", "azbus"],
+        )
+        self.assertEqual(
+            specs[0][1],
+            [str(bins["azuniverse"]), "serve", "--in-memory", "--no-identity"],
+        )
+        light_regs = up.build_registrations("light")
+        self.assertEqual([r["name"] for r in light_regs], ["azuifer", "azcipher", "azbus"])
+        azguard_regs = up.build_registrations("azguard")
+        self.assertEqual(
+            [r["name"] for r in azguard_regs], ["azguard", "azuifer", "azcipher", "azbus"]
+        )
+
+    def test_register_service_posts_ui_header_and_json_payload(self) -> None:
+        received: list[tuple[str, str | None, dict[str, object]]] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                received.append((self.path, self.headers.get("x-azuniverse-ui"), body))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, _fmt: str, *_args: object) -> None:
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        try:
+            payload = up.build_registrations("light")[0]
+            up.register_service(f"http://127.0.0.1:{port}", payload)
+            thread.join(timeout=2.0)
+        finally:
+            server.server_close()
+
+        self.assertEqual(len(received), 1)
+        path, header_val, body = received[0]
+        self.assertEqual(path, "/discovery/register")
+        self.assertEqual(header_val, "1")
+        self.assertEqual(body["name"], "azuifer")
+        self.assertEqual(body["admin_url"], "http://127.0.0.1:10005")
 
 
 if __name__ == "__main__":
