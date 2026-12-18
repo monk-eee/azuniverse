@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Start, verify, and tear down the local emulator stack with one command.
+
+Modes:
+  --mode light    Starts Azuifer, Azcipher, and Azbus (local keys/SAS — fast for CI).
+  --mode azguard  Starts Azguard + Azuifer, Azcipher, and Azbus wired via live
+                  --jwks-url auto-refresh and RBAC across every resource service.
+
+Examples:
+  python3 up.py --mode light --run-example
+  python3 up.py --mode azguard --run-example
+  python3 up.py --mode azguard                  # stays running until Ctrl-C
+
+Standard library only; works identically on Linux, macOS, and Windows.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from urllib.error import URLError
+import urllib.request
+
+HERE = Path(__file__).resolve().parent
+
+TENANT_ID = "6f1c2a7e-0d5b-4c1e-9a3f-2b8d4e6f7a10"
+ISSUER_V1 = f"http://127.0.0.1:10050/{TENANT_ID}/"
+ISSUER_V2 = f"http://127.0.0.1:10050/{TENANT_ID}/v2.0"
+JWKS_URL = "http://127.0.0.1:10050/azuniverse-demo/discovery/v2.0/keys"
+STORAGE_AUDIENCE = "e406a681-f3d4-42a8-90b6-c2b029497af1"
+SERVICEBUS_AUDIENCE = "2b8f5c7a-1d4e-4b3a-9c6f-0a1b2c3d4e5f"
+
+ADMIN_PORTS = {
+    "azguard": 10051,
+    "azuifer": 10005,
+    "azcipher": 10021,
+    "azbus": 10042,
+}
+
+
+class LauncherError(Exception):
+    pass
+
+
+def find_binary(name: str, bin_dirs: list[Path]) -> Path:
+    """Resolves an emulator executable from <NAME>_BIN, --bin-dir, or PATH."""
+    env_key = f"{name.upper()}_BIN"
+    env_val = os.environ.get(env_key, "").strip()
+    if env_val:
+        candidate = Path(env_val)
+        if candidate.is_file():
+            return candidate
+        raise LauncherError(f"{env_key}={env_val} does not point to an executable file")
+
+    suffixes = (".exe", "") if os.name == "nt" else ("",)
+    for directory in bin_dirs:
+        for suffix in suffixes:
+            candidate = directory / f"{name}{suffix}"
+            if candidate.is_file():
+                return candidate
+
+    found = shutil.which(name)
+    if found:
+        return Path(found)
+    raise LauncherError(
+        f"could not find `{name}` on PATH (pass --bin-dir or set {env_key})"
+    )
+
+
+def build_commands(
+    mode: str,
+    binaries: dict[str, Path],
+    state_dir: Path,
+    seed_file: Path,
+) -> list[tuple[str, list[str], int]]:
+    """Returns ordered (service_name, argv, admin_port) tuples for `mode`."""
+    vault_dir = state_dir / "vault"
+    if mode == "light":
+        return [
+            (
+                "azuifer",
+                [str(binaries["azuifer"]), "serve", "--in-memory"],
+                ADMIN_PORTS["azuifer"],
+            ),
+            (
+                "azcipher",
+                [
+                    str(binaries["azcipher"]),
+                    "serve",
+                    "--in-memory",
+                    "--location",
+                    str(vault_dir),
+                    "--tls-generate",
+                    "--auth",
+                    "off",
+                ],
+                ADMIN_PORTS["azcipher"],
+            ),
+            (
+                "azbus",
+                [
+                    str(binaries["azbus"]),
+                    "serve",
+                    "--in-memory",
+                    "--queue",
+                    "orders",
+                    "--auth",
+                    "sas",
+                ],
+                ADMIN_PORTS["azbus"],
+            ),
+        ]
+
+    if mode == "azguard":
+        return [
+            (
+                "azguard",
+                [
+                    str(binaries["azguard"]),
+                    "serve",
+                    "--in-memory",
+                    "--seed",
+                    str(seed_file),
+                ],
+                ADMIN_PORTS["azguard"],
+            ),
+            (
+                "azcipher",
+                [
+                    str(binaries["azcipher"]),
+                    "serve",
+                    "--in-memory",
+                    "--location",
+                    str(vault_dir),
+                    "--tls-generate",
+                    "--auth",
+                    "jwks",
+                    "--authz",
+                    "roles",
+                    "--jwks-url",
+                    JWKS_URL,
+                    "--jwks-issuer",
+                    ISSUER_V1,
+                    "--jwks-issuer",
+                    ISSUER_V2,
+                ],
+                ADMIN_PORTS["azcipher"],
+            ),
+            (
+                "azuifer",
+                [
+                    str(binaries["azuifer"]),
+                    "serve",
+                    "--in-memory",
+                    "--oauth",
+                    "jwks",
+                    "--oauth-jwks",
+                    JWKS_URL,
+                    "--oauth-issuer",
+                    f"{ISSUER_V1},{ISSUER_V2}",
+                    "--oauth-audience",
+                    STORAGE_AUDIENCE,
+                ],
+                ADMIN_PORTS["azuifer"],
+            ),
+            (
+                "azbus",
+                [
+                    str(binaries["azbus"]),
+                    "serve",
+                    "--in-memory",
+                    "--queue",
+                    "orders",
+                    "--auth",
+                    "jwks",
+                    "--authz",
+                    "roles",
+                    "--jwks-url",
+                    JWKS_URL,
+                    "--jwks-issuer",
+                    ISSUER_V1,
+                    "--jwks-issuer",
+                    ISSUER_V2,
+                    "--jwks-audience",
+                    SERVICEBUS_AUDIENCE,
+                ],
+                ADMIN_PORTS["azbus"],
+            ),
+        ]
+
+    raise LauncherError(f"unsupported mode: {mode}")
+
+
+def wait_ready(name: str, port: int, proc: subprocess.Popen[str], timeout_s: float) -> None:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    url = f"http://127.0.0.1:{port}/readyz"
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            stderr = proc.stderr.read() if proc.stderr else ""
+            raise LauncherError(
+                f"{name} exited early (code {proc.returncode}): {stderr[-400:].strip()}"
+            )
+        try:
+            with opener.open(url, timeout=1.5) as resp:
+                if resp.status == 200:
+                    return
+        except (OSError, URLError):
+            pass
+        time.sleep(0.15)
+    raise LauncherError(f"{name} did not report ready at {url} within {timeout_s:.0f}s")
+
+
+def stop_all(procs: list[tuple[str, subprocess.Popen[str]]]) -> None:
+    for _, proc in reversed(procs):
+        if proc.poll() is None:
+            proc.terminate()
+    deadline = time.monotonic() + 5.0
+    for _, proc in reversed(procs):
+        remaining = max(0.0, deadline - time.monotonic())
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=3)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Start the local Azuniverse emulator stack in light or azguard mode."
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("light", "azguard"),
+        default=os.environ.get("LOCAL_STACK_MODE", "light"),
+        help="light: 3 services (CI / fast dev, default); azguard: 4 services with live --jwks-url + RBAC.",
+    )
+    parser.add_argument(
+        "--run-example",
+        action="store_true",
+        help="Run order_flow.py after all emulators report ready, then shut down cleanly.",
+    )
+    parser.add_argument(
+        "--bin-dir",
+        action="append",
+        type=Path,
+        default=[],
+        help="Extra directory to search for emulator binaries (repeatable).",
+    )
+    parser.add_argument(
+        "--state-dir",
+        type=Path,
+        default=HERE / "state",
+        help="Directory for Azcipher's generated local CA (default: ./state).",
+    )
+    parser.add_argument(
+        "--ready-timeout",
+        type=float,
+        default=20.0,
+        help="Seconds to wait for each emulator's /readyz endpoint (default: 20).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    needed = ["azuifer", "azcipher", "azbus"]
+    if args.mode == "azguard":
+        needed = ["azguard", *needed]
+
+    binaries = {name: find_binary(name, args.bin_dir) for name in needed}
+    (args.state_dir / "vault").mkdir(parents=True, exist_ok=True)
+    specs = build_commands(args.mode, binaries, args.state_dir, HERE / "azguard.toml")
+
+    procs: list[tuple[str, subprocess.Popen[str]]] = []
+    stopping = False
+
+    def handle_sig(_signum: int, _frame: object) -> None:
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGINT, handle_sig)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, handle_sig)
+
+    try:
+        print(f"Starting local stack ({args.mode} mode)...")
+        for name, cmd, admin_port in specs:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            procs.append((name, proc))
+            wait_ready(name, admin_port, proc, args.ready_timeout)
+            print(f"  ready  {name:9s} (admin http://127.0.0.1:{admin_port}/readyz)")
+
+        if args.run_example:
+            print()
+            env = os.environ.copy()
+            env["VAULT_CA"] = str(args.state_dir / "vault" / "azcipher-ca.pem")
+            result = subprocess.run(
+                [sys.executable, str(HERE / "order_flow.py"), "--mode", args.mode],
+                env=env,
+                check=False,
+            )
+            return result.returncode
+
+        print("\nStack is running. Press Ctrl-C to stop all emulators.")
+        while not stopping:
+            for name, proc in procs:
+                if proc.poll() is not None:
+                    raise LauncherError(f"{name} exited unexpectedly with code {proc.returncode}")
+            time.sleep(0.25)
+        print("\nStopping emulators...")
+        return 0
+    finally:
+        stop_all(procs)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except LauncherError as failure:
+        print(f"FAILED: {failure}", file=sys.stderr)
+        sys.exit(1)
