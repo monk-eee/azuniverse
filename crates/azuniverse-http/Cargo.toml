@@ -27,7 +27,7 @@ templated_uri = { version = "0.7", default-features = false }
 tick = { version = "0.10", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["net", "time"] }
 tracing = "0.1"
-uniflight = { version = "0.10", default-features = false }
+uniflight = { version = "0.11", default-features = false }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["io-util", "macros", "rt", "sync"] }
