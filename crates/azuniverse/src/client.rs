@@ -5,16 +5,23 @@ use std::{
     fmt,
     io::{self, Read as _, Write as _},
     net::{TcpStream, ToSocketAddrs as _},
+    path::Path,
+    sync::Arc,
     time::Duration,
 };
 
-/// Largest response body accepted.
+use azuniverse_ui::is_loopback_host;
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::{CertificateDer, ServerName};
+
+/// Largest response body accepted (1 MiB interactive preview cap per ADR-0012).
 pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_HEAD_BYTES: usize = 16 * 1024;
 
 #[derive(Debug)]
 pub struct Reply {
     pub status: u16,
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
@@ -26,8 +33,10 @@ impl Reply {
 
 #[derive(Debug)]
 pub enum ClientError {
-    /// Only `http://host:port` base URLs are supported.
+    /// Only `http://host:port` (or `https://host:port` for loopback explore) base URLs are supported.
     InvalidUrl,
+    /// Target host is not a loopback address (`127.0.0.1`, `[::1]`, or `localhost`).
+    NonLoopback,
     Io(io::Error),
     Malformed,
     TooLarge,
@@ -36,7 +45,8 @@ pub enum ClientError {
 impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidUrl => f.write_str("expected an http://host:port URL"),
+            Self::InvalidUrl => f.write_str("expected an http(s)://host:port URL"),
+            Self::NonLoopback => f.write_str("refusing non-loopback target URL"),
             Self::Io(error) => write!(f, "{error}"),
             Self::Malformed => f.write_str("malformed HTTP response"),
             Self::TooLarge => f.write_str("HTTP response is too large"),
@@ -64,6 +74,128 @@ pub fn authority(base: &str) -> Option<&str> {
     let rest = base.strip_prefix("http://")?;
     let authority = rest.strip_suffix('/').unwrap_or(rest);
     (!authority.is_empty() && !authority.contains(['/', '@', '?', '#', ' '])).then_some(authority)
+}
+
+/// Parses an `http://` or `https://` base URL into `(is_tls, authority_with_optional_port)`.
+pub fn parse_base(base: &str) -> Option<(bool, &str)> {
+    let (is_tls, rest) = if let Some(rest) = base.strip_prefix("http://") {
+        (false, rest)
+    } else {
+        let rest = base.strip_prefix("https://")?;
+        (true, rest)
+    };
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    (!authority.is_empty() && !authority.contains(['/', '@', '?', '#', ' ']))
+        .then_some((is_tls, authority))
+}
+
+/// Sends one HTTP/1.1 request to a strictly loopback `http://` or `https://` target (trusting
+/// `ca_pem_path` for `https://`). Never follows redirects; caps response bodies at 1 MiB.
+pub fn send_loopback(
+    base: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    timeout: Duration,
+    ca_pem_path: Option<&Path>,
+) -> Result<Reply, ClientError> {
+    let (is_tls, authority) = parse_base(base).ok_or(ClientError::InvalidUrl)?;
+    if !is_loopback_host(authority) {
+        return Err(ClientError::NonLoopback);
+    }
+    if !path.starts_with('/') || path.contains([' ', '\r', '\n']) {
+        return Err(ClientError::InvalidUrl);
+    }
+    let connect_target = if has_port(authority) {
+        authority.to_owned()
+    } else {
+        format!("{authority}:{}", if is_tls { 443 } else { 80 })
+    };
+    let addr = connect_target
+        .to_socket_addrs()?
+        .find(|a| a.ip().is_loopback())
+        .ok_or(ClientError::NonLoopback)?;
+    let mut tcp = TcpStream::connect_timeout(&addr, timeout)?;
+    tcp.set_read_timeout(Some(timeout))?;
+    tcp.set_write_timeout(Some(timeout))?;
+
+    let mut request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    for (name, value) in headers {
+        if [name, value].iter().any(|part| part.contains(['\r', '\n'])) {
+            return Err(ClientError::InvalidUrl);
+        }
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    request.push_str("\r\n");
+
+    let limit = (MAX_HEAD_BYTES + 2 * MAX_RESPONSE_BYTES) as u64;
+    let mut raw = Vec::new();
+    if is_tls {
+        let tls_cfg = build_tls_client_config(ca_pem_path)?;
+        let host_only = strip_port_for_sni(authority);
+        let server_name =
+            ServerName::try_from(host_only.to_owned()).map_err(|_| ClientError::InvalidUrl)?;
+        let conn = rustls::ClientConnection::new(Arc::new(tls_cfg), server_name)
+            .map_err(|err| ClientError::Io(io::Error::other(err)))?;
+        let mut tls = rustls::StreamOwned::new(conn, tcp);
+        tls.write_all(request.as_bytes())?;
+        tls.write_all(body)?;
+        tls.flush()?;
+        tls.take(limit + 1).read_to_end(&mut raw)?;
+    } else {
+        tcp.write_all(request.as_bytes())?;
+        tcp.write_all(body)?;
+        tcp.take(limit + 1).read_to_end(&mut raw)?;
+    }
+    if raw.len() as u64 > limit {
+        return Err(ClientError::TooLarge);
+    }
+    parse(&raw)
+}
+
+fn has_port(authority: &str) -> bool {
+    if let Some(rest) = authority.strip_prefix('[') {
+        rest.contains("]:")
+    } else {
+        authority.contains(':')
+    }
+}
+
+fn strip_port_for_sni(authority: &str) -> &str {
+    if let Some(rest) = authority.strip_prefix('[') {
+        rest.split(']').next().unwrap_or(authority)
+    } else {
+        authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host)
+    }
+}
+
+fn build_tls_client_config(
+    ca_pem_path: Option<&Path>,
+) -> Result<rustls::ClientConfig, ClientError> {
+    let mut roots = rustls::RootCertStore::empty();
+    if let Some(path) = ca_pem_path
+        && path.exists()
+    {
+        let pem_bytes = std::fs::read(path)?;
+        for cert in CertificateDer::pem_slice_iter(&pem_bytes) {
+            let der = cert.map_err(|err| ClientError::Io(io::Error::other(err)))?;
+            roots
+                .add(der)
+                .map_err(|err| ClientError::Io(io::Error::other(err)))?;
+        }
+    }
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|err| ClientError::Io(io::Error::other(err)))
+        .map(|b| b.with_root_certificates(roots).with_no_client_auth())
 }
 
 /// Sends one request with `Connection: close` and reads the whole bounded reply.
@@ -121,12 +253,18 @@ fn parse(raw: &[u8]) -> Result<Reply, ClientError> {
         .and_then(|line| line.split(' ').nth(1))
         .and_then(|code| code.parse().ok())
         .ok_or(ClientError::Malformed)?;
-    let chunked = lines.any(|line| {
-        line.split_once(':').is_some_and(|(name, value)| {
-            name.trim().eq_ignore_ascii_case("transfer-encoding")
-                && value.trim().eq_ignore_ascii_case("chunked")
-        })
-    });
+    let mut headers = Vec::new();
+    let mut chunked = false;
+    for line in lines {
+        if let Some((name, value)) = line.split_once(':') {
+            let n = name.trim();
+            let v = value.trim();
+            if n.eq_ignore_ascii_case("transfer-encoding") && v.eq_ignore_ascii_case("chunked") {
+                chunked = true;
+            }
+            headers.push((n.to_owned(), v.to_owned()));
+        }
+    }
     let body = &raw[end + 4..];
     let body = if chunked {
         dechunk(body)?
@@ -136,7 +274,11 @@ fn parse(raw: &[u8]) -> Result<Reply, ClientError> {
     if body.len() > MAX_RESPONSE_BYTES {
         return Err(ClientError::TooLarge);
     }
-    Ok(Reply { status, body })
+    Ok(Reply {
+        status,
+        headers,
+        body,
+    })
 }
 
 fn dechunk(mut input: &[u8]) -> Result<Vec<u8>, ClientError> {

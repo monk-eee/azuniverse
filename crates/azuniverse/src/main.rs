@@ -8,6 +8,7 @@ mod admin_api;
 mod ca;
 mod cli;
 mod client;
+mod explore;
 mod host;
 mod observe;
 mod time_fmt;

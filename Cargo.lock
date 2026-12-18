@@ -353,6 +353,7 @@ dependencies = [
  "azuniverse-ui",
  "clap",
  "ohno",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",
