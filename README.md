@@ -41,11 +41,11 @@ JavaScript, Java, and Go with environment variables only
 ## Architecture
 
 <p align="center">
-  <img src="assets/high_level_architecture.svg" alt="Clients connect directly to Azuifer, Azcipher, Azguard, and Azbus. Each emulator uses shared Azuniverse libraries and runs without the optional host." width="960">
+  <img src="assets/high_level_architecture.svg" alt="Clients connect directly to Azuifer, Azcipher, Azguard, Azcrate, and Azbus. Each emulator uses shared Azuniverse libraries and runs without the optional host." width="960">
 </p>
 
 1. **Library crates (`azuniverse-*`)** for products to adopt with exact version pins.
-2. **Optional host binary (`azuniverse`)** that runs a local token issuer, CA, discovery, and optional admin UI. `up` launches compatible executables already on `PATH`; clock changes fan out only to registered products. Azbus supports opt-in discovery registration and shutdown on stdin EOF. Azuifer, Azcipher, and Azguard do not register with the host.
+2. **Optional host binary (`azuniverse`)** that runs a local token issuer, CA, discovery, and optional admin UI. `up` launches compatible executables already on `PATH`; clock changes fan out only to registered products. Azbus supports opt-in discovery registration and shutdown on stdin EOF. Azuifer, Azcipher, Azguard, and Azcrate do not register with the host.
 3. **Shared CI and governance** — reusable workflows, `deny.toml`, `rustfmt.toml`, and multi-agent audit checks.
 
 The [platform contract](docs/specs/azuniverse.md#2-repository-layout) requires cross-product calls to use Azure protocols, not shared memory or private APIs. It defines loopback defaults and consistent CLI flags (`--in-memory`, `--location`, `--bind`, `--test-clock`, `--fault-injection`, `--seed`).
@@ -59,6 +59,7 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout) requires c
 | [`monk-eee/azcipher`](https://github.com/monk-eee/azcipher) | Azure Key Vault emulator (Secrets, Keys, Certificates) | 8 crates pinned at `=0.2.0` (`clock`, `discovery`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`) |
 | [`monk-eee/azbus`](https://github.com/monk-eee/azbus) | Azure Service Bus emulator (AMQP 1.0, queues, topics/subscriptions, AtomPub) | 8 crates pinned at `=0.2.1` (`clock`, `events`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` for development |
 | [`monk-eee/azguard`](https://github.com/monk-eee/azguard) | Microsoft Entra ID emulator (OIDC discovery, OAuth 2.0, RS256 JWKS, managed identity) | 7 crates pinned at `=0.2.1` (`clock`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`) |
+| Azcrate | Azure Container Registry / OCI Distribution v2 emulator (images, Helm charts, OCI artifacts, ACR OAuth2) | 8 crates pinned at `=0.2.1` (`clock`, `faults`, `identity`, `runtime`, `seed`, `testkit`, `tls`, `trace`) |
 | *(future)* Event Grid emulator | Local Event Grid delivery for Blob and custom events | Planned |
 
 ## Crates
@@ -104,7 +105,8 @@ Every port can be overridden. Defaults are assigned in blocks of 10 so products 
 | Event Grid product | `10030` delivery/API, `10031` admin | Reserved |
 | Azbus | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WebSockets, `10042` admin | Service Bus |
 | Azguard | `10050` OIDC/OAuth 2.0/managed identity, `10051` admin | Microsoft Entra ID |
-| Future products | `10060+` in blocks of 10 | Reserved |
+| Azcrate | `10060` OCI v2 / ACR registry, `10061` admin | Azure Container Registry |
+| Future products | `10070+` in blocks of 10 | Reserved |
 
 ## Roadmap
 

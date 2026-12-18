@@ -4,8 +4,9 @@
 
 Azuniverse is the shared Rust platform beneath the `az*` emulator family, not an
 emulator itself. Azuifer owns Storage, Azcipher owns Key Vault, Azbus owns
-Service Bus, and Azguard owns Entra ID behavior. Each runs standalone without
-the optional host. The host's local token issuer is separate from Azguard.
+Service Bus, Azguard owns Entra ID, and Azcrate owns Container Registry (OCI v2)
+behavior. Each runs standalone without the optional host. The host's local token
+issuer is separate from Azguard.
 
 The Cargo workspace has 15 packages on `main`: the optional
 [`azuniverse` host binary](crates/azuniverse) and fourteen platform libraries:

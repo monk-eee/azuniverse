@@ -64,8 +64,8 @@ managed-identity endpoint is experimental and runs only with
 the `AZUNIVERSE_ADMIN_URL` and `AZUNIVERSE_IDENTITY_URL` environment
 variables. It never downloads binaries.
 
-Azbus registers with the host. Azuifer, Azcipher, and Azguard do not register;
-launch them independently for the [local stack](../../docs/local-stack.md).
+Azbus registers with the host. Azuifer, Azcipher, Azguard, and Azcrate do not
+register; launch them independently for the [local stack](../../docs/local-stack.md).
 Launching a product doesn't automatically switch its clients to the host issuer
 or enroll it in clock fan-out.
 
