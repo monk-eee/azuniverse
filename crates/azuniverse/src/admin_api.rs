@@ -61,7 +61,8 @@ pub fn router(state: Arc<HostState>) -> Router {
     router
         .layer(middleware::from_fn(require_mutation_header))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .with_state(state)
+        .with_state(Arc::clone(&state))
+        .merge(crate::explore::router(state))
 }
 
 fn error(status: StatusCode, message: impl ToString) -> Response {

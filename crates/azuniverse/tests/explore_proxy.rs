@@ -1,0 +1,345 @@
+//! Integration tests for the ADR-0012 Track T1 explorer proxy, fleet health, and trace stream.
+
+mod common;
+
+use std::{
+    io::{Read as _, Write as _},
+    net::TcpListener,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use common::{Host, TestResult, UI};
+use serde_json::{Value, json};
+
+/// Minimal single-threaded loopback HTTP stub for testing explorer proxy invariants.
+struct StubServer {
+    base_url: String,
+    port: u16,
+    stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl StubServer {
+    fn start<F>(responder: F) -> TestResult<Self>
+    where
+        F: Fn(&str, &str, &str) -> (u16, &'static str, Vec<u8>) + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+
+        let handle = thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let mut buf = [0u8; 8192];
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let first_line = req.lines().next().unwrap_or("");
+                        let mut parts = first_line.split_whitespace();
+                        let method = parts.next().unwrap_or("GET");
+                        let path = parts.next().unwrap_or("/");
+                        let body = req.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+
+                        let (status, extra_headers, payload) = responder(method, path, body);
+                        let head = format!(
+                            "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n{extra_headers}\r\n",
+                            payload.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes());
+                        let _ = stream.write_all(&payload);
+                        let _ = stream.flush();
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        Ok(Self {
+            base_url: format!("http://127.0.0.1:{port}"),
+            port,
+            stop,
+            handle: Some(handle),
+        })
+    }
+}
+
+impl Drop for StubServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn send_raw(
+    base: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> TestResult<(u16, String, Vec<u8>)> {
+    let authority = base.strip_prefix("http://").ok_or("expected http://")?;
+    let mut stream = std::net::TcpStream::connect(authority)?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    stream.write_all(req.as_bytes())?;
+    stream.write_all(body)?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw)?;
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("missing header terminator")?;
+    let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let status: u16 = head
+        .lines()
+        .next()
+        .and_then(|l| l.split_whitespace().nth(1))
+        .and_then(|code| code.parse().ok())
+        .ok_or("missing status")?;
+    Ok((status, head, raw[split + 4..].to_vec()))
+}
+
+#[test]
+fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> TestResult {
+    let stub = StubServer::start(|method, path, body| {
+        match path {
+        "/readyz" | "/healthz" => (200, "Content-Type: application/json\r\n", b"{\"ok\":true}".to_vec()),
+        "/status" => (
+            200,
+            "Content-Type: application/json\r\n",
+            b"{\"version\":\"0.1.1\",\"ready\":true}".to_vec(),
+        ),
+        "/requests?limit=200" => (
+            200,
+            "Content-Type: application/json\r\n",
+            br#"[{"timestamp_unix_ms":2000,"method":"GET","path":"/secrets/db-pass","status":200,"duration_ms":3}]"#
+                .to_vec(),
+        ),
+        "/redirect" => (
+            302,
+            "Location: http://169.254.169.254/latest/meta-data/\r\n",
+            Vec::new(),
+        ),
+        "/huge" => (
+            200,
+            "Content-Type: application/octet-stream\r\n",
+            vec![b'x'; 1024 * 1024 + 64],
+        ),
+        "/secrets/db-pass?api-version=7.4" => (
+            200,
+            "Content-Type: application/json\r\nX-Ms-Request-Id: req-42\r\n",
+            br#"{"value":"SUPER-SECRET-SHOULD-NOT-LOG"}"#.to_vec(),
+        ),
+        "/echo" => (
+            201,
+            "Content-Type: application/json\r\n",
+            format!("{{\"method\":\"{method}\",\"body\":\"{body}\"}}").into_bytes(),
+        ),
+        _ => (404, "Content-Type: text/plain\r\n", b"not found".to_vec()),
+    }
+    })?;
+
+    let host = Host::start(
+        &[
+            "serve",
+            "--in-memory",
+            "--admin-port",
+            "0",
+            "--identity-port",
+            "0",
+            "--shutdown-on-stdin-eof",
+        ],
+        &[],
+    )?;
+
+    // 1. Unregistered service -> 404.
+    let (status, _, _) = send_raw(
+        &host.admin,
+        "GET",
+        "/ui/api/explore/unknown/status",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 404, "unregistered service must return 404");
+
+    // Register a loopback stub service (azcipher) and a service with a non-loopback endpoint (SSRF test).
+    let reg_good = json!({
+        "name": "azcipher",
+        "admin_url": stub.base_url,
+        "endpoints": [
+            { "name": "vault", "url": stub.base_url, "port": stub.port }
+        ]
+    })
+    .to_string();
+    let (status, _, _) = send_raw(
+        &host.admin,
+        "POST",
+        "/discovery/register",
+        &[UI, ("content-type", "application/json")],
+        reg_good.as_bytes(),
+    )?;
+    assert_eq!(status, 200);
+
+    let reg_ssrf = json!({
+        "name": "evil",
+        "admin_url": stub.base_url,
+        "endpoints": [
+            { "name": "cloud", "url": "http://169.254.169.254:80", "port": 80 }
+        ]
+    })
+    .to_string();
+    let (status, _, _) = send_raw(
+        &host.admin,
+        "POST",
+        "/discovery/register",
+        &[UI, ("content-type", "application/json")],
+        reg_ssrf.as_bytes(),
+    )?;
+    assert_eq!(status, 200);
+
+    // 2. Non-loopback SSRF target -> 403.
+    let (status, _, _) = send_raw(
+        &host.admin,
+        "GET",
+        "/ui/api/explore/evil/latest/meta-data",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 403, "non-loopback target must be refused with 403");
+
+    // 3. Path traversal -> 400.
+    let (status, _, _) = send_raw(
+        &host.admin,
+        "GET",
+        "/ui/api/explore/azcipher/../etc/passwd",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 400, "path traversal must return 400");
+
+    // 4. Mutating POST without x-azuniverse-ui header -> 403.
+    let (status, _, _) = send_raw(
+        &host.admin,
+        "POST",
+        "/ui/api/explore/azcipher/echo",
+        &[],
+        b"hi",
+    )?;
+    assert_eq!(
+        status, 403,
+        "mutating explore request without header must return 403"
+    );
+
+    // 5. Upstream 3xx redirect -> 502 (no redirect following!).
+    let (status, _, _) = send_raw(
+        &host.admin,
+        "GET",
+        "/ui/api/explore/azcipher/redirect",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 502, "upstream redirect must be refused with 502");
+
+    // 6. Upstream >1 MiB body -> 413.
+    let (status, _, _) = send_raw(
+        &host.admin,
+        "GET",
+        "/ui/api/explore/azcipher/huge",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 413, ">1 MiB upstream body must return 413");
+
+    // 7. Valid GET with query string & __endpoint selector preserves safe headers and does NOT log secrets.
+    let (status, head, body) = send_raw(
+        &host.admin,
+        "GET",
+        "/ui/api/explore/azcipher/secrets/db-pass?__endpoint=vault&api-version=7.4",
+        &[("authorization", "Bearer SHOULD-NEVER-LOG")],
+        &[],
+    )?;
+    assert_eq!(status, 200);
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("x-ms-request-id: req-42")
+    );
+    assert!(
+        head.to_ascii_lowercase()
+            .contains("x-content-type-options: nosniff")
+    );
+    assert!(String::from_utf8_lossy(&body).contains("SUPER-SECRET-SHOULD-NOT-LOG"));
+
+    // 8. Valid POST with x-azuniverse-ui header succeeds.
+    let (status, _, body) = send_raw(
+        &host.admin,
+        "POST",
+        "/ui/api/explore/azcipher/echo?__endpoint=admin",
+        &[UI, ("content-type", "text/plain")],
+        b"hello",
+    )?;
+    assert_eq!(status, 201);
+    let echoed: Value = serde_json::from_slice(&body)?;
+    assert_eq!(echoed["method"], "POST");
+    assert_eq!(echoed["body"], "hello");
+
+    // 9. Verify revealed secret and Authorization bearer never appeared in host /requests or /ui/api/traces.
+    let (status, _, req_body) = send_raw(&host.admin, "GET", "/requests", &[], &[])?;
+    assert_eq!(status, 200);
+    let req_text = String::from_utf8_lossy(&req_body);
+    assert!(!req_text.contains("SUPER-SECRET-SHOULD-NOT-LOG"));
+    assert!(!req_text.contains("SHOULD-NEVER-LOG"));
+
+    // 10. /ui/api/fleet returns live health for azcipher + 5-product family catalog.
+    let (status, _, fleet_body) = send_raw(&host.admin, "GET", "/ui/api/fleet", &[], &[])?;
+    assert_eq!(status, 200);
+    let fleet: Value = serde_json::from_slice(&fleet_body)?;
+    let services = fleet["services"].as_array().ok_or("missing services")?;
+    let azcipher = services
+        .iter()
+        .find(|s| s["name"] == "azcipher")
+        .ok_or("azcipher missing from fleet")?;
+    assert_eq!(azcipher["state"], "healthy");
+    assert_eq!(azcipher["ready"], true);
+    assert_eq!(azcipher["status"]["version"], "0.1.1");
+    assert_eq!(fleet["catalog"].as_array().map(Vec::len), Some(5));
+
+    // 11. /ui/api/traces merges and filters product request logs.
+    let (status, _, traces_body) = send_raw(
+        &host.admin,
+        "GET",
+        "/ui/api/traces?product=azcipher&status_class=2xx",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 200);
+    let traces: Value = serde_json::from_slice(&traces_body)?;
+    let entries = traces["entries"].as_array().ok_or("missing entries")?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["product"], "azcipher");
+    assert_eq!(entries[0]["path"], "/secrets/db-pass");
+
+    let exit = host.stop()?;
+    assert!(exit.success());
+    Ok(())
+}

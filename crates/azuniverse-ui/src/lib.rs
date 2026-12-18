@@ -74,6 +74,12 @@ pub mod paths {
     pub const CHECKPOINTS: &str = "/checkpoints";
     /// `GET`: the public discovery snapshot. Connection-string values are never included.
     pub const SERVICES: &str = "/discovery/services";
+    /// `GET`: unified fleet health, discovery, clock, and fault summary for the modern UI.
+    pub const FLEET: &str = "/ui/api/fleet";
+    /// `GET ?product=&status_class=&method=&path_prefix=&limit=`: merged redacted trace stream.
+    pub const TRACES: &str = "/ui/api/traces";
+    /// Base path for the loopback-only protocol explorer proxy (`/ui/api/explore/{service}/{*path}`).
+    pub const EXPLORE_PREFIX: &str = "/ui/api/explore";
 }
 
 /// Header the UI sends on every mutating request, always with a JSON content type.
