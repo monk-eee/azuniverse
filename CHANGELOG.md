@@ -5,7 +5,7 @@ a patch release never does.
 
 ## Unreleased
 
-- **One-command dual-mode local stack launcher (`#66`, `#68`, `#71`):** Added stdlib-only `examples/local-stack/up.py` supporting `--mode light` (3 services, fast for CI) and `--mode azguard` (4 services wired via live `--jwks-url` auto-refresh + RBAC), `--run-example` end-to-end verification, and opt-in `--with-ui` to start the `azuniverse` Workbench UI host and register the running stack via `/discovery/register`.
+- **One-command dual-mode local stack launcher (`#66`, `#68`, `#71`):** Added stdlib-only `examples/local-stack/up.py` supporting `--mode light` (3 services, fast for CI) and `--mode azguard` (4 services wired via live `--jwks-url` auto-refresh + RBAC), `--run-example` end-to-end verification, opt-in `--with-ui` to start the `azuniverse` Workbench UI host and register the running stack via `/discovery/register`, and opt-in `--with-azcrate` (`--azcrate-registry`, `--azcrate-allow-insecure-http`) to boot all 5 emulators including `Azcrate` (`v0.1.2+`) with live `--jwks-url` refresh and Workbench UI Registry Explorer registration.
 - **Unified `=0.3.0` downstream family pin table (`#69`, `#70`):** Synced `README.md` to reflect all five downstream emulators (`azuifer`, `azcipher`, `azbus`, `azguard`, `azcrate`) pinned to `azuniverse-* =0.3.0`.
 
 ## [0.3.0] - 2026-12-18

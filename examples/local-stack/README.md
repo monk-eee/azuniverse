@@ -45,6 +45,10 @@ python3 up.py --mode azguard
 # Add --with-ui to also launch the Azuniverse Workbench UI (http://127.0.0.1:10010/ui)
 # and register every running emulator for live health, TestClock, and explorers:
 python3 up.py --mode azguard --with-ui
+
+# Add --with-azcrate to boot all 5 emulators + the Workbench UI (including the
+# Container Registry explorer) against a local Distribution backend (default http://127.0.0.1:5000):
+python3 up.py --mode azguard --with-ui --with-azcrate --azcrate-registry http://127.0.0.1:5000
 ```
 
 Prefer running each service in its own terminal? Follow the manual steps below.

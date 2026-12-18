@@ -10,6 +10,7 @@ Examples:
   python3 up.py --mode light --run-example
   python3 up.py --mode azguard --run-example
   python3 up.py --mode azguard --with-ui        # adds Workbench UI at http://127.0.0.1:10010/ui
+  python3 up.py --mode azguard --with-ui --with-azcrate  # boots all 5 emulators + Workbench UI
   python3 up.py --mode azguard                  # stays running until Ctrl-C
 
 Standard library only; works identically on Linux, macOS, and Windows.
@@ -38,6 +39,8 @@ ISSUER_V2 = f"http://127.0.0.1:10050/{TENANT_ID}/v2.0"
 JWKS_URL = "http://127.0.0.1:10050/azuniverse-demo/discovery/v2.0/keys"
 STORAGE_AUDIENCE = "e406a681-f3d4-42a8-90b6-c2b029497af1"
 SERVICEBUS_AUDIENCE = "2b8f5c7a-1d4e-4b3a-9c6f-0a1b2c3d4e5f"
+REGISTRY_AUDIENCE = "8a3e1c9d-4b2f-4e7a-9c5d-1f3a6b8c9d0e"
+DEFAULT_AZCRATE_REGISTRY = "http://127.0.0.1:5000"
 
 ADMIN_PORTS = {
     "azuniverse": 10010,
@@ -45,6 +48,7 @@ ADMIN_PORTS = {
     "azuifer": 10005,
     "azcipher": 10021,
     "azbus": 10042,
+    "azcrate": 10061,
 }
 
 SERVICE_ENDPOINTS: dict[str, list[dict[str, Any]]] = {
@@ -62,6 +66,9 @@ SERVICE_ENDPOINTS: dict[str, list[dict[str, Any]]] = {
     ],
     "azguard": [
         {"name": "oidc", "url": "http://127.0.0.1:10050", "port": 10050},
+    ],
+    "azcrate": [
+        {"name": "registry", "url": "https://127.0.0.1:10060", "port": 10060},
     ],
 }
 
@@ -95,6 +102,45 @@ def find_binary(name: str, bin_dirs: list[Path]) -> Path:
     )
 
 
+def _azcrate_command(
+    mode: str,
+    binary: Path,
+    crate_dir: Path,
+    registry_origin: str,
+    allow_insecure_http: bool,
+) -> tuple[str, list[str], int]:
+    cmd = [
+        str(binary),
+        "serve",
+        "--registry",
+        registry_origin,
+        "--location",
+        str(crate_dir),
+    ]
+    if allow_insecure_http:
+        cmd.append("--allow-insecure-http")
+    if mode == "light":
+        cmd.extend(["--auth", "off"])
+    elif mode == "azguard":
+        cmd.extend(
+            [
+                "--auth",
+                "jwks",
+                "--jwks-url",
+                JWKS_URL,
+                "--issuer",
+                ISSUER_V1,
+                "--issuer",
+                ISSUER_V2,
+                "--audience",
+                REGISTRY_AUDIENCE,
+            ]
+        )
+    else:
+        raise LauncherError(f"unsupported mode: {mode}")
+    return ("azcrate", cmd, ADMIN_PORTS["azcrate"])
+
+
 def build_commands(
     mode: str,
     binaries: dict[str, Path],
@@ -102,9 +148,13 @@ def build_commands(
     seed_file: Path,
     *,
     with_ui: bool = False,
+    with_azcrate: bool = False,
+    azcrate_registry: str = DEFAULT_AZCRATE_REGISTRY,
+    azcrate_allow_insecure_http: bool = False,
 ) -> list[tuple[str, list[str], int]]:
     """Returns ordered (service_name, argv, admin_port) tuples for `mode`."""
     vault_dir = state_dir / "vault"
+    crate_dir = state_dir / "crate"
     prefix: list[tuple[str, list[str], int]] = []
     if with_ui:
         prefix.append(
@@ -114,136 +164,171 @@ def build_commands(
                 ADMIN_PORTS["azuniverse"],
             )
         )
+    suffix: list[tuple[str, list[str], int]] = []
+    if with_azcrate:
+        suffix.append(
+            _azcrate_command(
+                mode,
+                binaries["azcrate"],
+                crate_dir,
+                azcrate_registry,
+                azcrate_allow_insecure_http,
+            )
+        )
 
     if mode == "light":
-        return prefix + [
-            (
-                "azuifer",
-                [str(binaries["azuifer"]), "serve", "--in-memory"],
-                ADMIN_PORTS["azuifer"],
-            ),
-            (
-                "azcipher",
-                [
-                    str(binaries["azcipher"]),
-                    "serve",
-                    "--in-memory",
-                    "--location",
-                    str(vault_dir),
-                    "--tls-generate",
-                    "--auth",
-                    "off",
-                ],
-                ADMIN_PORTS["azcipher"],
-            ),
-            (
-                "azbus",
-                [
-                    str(binaries["azbus"]),
-                    "serve",
-                    "--in-memory",
-                    "--queue",
-                    "orders",
-                    "--auth",
-                    "sas",
-                ],
-                ADMIN_PORTS["azbus"],
-            ),
-        ]
+        return (
+            prefix
+            + [
+                (
+                    "azuifer",
+                    [str(binaries["azuifer"]), "serve", "--in-memory"],
+                    ADMIN_PORTS["azuifer"],
+                ),
+                (
+                    "azcipher",
+                    [
+                        str(binaries["azcipher"]),
+                        "serve",
+                        "--in-memory",
+                        "--location",
+                        str(vault_dir),
+                        "--tls-generate",
+                        "--auth",
+                        "off",
+                    ],
+                    ADMIN_PORTS["azcipher"],
+                ),
+                (
+                    "azbus",
+                    [
+                        str(binaries["azbus"]),
+                        "serve",
+                        "--in-memory",
+                        "--queue",
+                        "orders",
+                        "--auth",
+                        "sas",
+                    ],
+                    ADMIN_PORTS["azbus"],
+                ),
+            ]
+            + suffix
+        )
 
     if mode == "azguard":
-        return prefix + [
-            (
-                "azguard",
-                [
-                    str(binaries["azguard"]),
-                    "serve",
-                    "--in-memory",
-                    "--seed",
-                    str(seed_file),
-                ],
-                ADMIN_PORTS["azguard"],
-            ),
-            (
-                "azcipher",
-                [
-                    str(binaries["azcipher"]),
-                    "serve",
-                    "--in-memory",
-                    "--location",
-                    str(vault_dir),
-                    "--tls-generate",
-                    "--auth",
-                    "jwks",
-                    "--authz",
-                    "roles",
-                    "--jwks-url",
-                    JWKS_URL,
-                    "--jwks-issuer",
-                    ISSUER_V1,
-                    "--jwks-issuer",
-                    ISSUER_V2,
-                ],
-                ADMIN_PORTS["azcipher"],
-            ),
-            (
-                "azuifer",
-                [
-                    str(binaries["azuifer"]),
-                    "serve",
-                    "--in-memory",
-                    "--oauth",
-                    "jwks",
-                    "--oauth-jwks",
-                    JWKS_URL,
-                    "--oauth-issuer",
-                    f"{ISSUER_V1},{ISSUER_V2}",
-                    "--oauth-audience",
-                    STORAGE_AUDIENCE,
-                ],
-                ADMIN_PORTS["azuifer"],
-            ),
-            (
-                "azbus",
-                [
-                    str(binaries["azbus"]),
-                    "serve",
-                    "--in-memory",
-                    "--queue",
-                    "orders",
-                    "--auth",
-                    "jwks",
-                    "--authz",
-                    "roles",
-                    "--jwks-url",
-                    JWKS_URL,
-                    "--jwks-issuer",
-                    ISSUER_V1,
-                    "--jwks-issuer",
-                    ISSUER_V2,
-                    "--jwks-audience",
-                    SERVICEBUS_AUDIENCE,
-                ],
-                ADMIN_PORTS["azbus"],
-            ),
-        ]
+        return (
+            prefix
+            + [
+                (
+                    "azguard",
+                    [
+                        str(binaries["azguard"]),
+                        "serve",
+                        "--in-memory",
+                        "--seed",
+                        str(seed_file),
+                    ],
+                    ADMIN_PORTS["azguard"],
+                ),
+                (
+                    "azcipher",
+                    [
+                        str(binaries["azcipher"]),
+                        "serve",
+                        "--in-memory",
+                        "--location",
+                        str(vault_dir),
+                        "--tls-generate",
+                        "--auth",
+                        "jwks",
+                        "--authz",
+                        "roles",
+                        "--jwks-url",
+                        JWKS_URL,
+                        "--jwks-issuer",
+                        ISSUER_V1,
+                        "--jwks-issuer",
+                        ISSUER_V2,
+                    ],
+                    ADMIN_PORTS["azcipher"],
+                ),
+                (
+                    "azuifer",
+                    [
+                        str(binaries["azuifer"]),
+                        "serve",
+                        "--in-memory",
+                        "--oauth",
+                        "jwks",
+                        "--oauth-jwks",
+                        JWKS_URL,
+                        "--oauth-issuer",
+                        f"{ISSUER_V1},{ISSUER_V2}",
+                        "--oauth-audience",
+                        STORAGE_AUDIENCE,
+                    ],
+                    ADMIN_PORTS["azuifer"],
+                ),
+                (
+                    "azbus",
+                    [
+                        str(binaries["azbus"]),
+                        "serve",
+                        "--in-memory",
+                        "--queue",
+                        "orders",
+                        "--auth",
+                        "jwks",
+                        "--authz",
+                        "roles",
+                        "--jwks-url",
+                        JWKS_URL,
+                        "--jwks-issuer",
+                        ISSUER_V1,
+                        "--jwks-issuer",
+                        ISSUER_V2,
+                        "--jwks-audience",
+                        SERVICEBUS_AUDIENCE,
+                    ],
+                    ADMIN_PORTS["azbus"],
+                ),
+            ]
+            + suffix
+        )
 
     raise LauncherError(f"unsupported mode: {mode}")
 
 
-def build_registrations(mode: str) -> list[dict[str, Any]]:
+def build_registrations(
+    mode: str,
+    *,
+    with_azcrate: bool = False,
+    azcrate_allow_insecure_http: bool = False,
+) -> list[dict[str, Any]]:
     """Builds /discovery/register payloads for every emulator started in `mode`."""
     names = ["azuifer", "azcipher", "azbus"]
     if mode == "azguard":
         names = ["azguard", *names]
-    return [
-        {
-            "name": name,
-            "admin_url": f"http://127.0.0.1:{ADMIN_PORTS[name]}",
-            "endpoints": SERVICE_ENDPOINTS[name],
-        }
-        for name in names
-    ]
+    if with_azcrate:
+        names.append("azcrate")
+    registrations: list[dict[str, Any]] = []
+    for name in names:
+        if name == "azcrate":
+            scheme = "http" if azcrate_allow_insecure_http else "https"
+            endpoints = [
+                {"name": "registry", "url": f"{scheme}://127.0.0.1:10060", "port": 10060}
+            ]
+        else:
+            endpoints = SERVICE_ENDPOINTS[name]
+        registrations.append(
+            {
+                "name": name,
+                "admin_url": f"http://127.0.0.1:{ADMIN_PORTS[name]}",
+                "endpoints": endpoints,
+            }
+        )
+    return registrations
 
 
 def register_service(host_admin_url: str, payload: dict[str, Any]) -> None:
@@ -319,6 +404,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Also start the optional `azuniverse` host and register the stack for the /ui Workbench.",
     )
     parser.add_argument(
+        "--with-azcrate",
+        action="store_true",
+        help="Also start `azcrate` (ACR/OCI facade on 10060/10061; requires a running OCI backend at --azcrate-registry).",
+    )
+    parser.add_argument(
+        "--azcrate-registry",
+        default=os.environ.get("AZCRATE_REGISTRY", DEFAULT_AZCRATE_REGISTRY),
+        help=f"Upstream OCI registry origin for --with-azcrate (default: {DEFAULT_AZCRATE_REGISTRY}).",
+    )
+    parser.add_argument(
+        "--azcrate-allow-insecure-http",
+        action="store_true",
+        help="Pass --allow-insecure-http to `azcrate serve` instead of its default generated local CA HTTPS.",
+    )
+    parser.add_argument(
         "--run-example",
         action="store_true",
         help="Run order_flow.py after all emulators report ready, then shut down cleanly.",
@@ -350,17 +450,24 @@ def main(argv: list[str] | None = None) -> int:
     needed = ["azuifer", "azcipher", "azbus"]
     if args.mode == "azguard":
         needed = ["azguard", *needed]
+    if args.with_azcrate:
+        needed.append("azcrate")
     if args.with_ui:
         needed = ["azuniverse", *needed]
 
     binaries = {name: find_binary(name, args.bin_dir) for name in needed}
     (args.state_dir / "vault").mkdir(parents=True, exist_ok=True)
+    if args.with_azcrate:
+        (args.state_dir / "crate").mkdir(parents=True, exist_ok=True)
     specs = build_commands(
         args.mode,
         binaries,
         args.state_dir,
         HERE / "azguard.toml",
         with_ui=args.with_ui,
+        with_azcrate=args.with_azcrate,
+        azcrate_registry=args.azcrate_registry,
+        azcrate_allow_insecure_http=args.azcrate_allow_insecure_http,
     )
 
     procs: list[tuple[str, subprocess.Popen[str]]] = []
@@ -389,7 +496,11 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.with_ui:
             host_url = f"http://127.0.0.1:{ADMIN_PORTS['azuniverse']}"
-            for reg in build_registrations(args.mode):
+            for reg in build_registrations(
+                args.mode,
+                with_azcrate=args.with_azcrate,
+                azcrate_allow_insecure_http=args.azcrate_allow_insecure_http,
+            ):
                 register_service(host_url, reg)
             print(f"  ui     {host_url}/ui")
 
