@@ -87,17 +87,23 @@ fn with_connector(clock: &Clock, connector: TcpConnector) -> Result<HttpClient, 
     let deps = CustomDeps {
         clock: clock.clone(),
         memory: OpaqueMemory::new(GlobalPool::new()),
+        sink: observed::Sink::noop(),
         extras: (),
     };
     Ok(create_builder(
         "tokio",
         "hyper",
         move |cx| {
-            HyperTransportBuilder::new(connector, Spawner::new_tokio(None), cx.clock, cx.options)
-                .body_builder(cx.body_builder)
-                .pool_index(cx.pool_index)
-                .meter(cx.meter)
-                .build(TlsBackend::from(tls.clone()))
+            HyperTransportBuilder::new(
+                connector,
+                Spawner::new_tokio(None),
+                cx.clock,
+                cx.body_builder,
+                cx.options,
+                cx.sink,
+            )
+            .pool_index(cx.pool_index)
+            .build(TlsBackend::from(tls.clone()))
         },
         Isolation::Shared,
         deps,

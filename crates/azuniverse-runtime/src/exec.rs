@@ -172,8 +172,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use arty::runtime::Runtime;
-    use arty::runtime::policy::{MonitorPolicy, WorkersPolicy};
+    use arty::runtime::policy::MonitorPolicy;
+    use arty::runtime::{Runtime, ThreadPool};
     use hyper::rt::Executor as _;
     use std::collections::BTreeSet;
 
@@ -209,7 +209,7 @@ mod tests {
     fn installed_arty_workers_run_spawned_balanced_and_blocking_work() -> TestResult {
         let runtime = Runtime::builder()
             .name("exec-test")
-            .workers(WorkersPolicy::exactly(2))
+            .thread_pool(ThreadPool::new().async_workers(2))
             .monitor(MonitorPolicy::disabled())
             .build()?;
         let (spawned, balanced, blocking, nested, executed) = runtime
