@@ -98,7 +98,7 @@ export async function renderServiceBus(root, ctx) {
       try {
         await exploreCall("azbus", `${encodeURIComponent(name)}?api-version=2021-05`, {
           method: "PUT",
-          endpoint: "http",
+          endpoint: "servicebus-http",
           headers: { "content-type": ATOM_ENTRY_CT },
           body: QUEUE_CREATE_XML,
         });
@@ -143,7 +143,7 @@ export async function renderServiceBus(root, ctx) {
 
     const refreshCounts = async () => {
       try {
-        const res = await exploreCall("azbus", `${entity.httpPath}?api-version=2021-05`, { endpoint: "http" });
+        const res = await exploreCall("azbus", `${entity.httpPath}?api-version=2021-05`, { endpoint: "servicebus-http" });
         const parsed = parseAtomEntries(res.text)[0];
         if (parsed) {
           activePill.textContent = `active ${parsed.active}`;
@@ -245,7 +245,7 @@ export async function renderServiceBus(root, ctx) {
             if (labelIn.value.trim()) props.Label = labelIn.value.trim();
             await exploreCall("azbus", `${entity.httpPath}/messages`, {
               method: "POST",
-              endpoint: "http",
+              endpoint: "servicebus-http",
               headers: {
                 "content-type": "application/json",
                 BrokerProperties: JSON.stringify(props),
@@ -269,7 +269,7 @@ export async function renderServiceBus(root, ctx) {
           try {
             const res = await exploreCall("azbus", `${entity.httpPath}${suffix}`, {
               method: "DELETE",
-              endpoint: "http",
+              endpoint: "servicebus-http",
             });
             toast(res.status === 204 ? "Queue is empty" : "Popped 1 message", res.status === 204 ? "" : "ok");
             await peek(currentSubqueue);
@@ -292,7 +292,7 @@ export async function renderServiceBus(root, ctx) {
     entityList.replaceChildren();
     const items = [];
     try {
-      const qRes = await exploreCall("azbus", "$Resources/Queues?api-version=2021-05", { endpoint: "http" });
+      const qRes = await exploreCall("azbus", "$Resources/Queues?api-version=2021-05", { endpoint: "servicebus-http" });
       for (const q of parseAtomEntries(qRes.text)) {
         const enc = encodeURIComponent(q.name);
         items.push({
@@ -311,7 +311,7 @@ export async function renderServiceBus(root, ctx) {
     }
 
     try {
-      const tRes = await exploreCall("azbus", "$Resources/Topics?api-version=2021-05", { endpoint: "http" });
+      const tRes = await exploreCall("azbus", "$Resources/Topics?api-version=2021-05", { endpoint: "servicebus-http" });
       for (const t of parseAtomEntries(tRes.text)) {
         const encT = encodeURIComponent(t.name);
         items.push({
@@ -325,7 +325,7 @@ export async function renderServiceBus(root, ctx) {
           ...t,
         });
         try {
-          const sRes = await exploreCall("azbus", `${encT}/Subscriptions?api-version=2021-05`, { endpoint: "http" });
+          const sRes = await exploreCall("azbus", `${encT}/Subscriptions?api-version=2021-05`, { endpoint: "servicebus-http" });
           for (const s of parseAtomEntries(sRes.text)) {
             const subPath = `${encT}/Subscriptions/${encodeURIComponent(s.name)}`;
             items.push({
@@ -369,7 +369,7 @@ export async function renderServiceBus(root, ctx) {
             try {
               await exploreCall("azbus", `${item.httpPath}?api-version=2021-05`, {
                 method: "DELETE",
-                endpoint: "http",
+                endpoint: "servicebus-http",
               });
               toast(`Deleted queue "${item.label}"`, "ok");
               await loadEntities();
