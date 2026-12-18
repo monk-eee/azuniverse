@@ -386,7 +386,7 @@ class HomebrewFormulaTests(unittest.TestCase):
 
             self.assertIn("class Azuniverse < Formula\n", first)
             self.assertIn('homepage "https://github.com/monk-eee/azuniverse"\n', first)
-            self.assertIn(f'version "{value}"\n', first)
+            self.assertNotIn('version "', first)
             self.assertIn('license any_of: ["MIT", "Apache-2.0"]\n', first)
             self.assertIn('bin.install "azuniverse"\n', first)
             self.assertIn(
