@@ -4,9 +4,9 @@
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use azuniverse_ui::{
-    ASSETS, CONTENT_SECURITY_POLICY, FORBIDDEN_BODY, FORBIDDEN_CONTENT_TYPE, MUTATION_HEADER,
-    SECURITY_HEADERS, UiError, UiOptions, asset, is_loopback_host, paths, validate_bind,
-    validate_host,
+    ASSETS, BINARY_ASSETS, CONTENT_SECURITY_POLICY, FORBIDDEN_BODY, FORBIDDEN_CONTENT_TYPE,
+    MUTATION_HEADER, SECURITY_HEADERS, UiError, UiOptions, asset, binary_asset, is_loopback_host,
+    paths, validate_bind, validate_host,
 };
 
 #[test]
@@ -68,6 +68,13 @@ fn embedded_assets_and_security_headers_are_available_without_axum() {
             assert_eq!(entry.content_type, content_type);
             assert!(entry.body.contains(marker), "{path}");
         }
+    }
+    assert_eq!(BINARY_ASSETS.len(), 1);
+    let logo = binary_asset("/ui/logo.png");
+    assert!(logo.is_some());
+    if let Some(logo) = logo {
+        assert_eq!(logo.content_type, "image/png");
+        assert!(logo.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
     }
     assert!(asset("/ui/missing.js").is_none());
     assert!(asset(paths::STATUS).is_none());

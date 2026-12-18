@@ -25,7 +25,9 @@ use std::{error::Error, fmt, net::SocketAddr};
 use axum::Router;
 
 #[cfg(feature = "ui")]
-pub use assets::{ASSETS, Asset, MAX_ASSET_BUDGET_BYTES, asset};
+pub use assets::{
+    ASSETS, Asset, BINARY_ASSETS, BinaryAsset, MAX_ASSET_BUDGET_BYTES, asset, binary_asset,
+};
 pub use guard::{is_loopback_host, validate_host};
 
 /// Same-origin only: no inline script or style, no framing, no external fetches.

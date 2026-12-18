@@ -129,6 +129,62 @@ async fn ui_and_assets_are_served_with_security_headers() -> TestResult {
     Ok(())
 }
 
+async fn request_bytes(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    host: &str,
+) -> Result<(u16, Vec<(String, String)>, Vec<u8>), Box<dyn Error>> {
+    let mut stream = TcpStream::connect(addr).await?;
+    let request = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).await?;
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or("no header terminator")?;
+    let head = String::from_utf8(raw[..split].to_vec())?;
+    let mut lines = head.lines();
+    let status = lines
+        .next()
+        .and_then(|line| line.split(' ').nth(1))
+        .ok_or("no status line")?
+        .parse()?;
+    let headers = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
+        .collect();
+    Ok((status, headers, raw[split + 4..].to_vec()))
+}
+
+#[tokio::test]
+async fn binary_logo_is_served_with_security_headers_and_host_guard() -> TestResult {
+    let addr = start(None, UiOptions::default()).await?;
+    let host = addr.to_string();
+    let (status, headers, body) = request_bytes(addr, "GET", "/ui/logo.png", &host).await?;
+    assert_eq!(status, 200);
+    let reply = Reply {
+        status,
+        headers,
+        body: String::new(),
+    };
+    assert_eq!(reply.header("content-type"), Some("image/png"));
+    assert!(body.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert_secured(&reply);
+
+    let (bad_status, _, bad_body) = request_bytes(
+        addr,
+        "GET",
+        "/ui/logo.png",
+        &format!("evil.example:{}", addr.port()),
+    )
+    .await?;
+    assert_eq!(bad_status, 403);
+    assert!(!bad_body.starts_with(b"\x89PNG"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn only_ui_routes_are_mounted_and_only_for_get() -> TestResult {
     let addr = start(None, UiOptions::default()).await?;
