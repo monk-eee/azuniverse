@@ -14,7 +14,7 @@ the provided port blocks document defaults but don't reserve sockets.
 Public URLs must not contain credentials (including secrets in URL paths).
 Snapshots list connection-string variable names, not values.
 
-Connection-string names are uppercase and end in `_CONNECTION_STRING`.
+Environment variable names are uppercase and restricted to `*_CONNECTION_STRING`, `AZ{UIFER,CIPHER,BUS,GUARD,CRATE,UNIVERSE}_*`, `AZURE_*`, `IDENTITY_ENDPOINT`, `IDENTITY_HEADER`, and `SSL_CERT_FILE` (rejecting generic shell/OS variables such as `PATH` or `BASH_ENV`).
 This prevents an announcement from setting shell or loader control variables.
 Duplicate variable names across products are rejected. Identity and CA
 exports come from the host, not product announcements.

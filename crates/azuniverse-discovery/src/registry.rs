@@ -187,14 +187,7 @@ fn validate(announcement: &ServiceAnnouncement) -> Result<BTreeSet<String>, Disc
     let mut env = BTreeSet::new();
     for entry in &announcement.connection_strings {
         let name = &entry.env;
-        if name.is_empty()
-            || name.len() > 128
-            || !name.as_bytes()[0].is_ascii_uppercase()
-            || !name
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-            || !name.ends_with("_CONNECTION_STRING")
-        {
+        if !is_allowed_env_name(name) {
             return Err(DiscoveryError::InvalidEnvironmentName);
         }
         validate_value(&entry.value.0)?;
@@ -203,4 +196,32 @@ fn validate(announcement: &ServiceAnnouncement) -> Result<BTreeSet<String>, Disc
         }
     }
     Ok(env)
+}
+
+fn is_allowed_env_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.len() > 128
+        || !name.as_bytes()[0].is_ascii_uppercase()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+    {
+        return false;
+    }
+    name.ends_with("_CONNECTION_STRING")
+        || matches!(
+            name,
+            "IDENTITY_ENDPOINT" | "IDENTITY_HEADER" | "SSL_CERT_FILE"
+        )
+        || [
+            "AZUIFER_",
+            "AZCIPHER_",
+            "AZBUS_",
+            "AZGUARD_",
+            "AZCRATE_",
+            "AZUNIVERSE_",
+            "AZURE_",
+        ]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
 }
