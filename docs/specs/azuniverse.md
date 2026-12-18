@@ -36,6 +36,7 @@ Azuifer (Storage) already contains roughly a platform's worth of non-storage cod
 | `monk-eee/azcipher` | Key Vault emulator (Secrets, Keys, Certificates) | `azuniverse-*` (pinned) |
 | `monk-eee/azbus` | Service Bus emulator (AMQP 1.0, queues, topics/subscriptions, AtomPub) | `azuniverse-*` (pinned) |
 | `monk-eee/azguard` | Microsoft Entra ID emulator (OIDC discovery, OAuth 2.0, RS256 JWKS, managed identity) | `azuniverse-*` (pinned) |
+| `monk-eee/azcrate` | Azure Container Registry / OCI Distribution v2 emulator (images, charts, OCI artifacts, ACR OAuth2) | `azuniverse-*` (pinned) |
 | *(future)* Event Grid product, name TBD | Event delivery for Blob events | `azuniverse-*` (pinned) |
 
 ### Design rules (non-negotiable)
@@ -177,9 +178,9 @@ azuniverse ca export --format pem > azuniverse-ca.pem
 
 `azuniverse up` finds compatible product binaries on `PATH` and supervises
 them. It doesn't download or embed them. Azbus supports discovery registration;
-Azuifer, Azcipher, and Azguard run independently in the
-[local stack example](../local-stack.md). The host's local issuer is separate
-from the Azguard Entra ID emulator.
+Azuifer, Azcipher, Azguard, and Azcrate run independently without host
+registration. The host's local issuer is separate from the Azguard Entra ID
+emulator.
 
 ---
 
@@ -195,7 +196,8 @@ One registry so products never collide. Every port can be overridden.
 | Event Grid product | `10030` delivery/API, `10031` admin | Reserved |
 | Azbus | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WebSockets, `10042` admin | Service Bus |
 | Azguard | `10050` OIDC/OAuth 2.0/managed identity, `10051` admin | Microsoft Entra ID |
-| Future products | `10060+` in blocks of 10 | Reserved |
+| Azcrate | `10060` OCI v2 / ACR registry, `10061` admin | Azure Container Registry |
+| Future products | `10070+` in blocks of 10 | Reserved |
 
 ---
 
