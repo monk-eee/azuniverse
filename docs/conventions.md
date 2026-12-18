@@ -48,11 +48,12 @@ keeping Azure service semantics out of the platform core.
 
 ## Still ahead
 
-All 15 workspace packages are on `main` at `0.2.1`, published at `0.2.1` on
+All 15 workspace packages are on `main` at `0.3.0`, published at `0.3.0` on
 crates.io via GitHub OIDC Trusted Publishing, and tagged as
-[`v0.2.1`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.1) on
+[`v0.3.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.0) on
 GitHub Releases with six native host binary archives and `azuniverse.rb`
-([ADR-0011](adr.d/0011-v020-downstream-adoption-contracts.md)):
+([ADR-0011](adr.d/0011-v020-downstream-adoption-contracts.md),
+[ADR-0012](adr.d/0012-modern-lightweight-azuniverse-ui.md)):
 fourteen libraries and the optional `azuniverse` host binary (see the
 [crate matrix](../README.md#crates)).
 

@@ -39,7 +39,11 @@ impl StubServer {
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
+                        // macOS/BSD inherits non-blocking mode from the listener; restore blocking I/O
+                        // so large (>1 MiB) test payloads write completely without WouldBlock truncation.
+                        let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
                         let mut buf = [0u8; 8192];
                         let n = stream.read(&mut buf).unwrap_or(0);
                         let req = String::from_utf8_lossy(&buf[..n]);

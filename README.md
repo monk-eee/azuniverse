@@ -26,10 +26,10 @@ hardened `0.2.0` platform contracts
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)), and the
 accepted lightweight modern Workbench UI
 ([ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md)).
-GitHub Release [`v0.2.1`](https://github.com/monk-eee/azuniverse/releases/tag/v0.2.1)
+GitHub Release [`v0.3.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.0)
 (with 6 native host binary archives and `azuniverse.rb`) and all 15 workspace
-packages at `0.2.1` on [crates.io](https://crates.io/users/monk-eee) are
-published via GitHub OIDC Trusted Publishing (`v0.3.0` release in progress).
+packages at `0.3.0` on [crates.io](https://crates.io/users/monk-eee) are
+published via GitHub OIDC Trusted Publishing.
 The five-SDK `DefaultAzureCredential` managed-identity spike passes across
 .NET, Python, JavaScript, Java, and Go with environment variables only
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria),
