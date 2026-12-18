@@ -1,6 +1,6 @@
 [package]
 name = "azuniverse"
-description = "Optional local host for the az* emulator family: shared identity, CA, discovery, clock and UI"
+description = "Local host for the az* emulator family: identity, CA, discovery, clock, UI"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

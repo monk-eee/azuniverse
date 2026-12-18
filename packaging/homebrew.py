@@ -65,6 +65,10 @@ def load_package_metadata(root: Path | None = None) -> tuple[str, str]:
 
     if not isinstance(description, str) or not description.strip():
         raise ValueError("crates/azuniverse/Cargo.toml package.description must be a non-empty string")
+    if len(description.strip()) > 80:
+        raise ValueError(
+            f"Homebrew desc must be <= 80 characters (got {len(description.strip())}): {description.strip()!r}"
+        )
     if not isinstance(license_expr, str) or not license_expr.strip():
         raise ValueError("Cargo.toml workspace.package.license must be a non-empty string")
     return description.strip(), license_expr.strip()
@@ -147,7 +151,6 @@ def render_formula(
         "class Azuniverse < Formula",
         f"  desc {ruby_string(description)}",
         f"  homepage {ruby_string(f'https://github.com/{repo}')}",
-        f"  version {ruby_string(ver)}",
         f"  {license_line}",
         "",
     ]
