@@ -3672,15 +3672,15 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "uniflight"
-version = "0.10.0"
+version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecca49e6bc818544898f257870aff292e81a6eb92acb42fa7b5f746e79c3ff20"
+checksum = "703207a2f08df48979aa30945c45496bfdd63d9c23cb43569aa4609fe273503b"
 dependencies = [
  "ahash",
  "async-once-cell",
  "dashmap",
  "futures-util",
- "performables 0.5.0",
+ "performables 0.6.0",
  "thread_aware",
 ]
 
