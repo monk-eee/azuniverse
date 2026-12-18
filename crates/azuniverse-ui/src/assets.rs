@@ -20,15 +20,17 @@ pub(crate) const VIEW_KEYVAULT: &str = include_str!("../assets/views/keyvault.js
 pub(crate) const VIEW_SERVICEBUS: &str = include_str!("../assets/views/servicebus.js");
 pub(crate) const VIEW_ENTRA: &str = include_str!("../assets/views/entra.js");
 pub(crate) const VIEW_REGISTRY: &str = include_str!("../assets/views/registry.js");
+pub(crate) const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
 
 const HTML: &str = "text/html; charset=utf-8";
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
+const PNG: &str = "image/png";
 
 /// Maximum total uncompressed size across all unique embedded UI assets (ADR-0012: <= 150 KiB).
 pub const MAX_ASSET_BUDGET_BYTES: usize = 150 * 1024;
 
-/// One embedded static asset served by the admin UI.
+/// One embedded UTF-8 static asset served by the admin UI.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Asset {
     /// Canonical request path under `/ui`.
@@ -38,6 +40,24 @@ pub struct Asset {
     /// Embedded UTF-8 asset body.
     pub body: &'static str,
 }
+
+/// One embedded binary static asset (such as the UI brand logo) served by the admin UI.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BinaryAsset {
+    /// Canonical request path under `/ui`.
+    pub path: &'static str,
+    /// HTTP `Content-Type` header value.
+    pub content_type: &'static str,
+    /// Embedded asset bytes.
+    pub bytes: &'static [u8],
+}
+
+/// All embedded binary UI assets and their canonical routes.
+pub const BINARY_ASSETS: &[BinaryAsset] = &[BinaryAsset {
+    path: "/ui/logo.png",
+    content_type: PNG,
+    bytes: LOGO_PNG,
+}];
 
 /// All embedded UI assets and their canonical routes.
 pub const ASSETS: &[Asset] = &[
@@ -98,9 +118,17 @@ pub const ASSETS: &[Asset] = &[
     },
 ];
 
-/// Looks up an embedded UI asset by exact request path.
+/// Looks up an embedded UTF-8 UI asset by exact request path.
 pub fn asset(path: &str) -> Option<Asset> {
     ASSETS.iter().copied().find(|entry| entry.path == path)
+}
+
+/// Looks up an embedded binary UI asset by exact request path.
+pub fn binary_asset(path: &str) -> Option<BinaryAsset> {
+    BINARY_ASSETS
+        .iter()
+        .copied()
+        .find(|entry| entry.path == path)
 }
 
 #[cfg(feature = "axum")]
@@ -113,7 +141,19 @@ pub(crate) fn routes(options: UiOptions) -> Router {
             entry.path,
             get(
                 move |State(opts): State<UiOptions>, headers: HeaderMap| async move {
-                    serve(opts, &headers, content_type, body)
+                    serve_bytes(opts, &headers, content_type, body.as_bytes())
+                },
+            ),
+        );
+    }
+    for entry in BINARY_ASSETS {
+        let content_type = entry.content_type;
+        let bytes = entry.bytes;
+        router = router.route(
+            entry.path,
+            get(
+                move |State(opts): State<UiOptions>, headers: HeaderMap| async move {
+                    serve_bytes(opts, &headers, content_type, bytes)
                 },
             ),
         );
@@ -122,11 +162,11 @@ pub(crate) fn routes(options: UiOptions) -> Router {
 }
 
 #[cfg(feature = "axum")]
-fn serve(
+fn serve_bytes(
     options: UiOptions,
     headers: &HeaderMap,
     content_type: &'static str,
-    body: &'static str,
+    body: &'static [u8],
 ) -> Response {
     let host_allowed = match headers.get(header::HOST) {
         None => validate_host(None, options.allow_remote),
@@ -143,13 +183,13 @@ fn serve(
         secured(
             StatusCode::FORBIDDEN,
             FORBIDDEN_CONTENT_TYPE,
-            FORBIDDEN_BODY,
+            FORBIDDEN_BODY.as_bytes(),
         )
     }
 }
 
 #[cfg(feature = "axum")]
-fn secured(status: StatusCode, content_type: &'static str, body: &'static str) -> Response {
+fn secured(status: StatusCode, content_type: &'static str, body: &'static [u8]) -> Response {
     let mut response = (status, body).into_response();
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
@@ -200,16 +240,29 @@ mod tests {
 
     #[test]
     fn total_embedded_asset_budget_stays_within_adr_0012_limit() {
-        // Count each unique embedded file once (excluding the `/ui/` alias of `/ui`).
-        let total_bytes: usize = ASSETS
+        // Count each unique embedded text + binary file once (excluding the `/ui/` alias of `/ui`).
+        let text_bytes: usize = ASSETS
             .iter()
             .filter(|entry| entry.path != "/ui/")
             .map(|entry| entry.body.len())
             .sum();
+        let binary_bytes: usize = BINARY_ASSETS.iter().map(|entry| entry.bytes.len()).sum();
+        let total_bytes = text_bytes + binary_bytes;
         assert!(
             total_bytes <= MAX_ASSET_BUDGET_BYTES,
             "embedded UI asset budget exceeded: {total_bytes} bytes > {MAX_ASSET_BUDGET_BYTES} bytes (150 KiB)"
         );
+    }
+
+    #[test]
+    fn binary_logo_asset_is_valid_png() {
+        let logo = binary_asset("/ui/logo.png");
+        assert!(logo.is_some(), "missing /ui/logo.png");
+        if let Some(logo) = logo {
+            assert_eq!(logo.content_type, "image/png");
+            assert!(logo.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
+        assert!(binary_asset("/ui/missing.png").is_none());
     }
 
     #[test]
