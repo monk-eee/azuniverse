@@ -26,7 +26,7 @@ Azguard mode).
   or run `cargo build --locked -p azcipher-server --bin azcipher` from its checkout.
 - **Azbus:** build from the [Azbus source](https://github.com/monk-eee/azbus) with
   `cargo build --locked -p azbus --bin azbus` (use a build that includes
-  `--jwks-file` / `--jwks-issuer` / `--jwks-audience` for Azguard mode).
+  `--jwks-url` / `--jwks-issuer` / `--jwks-audience` for Azguard mode).
 - **Azguard:** build from the [Azguard source](https://github.com/monk-eee/azguard)
   with `cargo build --locked -p azguard --bin azguard`.
 

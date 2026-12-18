@@ -72,7 +72,9 @@ python3 order_flow.py --mode light
 ## Mode 2: Azguard mode (full Entra ID + RBAC)
 
 Azguard issues RS256 bearer tokens for `order-worker`, and **all three**
-resource emulators verify the signature, issuer, audience, and RBAC role.
+resource emulators fetch Azguard's live JWKS URL and verify the signature,
+issuer, audience, and RBAC role automatically (including across Azguard
+restarts or key rotation).
 
 Set these variables in each terminal you open:
 
@@ -80,9 +82,8 @@ Set these variables in each terminal you open:
 TENANT_ID=6f1c2a7e-0d5b-4c1e-9a3f-2b8d4e6f7a10
 ISSUER_V1="http://127.0.0.1:10050/$TENANT_ID/"
 ISSUER_V2="http://127.0.0.1:10050/$TENANT_ID/v2.0"
+JWKS_URL="http://127.0.0.1:10050/azuniverse-demo/discovery/v2.0/keys"
 ```
-
-Start Azguard first, because the other services need its signing keys.
 
 **Terminal 1: Entra ID**
 
@@ -90,30 +91,20 @@ Start Azguard first, because the other services need its signing keys.
 azguard serve --in-memory --seed azguard.toml
 ```
 
-Save Azguard's JWKS once for Azcipher and Azbus:
-
-```sh
-curl --noproxy 127.0.0.1 --fail --silent --show-error \
-  -o state/azguard-jwks.json \
-  http://127.0.0.1:10050/azuniverse-demo/discovery/v2.0/keys
-```
-
 **Terminal 2: Key Vault**
 
 ```sh
 azcipher serve --in-memory --location state/vault --tls-generate \
   --auth jwks --authz roles \
-  --jwks-file state/azguard-jwks.json \
+  --jwks-url "$JWKS_URL" \
   --jwks-issuer "$ISSUER_V1" --jwks-issuer "$ISSUER_V2"
 ```
 
 **Terminal 3: Storage**
 
-Azuifer fetches the keys directly from Azguard and refreshes them itself:
-
 ```sh
 azuifer serve --in-memory --oauth jwks \
-  --oauth-jwks http://127.0.0.1:10050/azuniverse-demo/discovery/v2.0/keys \
+  --oauth-jwks "$JWKS_URL" \
   --oauth-issuer "$ISSUER_V1,$ISSUER_V2" \
   --oauth-audience e406a681-f3d4-42a8-90b6-c2b029497af1
 ```
@@ -123,7 +114,7 @@ azuifer serve --in-memory --oauth jwks \
 ```sh
 azbus serve --in-memory --queue orders \
   --auth jwks --authz roles \
-  --jwks-file state/azguard-jwks.json \
+  --jwks-url "$JWKS_URL" \
   --jwks-issuer "$ISSUER_V1" --jwks-issuer "$ISSUER_V2" \
   --jwks-audience 2b8f5c7a-1d4e-4b3a-9c6f-0a1b2c3d4e5f
 ```
@@ -159,8 +150,7 @@ The whole flow worked across all 4 emulators (azguard mode).
 ```
 
 If a step fails, the script prints the failing request and HTTP status. Most of
-the time, an emulator isn't running or Azcipher/Azbus has stale keys from an
-earlier Azguard run.
+the time, one of the emulators isn't running yet.
 
 You can also pick the mode via `LOCAL_STACK_MODE=light|azguard`, or override
 endpoints with `AZGUARD_URL`, `VAULT_URL`, `VAULT_CA`, `BLOB_URL`,
@@ -169,10 +159,13 @@ endpoints with `AZGUARD_URL`, `VAULT_URL`, `VAULT_CA`, `BLOB_URL`,
 
 ## Things worth knowing
 
-- **Azguard's keys rotate on every `--in-memory` restart.** Azuifer refreshes
-  from Azguard's URL automatically. Azcipher and Azbus load `--jwks-file` at
-  startup, so after restarting Azguard, re-run the `curl` command and restart
-  Azcipher and Azbus.
+- **Live JWKS auto-refresh across restarts and key rotation.** Azuifer,
+  Azcipher, and Azbus all pull Azguard's signing keys from `$JWKS_URL` via
+  `azuniverse-identity`'s coalesced remote JWKS cache. Restarting
+  `azguard --in-memory` or calling `POST /admin/keys/rotate` refreshes keys
+  automatically on the next token with an unknown `kid` — no manual `curl` or
+  service restarts needed. Static `--jwks-file` remains supported for offline
+  fixtures.
 - **Token audiences are app IDs.** When a seeded resource app matches the
   requested scope, Azguard sets `aud` to that app's `client_id`. Key Vault and
   Storage use their public first-party IDs; Service Bus uses a synthetic local
@@ -181,5 +174,5 @@ endpoints with `AZGUARD_URL`, `VAULT_URL`, `VAULT_CA`, `BLOB_URL`,
   malformed JWTs, or tokens minted for the wrong resource get a `401`, and
   missing RBAC roles get a `403`.
 
-Press Ctrl-C in each terminal when you're done. `rm -rf state` removes the
-saved JWKS and Azcipher's local CA.
+Press Ctrl-C in each terminal when you're done. `rm -rf state` removes
+Azcipher's local CA.
