@@ -17,11 +17,9 @@ at `0.2.1` on crates.io are published via GitHub OIDC Trusted Publishing
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)). The
 five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,
 Python, JavaScript, Java, and Go
-([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)). Azuifer
-pins 8 `=0.2.0` crates (`clock`, `faults`, `http`, `identity`, `runtime`,
-`seed`, `store`, `tls`) and Azcipher pins 8 (`clock`, `discovery`, `faults`,
-`identity`, `runtime`, `seed`, `store`, `tls`, running all five SDKs on
-`--tls-generate`).
+([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)).
+Use the [family table](README.md#the-az-family) for current downstream pins
+and the [local stack guide](docs/local-stack.md) for running the emulators together.
 A merged package or green docs check is not evidence that a downstream
 integration works.
 

@@ -56,13 +56,10 @@ GitHub Releases with six native host binary archives and `azuniverse.rb`
 fourteen libraries and the optional `azuniverse` host binary (see the
 [crate matrix](../README.md#crates)).
 
-1. **Remaining downstream adoption:** Azuifer pins **8** `=0.2.0` crates
-   (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`)
-   and Azcipher pins **8** (`clock`, `discovery`, `faults`, `identity`,
-   `runtime`, `seed`, `store`, `tls`, running all five SDKs on
-   `--tls-generate`); `0.2.1` unblocks Azuifer's remaining `trace` and
-   `testkit` adoption (plus optional `store`/`tls` hooks), and host
-   registration can adopt incrementally. The five-SDK `DefaultAzureCredential`
+1. **Remaining downstream adoption:** The [family table](../README.md#the-az-family)
+   tracks current crate pins. Azbus supports opt-in discovery registration;
+   the other products don't register yet. Use the
+   [local stack guide](local-stack.md) for a standalone setup. The five-SDK `DefaultAzureCredential`
    managed-identity spike passes across .NET, Python, JavaScript, Java, and Go
    ([ADR-0007](adr.d/0007-identity-crate.md#verification-criteria)).
 2. **External release automation:** Adopt `release-plz` automation and

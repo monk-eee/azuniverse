@@ -1,0 +1,63 @@
+# Azguard seed for the local stack example (--mode azguard). Everything here is synthetic.
+#
+# Key Vault and Storage reuse their public first-party app IDs; Service Bus uses
+# a synthetic local app ID passed to `azbus serve --jwks-audience`. Azguard puts
+# the matching resource app's client_id in each token's `aud` claim.
+
+[[tenants]]
+id = "6f1c2a7e-0d5b-4c1e-9a3f-2b8d4e6f7a10"
+name = "azuniverse-demo"
+domain = "demo.local"
+access_token_ttl = "PT1H"
+
+[[apps]]
+tenant = "azuniverse-demo"
+client_id = "cfa8b339-82a2-471a-a3c9-0fc0be7a4093"
+display_name = "Azure Key Vault (local)"
+identifier_uris = ["https://vault.azure.net"]
+access_token_version = 1
+app_roles = ["Key Vault Secrets Officer"]
+
+[[apps]]
+tenant = "azuniverse-demo"
+client_id = "e406a681-f3d4-42a8-90b6-c2b029497af1"
+display_name = "Azure Storage (local)"
+identifier_uris = ["https://storage.azure.com"]
+access_token_version = 1
+app_roles = ["Storage Blob Data Contributor"]
+
+[[apps]]
+tenant = "azuniverse-demo"
+client_id = "2b8f5c7a-1d4e-4b3a-9c6f-0a1b2c3d4e5f"
+display_name = "Azure Service Bus (local)"
+identifier_uris = ["https://servicebus.azure.net"]
+access_token_version = 1
+app_roles = [
+  "Azure Service Bus Data Owner",
+  "Azure Service Bus Data Sender",
+  "Azure Service Bus Data Receiver",
+]
+
+[[apps]]
+tenant = "azuniverse-demo"
+client_id = "0e7d4c2a-5b1f-4a8e-9c3d-1f2a3b4c5d6e"
+display_name = "order-worker"
+client_secret = "local-demo-secret-not-for-prod"
+
+[[assignments]]
+tenant = "azuniverse-demo"
+resource = "Azure Key Vault (local)"
+principal = "order-worker"
+roles = ["Key Vault Secrets Officer"]
+
+[[assignments]]
+tenant = "azuniverse-demo"
+resource = "Azure Storage (local)"
+principal = "order-worker"
+roles = ["Storage Blob Data Contributor"]
+
+[[assignments]]
+tenant = "azuniverse-demo"
+resource = "Azure Service Bus (local)"
+principal = "order-worker"
+roles = ["Azure Service Bus Data Owner"]
