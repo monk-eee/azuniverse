@@ -3,23 +3,28 @@
 
 import {
   btn,
+  confirmDel,
   copyText,
   el,
   emptyState,
   exploreCall,
+  inp,
   kvList,
+  makeTabs,
   pill,
   pretty,
+  sel,
+  splitView,
   toast,
+  toolbar,
+  tryRun,
   viewHead,
 } from "./api.js";
 
 const API_VER = "api-version=7.4";
-
-function tailSegment(id) {
-  const parts = String(id || "").split("/").filter(Boolean);
-  return parts[parts.length - 1] || id;
-}
+const enc = encodeURIComponent;
+const kv = (path, opts = {}) => exploreCall("azcipher", `${path}${path.includes("?") ? "&" : "?"}${API_VER}`, opts);
+const tailSegment = (id) => String(id || "").split("/").filter(Boolean).pop() || id;
 
 export async function renderKeyVault(root, ctx) {
   root.replaceChildren();
@@ -32,91 +37,45 @@ export async function renderKeyVault(root, ctx) {
   );
 
   if (!running) {
-    root.append(
-      emptyState(
-        "Azcipher is not registered with this host",
-        "Launch Azcipher with azuniverse up --with azcipher or start it standalone.",
-        "azcipher serve",
-      ),
-    );
+    root.append(emptyState("Azcipher is not registered with this host", "Launch Azcipher with azuniverse up --with azcipher or start it standalone.", "azcipher serve"));
     return;
   }
 
-  const tabs = el("div", undefined, "subtabs");
-  const body = el("div");
-  const modes = [
+  await makeTabs(root, [
     ["secrets", "Secrets", renderSecrets],
     ["keys", "Keys", renderKeys],
     ["certs", "Certificates", renderCerts],
-  ];
-  const tabBtns = [];
-
-  async function selectTab(id, fn) {
-    for (const b of tabBtns) b.setAttribute("aria-selected", String(b.dataset.tab === id));
-    body.replaceChildren(el("p", "Loading…", "muted small"));
-    await fn(body);
-  }
-
-  for (const [id, label, fn] of modes) {
-    const b = el("button", label, "subtab");
-    b.type = "button";
-    b.dataset.tab = id;
-    b.setAttribute("aria-selected", String(id === "secrets"));
-    b.addEventListener("click", () => selectTab(id, fn));
-    tabBtns.push(b);
-    tabs.append(b);
-  }
-
-  root.append(tabs, body);
-  await selectTab("secrets", renderSecrets);
+  ]);
 }
 
 async function renderSecrets(host) {
   host.replaceChildren();
-  const split = el("div", undefined, "split");
-  const left = el("div", undefined, "panel-box");
-  const right = el("div", undefined, "panel-box");
-  split.append(left, right);
+  const { split, left, right } = splitView(false);
   host.append(split);
 
-  const nameIn = el("input");
-  nameIn.placeholder = "secret-name";
-  const valIn = el("input");
-  valIn.type = "password";
-  valIn.placeholder = "secret value";
-  const createRow = el("div", undefined, "toolbar");
-  createRow.append(
-    nameIn,
-    valIn,
-    btn("Set Secret", async () => {
+  const [nameIn, valIn] = [inp("secret-name"), inp("secret value", "", "password")];
+  const list = el("ul", undefined, "item-list");
+  left.append(
+    el("h3", "Secrets"),
+    toolbar(nameIn, valIn, btn("Set Secret", () => tryRun(async () => {
       const name = nameIn.value.trim();
       if (!name) return;
-      try {
-        await exploreCall("azcipher", `secrets/${encodeURIComponent(name)}?${API_VER}`, {
-          method: "PUT",
-          body: { value: valIn.value },
-        });
-        nameIn.value = "";
-        valIn.value = "";
-        toast(`Saved secret "${name}"`, "ok");
-        await loadList();
-      } catch (err) {
-        toast(err.message, "err");
-      }
-    }, "btn-primary btn-sm"),
+      await kv(`secrets/${enc(name)}`, { method: "PUT", body: { value: valIn.value } });
+      nameIn.value = "";
+      valIn.value = "";
+      toast(`Saved secret "${name}"`, "ok");
+      await loadList();
+    }), "btn-primary btn-sm")),
+    list,
   );
-
-  const list = el("ul", undefined, "item-list");
-  left.append(el("h3", "Secrets"), createRow, list);
   right.append(el("h3", "Secret Inspector"), el("p", "Select a secret to inspect versions or reveal its value.", "muted small"));
 
   async function inspectSecret(name) {
     right.replaceChildren(el("h3", `Secret: ${name}`));
     let revealed = false;
     let secretValue = null;
-
     const valueDisplay = el("pre", "•••••••••••• (click Reveal to fetch value)", "code-block");
-    const revealBtn = btn("Reveal Value", async () => {
+    const revealBtn = btn("Reveal Value", () => tryRun(async () => {
       if (revealed) {
         revealed = false;
         secretValue = null;
@@ -124,47 +83,34 @@ async function renderSecrets(host) {
         revealBtn.textContent = "Reveal Value";
         return;
       }
-      try {
-        const res = await exploreCall("azcipher", `secrets/${encodeURIComponent(name)}?${API_VER}`);
-        secretValue = res.json?.value ?? "";
-        revealed = true;
-        valueDisplay.textContent = secretValue;
-        revealBtn.textContent = "Hide Value";
-      } catch (err) {
-        toast(err.message, "err");
-      }
-    }, "btn-primary btn-sm");
-
-    const actions = el("div", undefined, "toolbar");
-    actions.append(
-      revealBtn,
-      btn("Copy Value", async () => {
-        if (!revealed || secretValue === null) {
-          toast("Reveal the secret first before copying", "err");
-          return;
-        }
-        await copyText(secretValue, "secret value");
-      }, "btn-secondary btn-sm"),
-      btn("Soft-Delete", async () => {
-        if (!window.confirm(`Delete secret "${name}"?`)) return;
-        try {
-          await exploreCall("azcipher", `secrets/${encodeURIComponent(name)}?${API_VER}`, {
-            method: "DELETE",
-          });
-          toast(`Deleted secret "${name}"`, "ok");
-          right.replaceChildren(el("p", "Secret deleted.", "muted small"));
-          await loadList();
-        } catch (err) {
-          toast(err.message, "err");
-        }
-      }, "btn-danger btn-sm"),
-    );
+      secretValue = (await kv(`secrets/${enc(name)}`)).json?.value ?? "";
+      revealed = true;
+      valueDisplay.textContent = secretValue;
+      revealBtn.textContent = "Hide Value";
+    }), "btn-primary btn-sm");
 
     const versionsPre = el("pre", "Loading versions…", "code-block");
-    right.append(actions, valueDisplay, el("h4", "Versions"), versionsPre);
+    right.append(
+      toolbar(
+        revealBtn,
+        btn("Copy Value", () => (!revealed || secretValue === null ? toast("Reveal the secret first before copying", "err") : copyText(secretValue, "secret value")), "btn-secondary btn-sm"),
+        btn("Soft-Delete", async () => {
+          if (await confirmDel(`Delete secret "${name}"?`, async () => {
+            await kv(`secrets/${enc(name)}`, { method: "DELETE" });
+            toast(`Deleted secret "${name}"`, "ok");
+          })) {
+            right.replaceChildren(el("p", "Secret deleted.", "muted small"));
+            await loadList();
+          }
+        }, "btn-danger btn-sm"),
+      ),
+      valueDisplay,
+      el("h4", "Versions"),
+      versionsPre,
+    );
 
     try {
-      const vers = await exploreCall("azcipher", `secrets/${encodeURIComponent(name)}/versions?${API_VER}`);
+      const vers = await kv(`secrets/${enc(name)}/versions`);
       versionsPre.textContent = pretty(vers.json?.value ?? vers.text);
     } catch (err) {
       versionsPre.textContent = err.message;
@@ -174,19 +120,12 @@ async function renderSecrets(host) {
   async function loadList() {
     list.replaceChildren();
     try {
-      const res = await exploreCall("azcipher", `secrets?${API_VER}`);
-      const items = res.json?.value || [];
-      if (!items.length) {
-        list.append(el("li", "No secrets in vault.", "muted small"));
-        return;
-      }
+      const items = (await kv("secrets")).json?.value || [];
+      if (!items.length) return list.append(el("li", "No secrets in vault.", "muted small"));
       for (const item of items) {
         const name = tailSegment(item.id);
         const li = el("li", undefined, "item-row");
-        li.append(
-          el("span", name, "mono"),
-          pill(item.attributes?.enabled === false ? "disabled" : "enabled", item.attributes?.enabled === false ? "warn" : "ok"),
-        );
+        li.append(el("span", name, "mono"), pill(item.attributes?.enabled === false ? "disabled" : "enabled", item.attributes?.enabled === false ? "warn" : "ok"));
         li.addEventListener("click", () => inspectSecret(name));
         list.append(li);
       }
@@ -200,73 +139,43 @@ async function renderSecrets(host) {
 
 async function renderKeys(host) {
   host.replaceChildren();
-  const split = el("div", undefined, "split");
-  const left = el("div", undefined, "panel-box");
-  const right = el("div", undefined, "panel-box");
-  split.append(left, right);
+  const { split, left, right } = splitView(false);
   host.append(split);
 
-  const keyName = el("input");
-  keyName.placeholder = "signing-key";
-  const ktySel = el("select");
-  for (const k of ["RSA", "EC"]) {
-    const o = el("option", k);
-    o.value = k;
-    ktySel.append(o);
-  }
-  const bar = el("div", undefined, "toolbar");
-  bar.append(
-    keyName,
-    ktySel,
-    btn("Create Key", async () => {
+  const keyName = inp("signing-key");
+  const ktySel = sel(["RSA", "EC"]);
+  const list = el("ul", undefined, "item-list");
+  left.append(
+    el("h3", "Keys"),
+    toolbar(keyName, ktySel, btn("Create Key", () => tryRun(async () => {
       const name = keyName.value.trim();
       if (!name) return;
-      try {
-        await exploreCall("azcipher", `keys/${encodeURIComponent(name)}/create?${API_VER}`, {
-          method: "POST",
-          body: { kty: ktySel.value },
-        });
-        keyName.value = "";
-        toast(`Created ${ktySel.value} key "${name}"`, "ok");
-        await load();
-      } catch (err) {
-        toast(err.message, "err");
-      }
-    }, "btn-primary btn-sm"),
+      await kv(`keys/${enc(name)}/create`, { method: "POST", body: { kty: ktySel.value } });
+      keyName.value = "";
+      toast(`Created ${ktySel.value} key "${name}"`, "ok");
+      await load();
+    }), "btn-primary btn-sm")),
+    list,
   );
-
-  const list = el("ul", undefined, "item-list");
-  left.append(el("h3", "Keys"), bar, list);
   right.append(el("h3", "Key Details"), el("p", "Select a key to view its public JWK.", "muted small"));
 
   async function load() {
     list.replaceChildren();
     try {
-      const res = await exploreCall("azcipher", `keys?${API_VER}`);
-      const items = res.json?.value || [];
-      if (!items.length) {
-        list.append(el("li", "No keys in vault.", "muted small"));
-        return;
-      }
+      const items = (await kv("keys")).json?.value || [];
+      if (!items.length) return list.append(el("li", "No keys in vault.", "muted small"));
       for (const item of items) {
         const name = tailSegment(item.kid);
         const li = el("li", undefined, "item-row");
         li.append(el("span", name, "mono"));
-        li.addEventListener("click", async () => {
-          try {
-            const detail = await exploreCall("azcipher", `keys/${encodeURIComponent(name)}?${API_VER}`);
-            right.replaceChildren(
-              el("h3", `Key: ${name}`),
-              kvList([
-                ["kty", detail.json?.key?.kty],
-                ["kid", detail.json?.key?.kid],
-              ]),
-              el("pre", pretty(detail.json ?? detail.text), "code-block"),
-            );
-          } catch (err) {
-            toast(err.message, "err");
-          }
-        });
+        li.addEventListener("click", () => tryRun(async () => {
+          const detail = await kv(`keys/${enc(name)}`);
+          right.replaceChildren(
+            el("h3", `Key: ${name}`),
+            kvList([["kty", detail.json?.key?.kty], ["kid", detail.json?.key?.kid]]),
+            el("pre", pretty(detail.json ?? detail.text), "code-block"),
+          );
+        }));
         list.append(li);
       }
     } catch (err) {
@@ -282,13 +191,9 @@ async function renderCerts(host) {
   const box = el("div", undefined, "panel-box");
   host.append(box);
   try {
-    const res = await exploreCall("azcipher", `certificates?${API_VER}`);
-    const items = res.json?.value || [];
+    const items = (await kv("certificates")).json?.value || [];
     box.append(el("h3", `Certificates (${items.length})`));
-    if (!items.length) {
-      box.append(el("p", "No certificates stored in vault.", "muted small"));
-      return;
-    }
+    if (!items.length) return box.append(el("p", "No certificates stored in vault.", "muted small"));
     box.append(el("pre", pretty(items), "code-block"));
   } catch (err) {
     box.append(el("p", err.message, "muted small"));

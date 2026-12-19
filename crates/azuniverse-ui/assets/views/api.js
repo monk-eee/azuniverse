@@ -38,6 +38,102 @@ export function pill(text, tone = "") {
   return el("span", text, tone ? `pill ${tone}` : "pill");
 }
 
+export function inp(placeholder, value = "", type = "text") {
+  const n = el("input");
+  n.type = type;
+  if (placeholder) n.placeholder = placeholder;
+  if (value !== undefined && value !== null && value !== "") n.value = String(value);
+  return n;
+}
+
+export function sel(options, value) {
+  const n = el("select");
+  for (const opt of options) {
+    const [v, lbl] = Array.isArray(opt) ? opt : [opt, opt];
+    const o = el("option", lbl);
+    o.value = String(v);
+    n.append(o);
+  }
+  if (value !== undefined) n.value = String(value);
+  return n;
+}
+
+export const toolbar = (...nodes) => { const d = el("div", undefined, "toolbar"); d.append(...nodes); return d; };
+export const fieldRow = (...nodes) => { const d = el("div", undefined, "field-row"); d.append(...nodes); return d; };
+
+export function splitView(narrow = true) {
+  const split = el("div", undefined, narrow ? "split-narrow" : "split");
+  const [left, right] = [el("div", undefined, "panel-box"), el("div", undefined, "panel-box")];
+  split.append(left, right);
+  return { split, left, right };
+}
+
+export function makeTable(headers) {
+  const wrap = el("div", undefined, "table-wrap");
+  const [table, thead, hr, tbody] = [el("table"), el("thead"), el("tr"), el("tbody")];
+  for (const h of headers) hr.append(el("th", h));
+  thead.append(hr);
+  table.append(thead, tbody);
+  wrap.append(table);
+  return { wrap, table, tbody };
+}
+
+export function emptyRow(tbody, cols, msg) {
+  const [tr, td] = [el("tr"), el("td", msg, "muted")];
+  td.colSpan = cols;
+  tr.append(td);
+  tbody.append(tr);
+}
+
+export function addRow(tbody, cells, onClick) {
+  const tr = el("tr", undefined, onClick ? "clickable" : undefined);
+  for (const c of cells) {
+    if (c instanceof Node) { const td = el("td"); td.append(c); tr.append(td); }
+    else if (Array.isArray(c)) {
+      const td = el("td");
+      if (c[0] instanceof Node) td.append(...c);
+      else { td.textContent = c[0] ?? ""; if (c[1]) td.className = c[1]; }
+      tr.append(td);
+    } else tr.append(el("td", c ?? "--", "mono small"));
+  }
+  if (onClick) tr.addEventListener("click", onClick);
+  tbody.append(tr);
+  return tr;
+}
+
+export async function tryRun(fn) {
+  try { return await fn(); } catch (err) { toast(err.message, "err"); return null; }
+}
+
+export async function makeTabs(root, modes) {
+  const [tabs, body, btns] = [el("div", undefined, "subtabs"), el("div"), []];
+  async function select(id, fn) {
+    for (const b of btns) b.setAttribute("aria-selected", String(b.dataset.tab === id));
+    body.replaceChildren(el("p", "Loading…", "muted small"));
+    await fn(body);
+  }
+  for (const [id, label, fn] of modes) {
+    const b = el("button", label, "subtab");
+    b.type = "button";
+    b.dataset.tab = id;
+    b.setAttribute("aria-selected", String(id === modes[0][0]));
+    b.addEventListener("click", () => select(id, fn));
+    btns.push(b);
+    tabs.append(b);
+  }
+  root.append(tabs, body);
+  await select(modes[0][0], modes[0][2]);
+}
+
+export const encodePath = (path) => String(path || "").split("/").filter(Boolean).map(encodeURIComponent).join("/");
+export const csv = (str) => String(str || "").split(",").map((s) => s.trim()).filter(Boolean);
+export const fmtUnix = (secs) => (Number.isFinite(Number(secs)) && Number(secs) > 0 ? new Date(Number(secs) * 1000).toISOString().replace(".000Z", "Z") : "--");
+
+export async function confirmDel(msg, fn) {
+  if (!window.confirm(msg)) return false;
+  try { await fn(); return true; } catch (err) { toast(err.message, "err"); return false; }
+}
+
 export function viewHead(title, subtitle, actions = []) {
   const wrap = el("div", undefined, "view-head");
   const left = el("div");
