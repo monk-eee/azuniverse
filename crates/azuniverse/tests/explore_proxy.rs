@@ -382,13 +382,23 @@ fn explore_signs_azuifer_shared_key_and_fleet_discover_requires_header() -> Test
                             "X-Ms-Approximate-Messages-Count: 7\r\nContent-Type: application/xml\r\n",
                             Vec::new(),
                         )
+                    } else if method == "HEAD"
+                        && path == "/devstoreaccount1/lake/data.json?action=getAccessControl"
+                    {
+                        (
+                            200,
+                            "x-ms-owner: $superuser\r\nx-ms-group: $superuser\r\nx-ms-permissions: rwxr-x---\r\nx-ms-acl: user::rwx,group::r-x,other::---\r\n",
+                            Vec::new(),
+                        )
                     } else {
-                        let auth = req
-                            .lines()
-                            .find(|l| l.to_ascii_lowercase().starts_with("authorization:"))
-                            .and_then(|l| l.split_once(':'))
-                            .map(|(_, v)| v.trim().to_owned())
-                            .unwrap_or_default();
+                        let hdr = |target: &str| {
+                            req.lines()
+                                .find(|l| l.to_ascii_lowercase().starts_with(target))
+                                .and_then(|l| l.split_once(':'))
+                                .map(|(_, v)| v.trim().to_owned())
+                                .unwrap_or_default()
+                        };
+                        let auth = hdr("authorization:");
                         let has_date = lower_head.contains("\nx-ms-date:");
                         let has_ver = lower_head.contains("\nx-ms-version:");
                         let payload = json!({
@@ -396,6 +406,12 @@ fn explore_signs_azuifer_shared_key_and_fleet_discover_requires_header() -> Test
                             "auth": auth,
                             "has_date": has_date,
                             "has_version": has_ver,
+                            "rename_source": hdr("x-ms-rename-source:"),
+                            "permissions": hdr("x-ms-permissions:"),
+                            "acl": hdr("x-ms-acl:"),
+                            "umask": hdr("x-ms-umask:"),
+                            "owner": hdr("x-ms-owner:"),
+                            "group": hdr("x-ms-group:"),
                         })
                         .to_string();
                         (
@@ -442,7 +458,8 @@ fn explore_signs_azuifer_shared_key_and_fleet_discover_requires_header() -> Test
         "endpoints": [
             { "name": "blob", "url": base_url, "port": port },
             { "name": "queue", "url": base_url, "port": port },
-            { "name": "table", "url": base_url, "port": port }
+            { "name": "table", "url": base_url, "port": port },
+            { "name": "dfs", "url": base_url, "port": port }
         ]
     })
     .to_string();
@@ -504,6 +521,54 @@ fn explore_signs_azuifer_shared_key_and_fleet_discover_requires_header() -> Test
         head.to_ascii_lowercase()
             .contains("x-ms-approximate-messages-count: 7"),
         "missing queue message count header in: {head}"
+    );
+
+    // 3b. DFS rename & POSIX ACL request headers are forwarded and signed; ACL response headers pass through.
+    let (status, _, dfs_body) = send_raw(
+        &host.admin,
+        "PUT",
+        "/ui/api/explore/azuifer/devstoreaccount1/lake/renamed.json?__endpoint=dfs",
+        &[
+            UI,
+            ("x-ms-rename-source", "/devstoreaccount1/lake/data.json"),
+            ("x-ms-permissions", "0750"),
+            ("x-ms-acl", "user::rwx,group::r-x,other::---"),
+            ("x-ms-umask", "0027"),
+            ("x-ms-owner", "alice"),
+            ("x-ms-group", "devs"),
+        ],
+        &[],
+    )?;
+    assert_eq!(status, 200);
+    let dfs_seen: Value = serde_json::from_slice(&dfs_body)?;
+    assert_eq!(
+        dfs_seen["rename_source"],
+        "/devstoreaccount1/lake/data.json"
+    );
+    assert_eq!(dfs_seen["permissions"], "0750");
+    assert_eq!(dfs_seen["acl"], "user::rwx,group::r-x,other::---");
+    assert_eq!(dfs_seen["umask"], "0027");
+    assert_eq!(dfs_seen["owner"], "alice");
+    assert_eq!(dfs_seen["group"], "devs");
+
+    let (status, acl_head, _) = send_raw(
+        &host.admin,
+        "HEAD",
+        "/ui/api/explore/azuifer/devstoreaccount1/lake/data.json?action=getAccessControl&__endpoint=dfs",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 200);
+    let acl_lower = acl_head.to_ascii_lowercase();
+    assert!(acl_lower.contains("x-ms-owner: $superuser"), "{acl_head}");
+    assert!(acl_lower.contains("x-ms-group: $superuser"), "{acl_head}");
+    assert!(
+        acl_lower.contains("x-ms-permissions: rwxr-x---"),
+        "{acl_head}"
+    );
+    assert!(
+        acl_lower.contains("x-ms-acl: user::rwx,group::r-x,other::---"),
+        "{acl_head}"
     );
 
     // 4. POST /ui/api/fleet/discover requires x-azuniverse-ui: 1 and returns JSON with header.
