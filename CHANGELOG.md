@@ -5,6 +5,13 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.3.2] - 2026-12-20
+
+- **4-tab Entra ID Workbench & full Data Lake (DFS) + Azure Files Storage Explorer (`#78`):**
+  - **Entra ID Workbench (`crates/azuniverse-ui/assets/views/entra.js`):** Upgraded to a 4-tab workbench (**Mint & Verify**, **Directory**, **Keys & CAE**, **Device Codes & OIDC**) backed by Azguard `v0.2.0`'s `/admin/directory`, live CRUD for Tenants/Apps/Users/Assignments, `/admin/tokens/verify` live JWT inspector, key rotation & retirement, CAE revocations, and pending device code approve/deny.
+  - **Full Data Lake (DFS) & Azure Files UI (`crates/azuniverse-ui/assets/views/storage.js`, `crates/azuniverse/src/explore.rs`):** Added DFS directory filter + recursive toggle, Create Directory, 3-step file upload (`create` -> `append` -> `flush`, text/JSON & binary `<= 1 MiB`), Rename/Move (`x-ms-rename-source`), recursive Delete, and **POSIX ACL / Permissions inspector & editor** (`getAccessControl` / `setAccessControl`); added Azure Files Create Directory, 2-step FileREST upload (`x-ms-type: file` -> `?comp=range`), and file/directory Delete; expanded explorer proxy header allowlists for DFS rename & POSIX ACL headers.
+  - **Net-negative UI asset footprint:** Extracted shared DOM helpers into `crates/azuniverse-ui/assets/views/api.js`, reducing total uncompressed embedded UI assets to `150,326 / 153,600` bytes (`<= 150 KiB` ADR-0012 budget) and trimming `storage.js` from 1,161 lines to 629 lines.
+
 ## [0.3.1] - 2026-12-19
 
 - **Live Authenticated Storage Explorer, Queue Visibility, File Downloads & Universal Discovery ([ADR-0013](docs/adr.d/0013-live-storage-explorer-and-queue-visibility.md) — `Accepted`, `#76`):**
