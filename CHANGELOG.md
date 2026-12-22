@@ -7,11 +7,11 @@ a patch release never does.
 
 ## [0.3.3] - 2026-12-22
 
-Git Explorer lets you browse the GitHub and Azure Repos sample repositories that Azforge runs on your machine.
+Run `azuniverse up --with azforge --in-memory` with Git and `azforge` on your `PATH`.
+In [Git Explorer](http://127.0.0.1:10010/ui/#azforge), type part of a GitHub or Azure Repos path to find a local repository, then browse branches, commits, files and diffs.
 
-Put Git and `azforge` on your `PATH`, then run `azuniverse up --with azforge --in-memory`.
-Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge), pick a branch or tag and select a commit to see what changed.
-The explorer shows up to 50 recent commits. It's read-only, so push changes with Git and click **Refresh** to see them.
+Storage Explorer streams files of any size the service supports.
+Failed uploads leave the original intact in Blob Storage, Data Lake and Azure Files.
 
 ## [0.3.2] - 2026-12-20
 
