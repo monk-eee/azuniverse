@@ -27,20 +27,25 @@ function record(data) {
 async function metrics() {
   const cmd = promisify(execFile);
   if(win) {
-    const code=`$p=Get-Process azuniverse,azuifer,azforge -ErrorAction Stop;$net=netstat -ano -p tcp;foreach($i in $p){$n=@($net | Where-Object {$_ -match ('ESTABLISHED\\s+'+$i.Id+'\\s*$')}).Count; Write-Output "$($i.Name) $($i.WorkingSet64) $($i.HandleCount) $n"}`;
+    const code=`$p=Get-Process azuniverse,azuifer,azforge,chrome -ErrorAction Stop;$net=netstat -ano -p tcp;foreach($i in $p){$n=@($net | Where-Object {$_ -match ('ESTABLISHED\\s+'+$i.Id+'\\s*$')}).Count; Write-Output "$($i.Name) $($i.WorkingSet64) $($i.HandleCount) $n"}`;
     return (await cmd('powershell.exe',['-NoProfile','-Command',code],{timeout:15000})).stdout.trim().split(/\r?\n/);
   }
   const rows=[];
   for(const id of fs.readdirSync('/proc').filter(n=>/^\d+$/.test(n))){
     try {
       const dir=`/proc/${id}`, name=fs.readFileSync(dir+'/comm','utf8').trim();
-      if(!['azuniverse','azuifer','azforge'].includes(name))continue;
-      const rss=Number(fs.readFileSync(dir+'/status','utf8').match(/VmRSS:\s+(\d+)/)[1])*1024;
+      if(!['azuniverse','azuifer','azforge','chrome'].includes(name))continue;
+      const memory=fs.readFileSync(dir+'/status','utf8').match(/VmRSS:\s+(\d+)/);
+      if(!memory && name==='chrome')continue;
+      const rss=Number(memory[1])*1024;
+      if(name==='chrome'){
+        try{fs.accessSync(dir+'/fd',fs.constants.R_OK)}catch{rows.push(`chrome ${rss} NA NA`);continue}
+      }
       const fds=fs.readdirSync(dir+'/fd'), sockets=new Set();
       for(const fd of fds){try{sockets.add(fs.readlinkSync(dir+'/fd/'+fd))}catch{}}
       const connections=fs.readFileSync('/proc/net/tcp','utf8').trim().split('\n').map(r=>r.trim().split(/\s+/)).filter(a=>a[3]==='01'&&sockets.has(`socket:[${a[9]}]`)).length;
       rows.push(`${name} ${rss} ${fds.length} ${connections}`);
-    } catch(e){if(e.code!=='ENOENT')throw e}
+    } catch(e){if(e.code!=='ENOENT'&&fs.existsSync(`/proc/${id}`))throw e}
   }
   return rows;
 }
@@ -49,9 +54,10 @@ async function sample(){
   assert.equal(logs.capacity,1000);
   assert.equal(logs.returned,Math.min(logs.recorded,1000));
   assert.equal(logs.evicted,logs.recorded-logs.returned);
-  const processes=await metrics();
+  const all=await metrics(), processes=all.filter(r=>!r.startsWith('chrome '));
+  const chrome=all.filter(r=>r.startsWith('chrome ')).map(r=>r.split(' ').slice(1).map(Number));
   assert.equal(processes.length,3);
-  record({processes,retained:logs.returned,evicted:logs.evicted,recorded:logs.recorded,latency,heap:await storage.evaluate(()=>performance.memory.usedJSHeapSize)});
+  record({processes,chrome:chrome.reduce((a,b)=>a.map((n,i)=>n+b[i]),[0,0,0]),chromeCount:chrome.length,retained:logs.returned,evicted:logs.evicted,recorded:logs.recorded,latency,heap:await storage.evaluate(()=>performance.memory.usedJSHeapSize)});
   latency=0;
 }
 function button(page,name){return page.getByRole('button',{name,exact:true})}
@@ -174,7 +180,8 @@ async function main(){
   const beat=setInterval(()=>{
     if(active&&!checking){
       const before=Date.now();
-      checking=Promise.all([...([storage,git,trace].map(p=>p.evaluate(async()=> (await fetch('/healthz',{signal:AbortSignal.timeout(5000)})).ok))),events().then(()=>true)])
+      const pages=[storage,git,trace].map(p=>p.evaluate(async()=> (await fetch('/healthz',{signal:AbortSignal.timeout(5000)})).ok));
+      checking=Promise.all([...pages,events().then(()=>true)])
         .then(results=>{assert(results.every(Boolean));latency=Math.max(latency,Date.now()-before);assert(latency<5000);counts.heartbeats++})
         .catch(e=>{failure=e}).finally(()=>{checking=null});
     }
