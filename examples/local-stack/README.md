@@ -46,9 +46,11 @@ python3 up.py --mode azguard
 # and register every running emulator for live health, TestClock, and explorers:
 python3 up.py --mode azguard --with-ui
 
-# Add --with-azcrate to boot all 5 emulators + the Workbench UI (including the
-# Container Registry explorer) against a local Distribution backend (default http://127.0.0.1:5000):
+# Add --with-azcrate for Container Registry against a local Distribution backend:
 python3 up.py --mode azguard --with-ui --with-azcrate --azcrate-registry http://127.0.0.1:5000
+
+# Allow extra time for a local Azforge development build to seed disposable Git fixtures:
+python3 up.py --mode light --with-ui --with-azforge --ready-timeout 60
 ```
 
 Prefer running each service in its own terminal? Follow the manual steps below.
