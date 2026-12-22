@@ -91,7 +91,7 @@ pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
     let mut products = Vec::new();
     let mut failure = None;
     for (name, program) in programs {
-        match launch(&name, &program, &config, &running) {
+        match launch(&name, &program, &config, &running).await {
             Ok(mut child) => {
                 let stdin = child.stdin.take();
                 let (kill, killed) = oneshot::channel();
@@ -147,7 +147,7 @@ pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
     }
 }
 
-fn launch(
+async fn launch(
     name: &str,
     program: &Path,
     config: &RuntimeConfig,
@@ -182,9 +182,13 @@ fn launch(
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .kill_on_drop(true);
-    let child = command.spawn().into_app_err_with(|| {
-        format!("could not start product `{name}` ({})", program.display())
-    })?;
+    // A child launched on a pinned Linux worker would inherit only that CPU.
+    let child = exec::spawn_blocking(move || command.spawn())
+        .await
+        .into_app_err("product launch task stopped")?
+        .into_app_err_with(|| {
+            format!("could not start product `{name}` ({})", program.display())
+        })?;
     println!("product {name}: started");
     Ok(child)
 }

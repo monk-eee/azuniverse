@@ -71,9 +71,11 @@ cargo deny --all-features --locked check
 macOS, and Windows plus `cargo-deny` and LLVM coverage (`coverage.lcov`) on
 Linux through the [reusable Rust workflow](.github/workflows/rust.yml). Run
 `cargo llvm-cov --workspace --all-features --locked` locally to inspect
-coverage. [Nightly quality](.github/workflows/quality.yml) runs scoped
+coverage. The macOS jobs use Intel runners; a newer push to a PR cancels that
+PR's older checks only. [Nightly quality](.github/workflows/quality.yml) runs scoped
 `cargo-mutants` (`--shard 0/1`), and [Release](.github/workflows/release.yml)
-verifies and packages release bundles. Documentation-only changes do not need a
+verifies and packages release bundles, running the full tests on Apple silicon
+before packaging that archive. Documentation-only changes do not need a
 Rust installation.
 
 ## Extraction review

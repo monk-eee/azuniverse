@@ -10,6 +10,9 @@ pub enum StartupError<E> {
 }
 
 /// Measures from before launch until the caller's readiness future resolves.
+/// The launch future runs on the calling task. On Linux a process started
+/// directly from a pinned worker inherits its CPU mask. Under Azuniverse's
+/// `arty` bootstrap, launch it via `azuniverse_runtime::exec::spawn_blocking`.
 /// The caller owns process cleanup, including if this drops the future at the deadline.
 pub async fn measure_startup<F, Fut, T, E>(
     max_wait: Duration,
