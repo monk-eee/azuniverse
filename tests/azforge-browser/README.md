@@ -25,11 +25,12 @@ AZFORGE_COMBINED_PROOF=https node proof.cjs "$AZUNIVERSE_BIN" "$AZFORGE_BIN" "$E
 
 Each run creates a fresh TOML catalog with a GitHub bare import and an Azure
 folder import. It clones the URLs copied from the explorer, pushes `main`
-and `preview`, refreshes, restarts Azforge with the same data and checks
-both new clones and the explorer with the original grants. At 320 pixels
+and `preview`, refreshes, moves the import sources aside, restarts Azforge
+with the same data, then checks fresh clones using the original grants.
+At 320 pixels
 it navigates branches, files, diffs and exactly 100 commits by keyboard.
-HTTPS requires `--tls-generate` and `--tls-export`; the exported CA is
-trusted only by this run's REST and Git clients. Admin stays on loopback HTTP.
+HTTPS uses `--tls-generate --tls-self-signed --tls-export`. Only this run's
+REST and Git clients trust the exported certificate. Admin stays on loopback HTTP.
 Neither run needs an installed SDK, global trust changes or a source build.
 
 Optional: `NODE_PATH` points to the directory containing `playwright-core`,

@@ -45,7 +45,7 @@ function prepare(work, env, protocol) {
   const trust = path.join(work, "trust.pem");
   const catalog = path.join(work, "azforge.toml");
   const args = ["--config", catalog];
-  if (protocol === "https") args.push("--tls-generate", "--tls-export", trust);
+  if (protocol === "https") args.push("--tls-generate", "--tls-self-signed", "--tls-export", trust);
   fs.writeFileSync(catalog, `[[github]]
 owner = "fern"
 installation = 17
@@ -123,6 +123,9 @@ repositories = [{name = "guide", folder = "pages"}]
       await shot(`${item.name}-push`);
     }
     step("restart using the same data directory");
+    for (const name of ["pages", "guide.git"]) {
+      fs.renameSync(path.join(work, name), path.join(work, `${name}-offline`));
+    }
     origin = await restart();
     if (ca) assert(ca.equals(fs.readFileSync(trust)));
     await press("Toggle navigation");
