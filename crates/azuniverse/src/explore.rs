@@ -1,7 +1,6 @@
 //! Loopback-only protocol explorer proxy, unified fleet health, and merged trace stream
 //! backing the modern Azuniverse UI (ADR-0012 Track T1).
 
-mod stage;
 mod stream;
 
 use std::{
@@ -223,24 +222,6 @@ async fn forward_explore(
 
     let mut forward_headers = collect_forward_headers(&incoming_headers);
     if service_name.eq_ignore_ascii_case("azuifer") {
-        if let Some(action) = incoming_headers.get(stage::HEADER) {
-            if endpoint_override.as_deref() != Some("files")
-                || clean_query.is_some()
-                || body.size_hint().exact() != Some(0)
-            {
-                return json_error(StatusCode::BAD_REQUEST, "expected a file staging request");
-            }
-            return stage::handle(
-                host,
-                tls,
-                authority.to_owned(),
-                upstream_path,
-                method,
-                action,
-                &incoming_headers,
-            )
-            .await;
-        }
         if method == Method::PUT {
             if endpoint_override.as_deref() == Some("files")
                 && clean_query.as_deref() == Some("comp=rename")
@@ -304,46 +285,31 @@ async fn forward_explore(
     let Ok(request) = builder.body(body) else {
         return json_error(StatusCode::BAD_REQUEST, "invalid upstream request");
     };
-    filtered(dispatch(&host, tls, authority, request).await)
-}
-
-fn filtered(mut response: Response) -> Response {
-    let headers = std::mem::take(response.headers_mut());
-    for (name, value) in &headers {
-        if is_safe_response_header(name.as_str()) {
-            response.headers_mut().append(name.clone(), value.clone());
-        }
-    }
-    attach_proxy_security_headers(response.headers_mut());
-    response
-}
-
-async fn dispatch(host: &HostState, tls: bool, authority: &str, request: Request) -> Response {
-    let response = match stream::send(tls, authority, PathBuf::from(&host.ca_bundle), request).await
-    {
-        Ok(reply) => reply,
-        Err(ClientError::NonLoopback) => {
-            return json_error(
-                StatusCode::FORBIDDEN,
-                "refusing non-loopback explorer target",
-            );
-        }
-        Err(ClientError::InvalidUrl) => {
-            return json_error(StatusCode::BAD_REQUEST, "invalid upstream explorer target");
-        }
-        Err(ClientError::Io(err)) => {
-            return json_error(
-                StatusCode::BAD_GATEWAY,
-                format!("upstream service unreachable: {err}"),
-            );
-        }
-        Err(_) => {
-            return json_error(
-                StatusCode::BAD_GATEWAY,
-                "malformed response from upstream service",
-            );
-        }
-    };
+    let mut response =
+        match stream::send(tls, authority, PathBuf::from(&host.ca_bundle), request).await {
+            Ok(reply) => reply,
+            Err(ClientError::NonLoopback) => {
+                return json_error(
+                    StatusCode::FORBIDDEN,
+                    "refusing non-loopback explorer target",
+                );
+            }
+            Err(ClientError::InvalidUrl) => {
+                return json_error(StatusCode::BAD_REQUEST, "invalid upstream explorer target");
+            }
+            Err(ClientError::Io(err)) => {
+                return json_error(
+                    StatusCode::BAD_GATEWAY,
+                    format!("upstream service unreachable: {err}"),
+                );
+            }
+            Err(_) => {
+                return json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "malformed response from upstream service",
+                );
+            }
+        };
 
     if response.status().is_redirection() {
         return json_error(
@@ -355,6 +321,13 @@ async fn dispatch(host: &HostState, tls: bool, authority: &str, request: Request
         );
     }
 
+    let headers = std::mem::take(response.headers_mut());
+    for (name, value) in &headers {
+        if is_safe_response_header(name.as_str()) {
+            response.headers_mut().append(name.clone(), value.clone());
+        }
+    }
+    attach_proxy_security_headers(response.headers_mut());
     response
 }
 
@@ -475,6 +448,7 @@ fn is_safe_request_header(lower: &str) -> bool {
             | "x-ms-client-request-id"
             | "x-ms-type"
             | "x-ms-content-length"
+            | "x-ms-content-type"
             | "x-ms-write"
             | "x-ms-range"
             | "x-ms-resource-type"
@@ -513,6 +487,7 @@ fn is_safe_response_header(name: &str) -> bool {
             | "x-ms-approximate-messages-count"
             | "x-ms-resource-type"
             | "x-ms-type"
+            | "x-ms-properties"
             | "x-ms-permissions"
             | "x-ms-acl"
             | "x-ms-owner"

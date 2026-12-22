@@ -231,7 +231,7 @@ export async function exploreCall(service, path, options = {}) {
   }
 }
 
-async function request(url, { method = "GET", headers, body, preview, watch, keepalive }) {
+async function request(url, { method = "GET", headers, body, preview, signal, keepalive }) {
   headers = { ...headers };
   if (method === "GET" || method === "HEAD") body = undefined;
   else headers[MUTATION_HEADER] = "1";
@@ -241,13 +241,12 @@ async function request(url, { method = "GET", headers, body, preview, watch, kee
   }
 
   const response = await fetch(url, {
-    method, headers, body, keepalive,
+    method, headers, body, signal, keepalive,
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",
   });
   const respHeaders = Object.fromEntries(response.headers);
-  if (watch && response.ok) return response;
   if (preview || !response.ok) {
     const bytes = new Uint8Array(response.ok ? preview : 200);
     let n = 0;

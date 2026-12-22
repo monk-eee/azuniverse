@@ -51,7 +51,7 @@ async function checkErrors(host, browser) {
   }
 }
 
-async function checkLake(api, upload) {
+async function checkLake(api, upload, page) {
   const path = `${api}/testdfs/sample.txt`;
   const call = async (endpoint, query, method, headers) => {
     const response = await fetch(`${path}?__endpoint=${endpoint}&${query}`, {
@@ -61,7 +61,8 @@ async function checkLake(api, upload) {
     return Object.fromEntries(response.headers);
   };
   // Exercise a file created through DFS, not just a blob seen through DFS.
-  await call("dfs", "resource=file", "PUT");
+  const type = { "x-ms-content-type": "text/markdown" };
+  await call("dfs", "resource=file", "PUT", type);
   await call("dfs", "action=setAccessControl", "PATCH", {
     "x-ms-owner": "alice", "x-ms-group": "editors", "x-ms-acl": "user::rw-,group::---,other::---",
   });
@@ -76,46 +77,135 @@ async function checkLake(api, upload) {
   assert.deepEqual(original.slice(0, 2), ["alice", "editors"]);
   assert.equal(original[3], "rw-------");
   assert.equal(original[4], "keep");
-  assert.equal(original[5], "application/octet-stream");
+  assert.equal(original[5], "text/markdown");
   await upload("updated");
   assert.deepEqual(await properties(), original);
   await upload("original");
-  await upload("invalid", false, "missing/file.txt", /404|not found|does not exist/i);
-  assert.equal((await fetch(`${api}/testdfs/missing/file.txt?__endpoint=dfs`)).status, 404);
+  await upload("created", false, "missing/parent/file.txt");
+  assert.equal(await (await fetch(`${api}/testdfs/missing/parent/file.txt?__endpoint=dfs`)).text(), "created");
   assert((await fetch(`${api}/testdfs/sub?resource=directory&__endpoint=dfs`, {
     method: "PUT", headers: { "x-azuniverse-ui": "1" },
+  })).ok);
+  const folder = `${api}/testdfs/sub`;
+  const acl = "user::rwx,user:reader:r--,group::---,mask::r--,other::---";
+  const defaults = acl.split(",").map(entry => `default:${entry}`).join(",");
+  assert((await fetch(`${folder}?action=setAccessControl&__endpoint=dfs`, {
+    method: "PATCH", headers: { "x-azuniverse-ui": "1", "x-ms-acl": `${acl},${defaults}` },
   })).ok);
   await upload("nested", false, "sub/new.txt");
   const nested = await fetch(`${api}/testdfs/sub/new.txt?__endpoint=dfs`);
   assert.equal(await nested.text(), "nested");
   assert.equal(nested.headers.get("content-type"), "text/plain; charset=utf-8");
+  const inherited = await fetch(`${folder}/new.txt?action=getAccessControl&__endpoint=dfs`, { method: "HEAD" });
+  assert.match(inherited.headers.get("x-ms-acl"), /user:reader:r--,group::---/);
+  for (const tighten of [true, false]) {
+    // Pause in the page, not Playwright routing: CDP would otherwise
+    // buffer the subsequent 100 MiB append.
+    await page.evaluate(tighten => {
+      const send = window.fetch;
+      window.fetch = async (url, options) => {
+        if (url.includes(tighten ? "action=append" : "mode=posix")) {
+          window.fetch = send;
+          window.pending = { ...Promise.withResolvers(), url, headers: options.headers };
+          await window.pending.promise;
+        }
+        return send(url, options);
+      };
+    }, tighten);
+    const stale = upload("stale", false, "sample.txt", /Someone else changed this file while you were uploading\. Refresh and try again\./);
+    await page.waitForFunction(() => window.pending);
+    const { url, headers } = await page.evaluate(() => ({ url: new URL(window.pending.url, location.href).href, headers: window.pending.headers }));
+    if (tighten) {
+      const staged = await fetch(url.replace(/action=append&position=\d+/, "action=getAccessControl"), { method: "HEAD" });
+      assert.equal(staged.headers.get("x-ms-acl"), original[2]);
+      await call("dfs", "action=setAccessControl", "PATCH", { "x-ms-permissions": "0400" });
+    } else {
+      assert(headers["if-match"]);
+      await call("dfs", "resource=file", "PUT", type);
+    }
+    await page.evaluate(() => { window.pending.resolve(); delete window.pending; });
+    await stale;
+    assert.equal(await (await fetch(`${path}?__endpoint=dfs`)).text(), tighten ? "original" : "");
+    if (tighten) assert.equal((await properties())[3], "r--------");
+    await call("dfs", "action=setAccessControl", "PATCH", {
+      "x-ms-owner": "alice", "x-ms-group": "editors", "x-ms-acl": original[2],
+    });
+    await call("blob", "comp=metadata", "PUT", { "x-ms-meta-review": "keep" });
+    await upload("original");
+  }
   return async () => assert.deepEqual(await properties(), original);
 }
 
-async function checkFiles(browser, page, api) {
+async function checkFiles(page, api) {
   const base = `${api}/testfiles`;
   const original = `${base}/.upload-${"a".repeat(32)}?__endpoint=files`;
   assert((await fetch(original, { method: "PUT", headers: {
     "x-azuniverse-ui": "1", "x-ms-type": "file", "x-ms-content-length": "0",
   } })).ok);
-  assert.equal((await fetch(original, { method: "PUT", headers: {
-    "x-azuniverse-ui": "1", "x-azuniverse-stage": "create", "x-ms-content-length": "0",
-  } })).status, 409);
-  async function pause(tab) {
-    if (tab !== page) {
-      await tab.goto(page.url());
-      await tab.locator('[data-tab="files"]').click();
+  async function open() {
+    const tab = await page.context().newPage();
+    await tab.goto(page.url());
+    await tab.locator('[data-tab="files"]').click();
+    await tab.getByPlaceholder("file.txt").waitFor();
+    return tab;
+  }
+  const tabs = [page, ...await Promise.all(Array.from({ length: 6 }, open))];
+  await Promise.all(tabs.map(tab => tab.evaluate(() => {
+    const send = window.fetch;
+    window.fetch = async (url, options) => {
+      if (window.batch && url.includes("comp=range")) {
+        window.batch.remaining--;
+        await window.batch.promise;
+      }
+      return send(url, options);
+    };
+  })));
+  for (const width of [1, 7]) for (const count of [6, 7, 12]) {
+    const names = Array.from({ length: count }, (_, i) => `batch-${width}-${count}-${i}`);
+    const active = tabs.slice(0, width);
+    await Promise.all(active.map((tab, index) => tab.evaluate(names => {
+      window.batch = { ...Promise.withResolvers(), remaining: names.length };
+      const button = [...document.querySelectorAll("button")].find(b => b.textContent === "Upload Text/JSON");
+      for (const name of names) {
+        document.querySelector('[placeholder="file.txt"]').value = name;
+        document.querySelector("textarea").value = name;
+        button.click();
+      }
+    }, names.filter((_, i) => i % width === index))));
+    await Promise.all(active.map(tab => tab.waitForFunction(() => !window.batch.remaining)));
+    await Promise.all(active.map(tab => tab.evaluate(() => window.batch.resolve())));
+    await page.getByPlaceholder("new-share").fill("responsive", { timeout: 3000 });
+    assert(await page.evaluate(async () => (await fetch("/healthz", { signal: AbortSignal.timeout(5000) })).ok));
+    await Promise.all(active.map(tab => tab.waitForFunction(() =>
+      ![...document.querySelectorAll("button")].some(b => b.textContent.startsWith("Cancel upload:")))));
+    for (const name of names) {
+      assert.equal(await (await fetch(`${base}/${name}?__endpoint=files`)).text(), name);
     }
+    await Promise.all(active.map(tab => tab.evaluate(() => { delete window.batch; })));
+    console.log(count, "uploads across", width, "tabs passed");
+  }
+  await Promise.all(tabs.slice(1).map(tab => tab.close()));
+  async function pause(tab, phase) {
     await tab.getByPlaceholder("file.txt").fill("sample.txt");
-    await tab.locator("textarea").fill("unfinished");
-    const paused = Promise.withResolvers();
-    await tab.route("**/*comp=range*", route => paused.resolve(route.request().url()), { times: 1 });
-    await tab.getByRole("button", { name: "Upload Text/JSON" }).click();
-    const url = await Promise.race([paused.promise, delay(15000, null, { ref: false })]);
-    assert(url);
+    await tab.evaluate(phase => {
+      const send = window.fetch;
+      window.fetch = async (url, options) => {
+        if (options?.method !== "PUT" || !url.includes("/.upload-") ||
+            (phase !== "create" && !url.includes("comp=range"))) return send(url, options);
+        // Keep the page's native fetch path for the pagehide DELETE.
+        const transfer = send(url, options);
+        if (phase === "slice") void transfer.catch(() => {});
+        else if (!(await transfer).ok) throw new Error(`Failed upload during ${phase}`);
+        window.paused = new URL(url, location.href).href;
+        return new Promise((_, reject) => options.signal?.addEventListener("abort", () => reject(options.signal.reason)));
+      };
+    }, phase);
+    await tab.locator("input[type=file]").setInputFiles({ name: "sample.txt", mimeType: "text/plain", buffer: Buffer.alloc(4194305) });
+    await tab.getByRole("button", { name: "Upload File", exact: true }).click();
+    const url = await (await tab.waitForFunction(() => window.paused)).jsonValue();
     return url.replace("comp=range&", "");
   }
-  const live = await pause(page);
+  const live = await pause(page, "slice");
   const exists = async url => (await fetch(url, { method: "HEAD" })).status;
   async function removed(orphan) {
     const deadline = Date.now() + 10000;
@@ -123,23 +213,16 @@ async function checkFiles(browser, page, api) {
     assert.equal(await exists(orphan), 404, "abandoned upload");
     assert.equal(await exists(original), 200);
   }
-  const tab = await browser.newPage();
-  const closed = await pause(tab);
-  await tab.close({ runBeforeUnload: false });
-  await removed(closed);
-  const processHost = await chromium.launchServer({ executablePath: process.env.BROWSER_EXE });
-  let killed;
-  try {
-    const other = await chromium.connect(processHost.wsEndpoint());
-    killed = await pause(await other.newPage());
-  } finally {
-    await processHost.kill();
+  for (const phase of ["create", "between", "slice"]) {
+    const tab = await open();
+    const closed = await pause(tab, phase);
+    await tab.close({ runBeforeUnload: false });
+    await removed(closed);
   }
-  await removed(killed);
   assert.equal(await exists(live), 200);
-  await page.reload();
+  await page.getByRole("button", { name: /Cancel upload/ }).click();
   await removed(live);
-  console.log("Tab close, browser kill and concurrent owner isolation passed");
+  console.log("Tab close, cancel and concurrent owner isolation passed");
 }
 
 async function run() {
@@ -165,7 +248,7 @@ async function run() {
       await delay(100);
     }
     console.log("Opening storage");
-    const page = await browser.newPage();
+    const page = await (await browser.newContext()).newPage();
     const api = `${host.admin}/ui/api/explore/azuifer/devstoreaccount1`;
     let failure = false, count;
     await page.addInitScript(() => {
@@ -181,7 +264,9 @@ async function run() {
     page.on("request", r => { if (!r.url().startsWith(host.admin + "/")) failure = true; });
     page.on("response", r => {
       if (r.url().includes("comp=block&")) count++;
-      if (r.status() >= 400 && r.url().startsWith(api)) console.log(r.request().method(), r.status(), new URL(r.url()).pathname);
+      if (r.status() >= 400 && r.request().method() !== "HEAD" && r.url().startsWith(api)) {
+        console.log(r.request().method(), r.status(), new URL(r.url()).pathname);
+      }
     });
     await page.goto(`${host.admin}/ui/#storage`, { waitUntil: "domcontentloaded" });
     const button = name => page.getByRole("button", { name, exact: true });
@@ -220,7 +305,7 @@ async function run() {
       await page.getByText("sample.txt", { exact: true }).click();
       await page.getByText("Empty file", { exact: true }).waitFor();
       await upload("original");
-      const verify = endpoint === "dfs" && await checkLake(api, upload);
+      const verify = endpoint === "dfs" && await checkLake(api, upload, page);
       const file = path.join(cwd, "sample.txt");
       const size = mib * 1024 * 1024;
       const fd = fs.openSync(file, "w");
@@ -251,7 +336,7 @@ async function run() {
       assert.equal((await page.locator("tbody").innerText()).includes(".upload-"), false);
       if (endpoint === "blob") assert.equal(count, 33);
       console.log(endpoint, "empty preview, failed overwrite and", mib, "MiB replacement passed");
-      if (endpoint === "files") await checkFiles(browser, page, api);
+      if (endpoint === "files") await checkFiles(page, api);
     }
     assert(!failure);
   } finally {
