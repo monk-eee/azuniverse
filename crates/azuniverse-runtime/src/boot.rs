@@ -171,15 +171,15 @@ mod tests {
     }
 
     #[test]
-    fn startup_parallelism_is_scoped_to_the_booted_runtime()
-    -> Result<(), Box<dyn std::error::Error>> {
+    fn startup_parallelism_is_scoped_to_the_booted_runtime() -> Result<(), AppError> {
         let expected = std::thread::available_parallelism().ok();
         assert_eq!(exec::startup_parallelism(), None);
         let (root, balanced, blocking) = block_on(|_| async {
             let balanced = exec::spawn_balanced(async { exec::startup_parallelism() }).await?;
             let blocking = exec::spawn_blocking(exec::startup_parallelism).await?;
             Ok::<_, exec::JoinError>((exec::startup_parallelism(), balanced, blocking))
-        })??;
+        })?
+        .map_err(|err| ohno::app_err!("parallelism probe stopped: {err}"))?;
         assert_eq!((root, balanced, blocking), (expected, expected, expected));
         assert_eq!(exec::startup_parallelism(), None);
         Ok(())
