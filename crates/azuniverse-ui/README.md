@@ -34,6 +34,12 @@ panel says the admin server doesn't provide it.
 
 The Services panel shows connection-string variable names, never their values.
 
+For large repositories, use **Load more** below branches, commits, files
+or diffs. Git Explorer keeps the selected commit while you read. If the
+branch list changes between pages, it refreshes the list. Storage shows
+the first 16 KiB of a file. Choose **Download** to save the whole file or
+an OCI layer without loading it into the page.
+
 ### Azforge implementation requirement
 
 [ADR-0014, track D](../../docs/adr.d/0014-azforge.md#integration) requires

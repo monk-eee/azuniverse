@@ -17,7 +17,6 @@ use tokio::{
 
 use crate::{cli::UpArgs, host, time_fmt::rfc3339_millis};
 
-const MAX_PRODUCTS: usize = 16;
 /// Set on every product so it can register with the host.
 pub const ADMIN_URL_ENV: &str = "AZUNIVERSE_ADMIN_URL";
 /// Set on every product when the token issuer runs.
@@ -33,8 +32,8 @@ type Exit = (String, std::io::Result<ExitStatus>);
 
 /// Validates product names: lowercase letters, digits, `-` and `_`, starting with a letter.
 pub fn validate_names(names: &[String]) -> Result<(), AppError> {
-    if names.is_empty() || names.len() > MAX_PRODUCTS {
-        return Err(ohno::app_err!("--with takes 1 to {MAX_PRODUCTS} products"));
+    if names.is_empty() {
+        return Err(ohno::app_err!("--with needs at least one product"));
     }
     let mut seen = BTreeSet::new();
     for name in names {
@@ -259,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn product_names_are_plain_unique_and_bounded() {
+    fn product_names_are_plain_and_unique() {
         assert!(validate_names(&names(&["azuifer", "azcipher", "event-grid_2"])).is_ok());
         for bad in [
             &[][..],
@@ -272,10 +271,8 @@ mod tests {
         ] {
             assert!(validate_names(&names(bad)).is_err(), "{bad:?}");
         }
-        let many: Vec<String> = (0..=MAX_PRODUCTS)
-            .map(|index| format!("p{index}"))
-            .collect();
-        assert!(validate_names(&many).is_err());
+        let many: Vec<String> = (0..20).map(|index| format!("p{index}")).collect();
+        assert!(validate_names(&many).is_ok());
     }
 
     #[test]

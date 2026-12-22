@@ -30,7 +30,6 @@ use tokio::net::TcpListener;
 use crate::{admin_api, ca, cli::HostArgs, observe};
 
 pub(crate) const PRODUCT: &str = "azuniverse";
-const REQUEST_LOG_CAPACITY: usize = 1_000;
 const TOKEN_TTL: Duration = Duration::from_secs(3_600);
 const IDENTITY_KEY_NAME: &str = "identity-key.p8";
 
@@ -56,6 +55,7 @@ pub struct HostState {
     pub requests: RequestLog,
     pub registry: ServiceRegistry,
     pub checkpoints: Mutex<BTreeMap<String, Checkpoint>>,
+    pub checkpoint_capacity: usize,
     pub identity_env: Option<IdentityEnvironment>,
     pub ca_bundle: String,
 }
@@ -174,7 +174,7 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
             .iter()
             .map(|managed| managed.header_secret.expose().as_bytes()),
     );
-    let requests = RequestLog::new(REQUEST_LOG_CAPACITY, redactor).into_app_err("request log")?;
+    let requests = RequestLog::new(args.request_capacity, redactor).into_app_err("request log")?;
 
     let registry = ServiceRegistry::new();
     let mut announcement = ServiceAnnouncement {
@@ -201,6 +201,7 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
         requests,
         registry,
         checkpoints: Mutex::new(BTreeMap::new()),
+        checkpoint_capacity: args.checkpoint_capacity,
         identity_env,
         ca_bundle: ca_bundle.display().to_string(),
     });

@@ -173,6 +173,9 @@ export async function renderTraces(root, ctx) {
   detailBox.append(el("h3", "Redacted Inspector"), el("p", "Select a request row to inspect metadata.", "muted small"));
   split.append(tableWrap, detailBox);
   root.append(split);
+  const more = btn("Load more requests", () => load(tbody.rows.length));
+  more.hidden = true;
+  root.append(more);
 
   function showDetail(entry) {
     state.selected = entry;
@@ -192,11 +195,11 @@ export async function renderTraces(root, ctx) {
     );
   }
 
-  async function load() {
+  async function load(offset = 0) {
     state.product = productInput.value.trim();
     state.method = methodSelect.value;
     state.pathPrefix = pathInput.value.trim();
-    const q = new URLSearchParams({ limit: "200" });
+    const q = new URLSearchParams({ limit: "200", offset });
     if (state.product) q.set("product", state.product);
     if (state.statusClass) q.set("status_class", state.statusClass);
     if (state.method) q.set("method", state.method);
@@ -204,9 +207,12 @@ export async function renderTraces(root, ctx) {
 
     let entries = [];
     try {
-      entries = (await apiCall("GET", `${PATHS.traces}?${q}`))?.entries || [];
+      more.hidden = true;
+      const page = await apiCall("GET", `${PATHS.traces}?${q}`);
+      entries = page.entries;
+      more.hidden = !page.truncated || liveBox.checked;
     } catch {
-      const fq = new URLSearchParams({ limit: "100" });
+      const fq = new URLSearchParams({ limit: "100", offset });
       if (state.product) fq.set("service", state.product);
       if (state.pathPrefix) fq.set("path_prefix", state.pathPrefix);
       try { entries = (await apiCall("GET", `${PATHS.requests}?${fq}`))?.requests || []; }
@@ -214,8 +220,8 @@ export async function renderTraces(root, ctx) {
     }
 
     const navCount = document.getElementById("nav-count-traces");
-    if (navCount) navCount.textContent = String(entries.length);
-    tbody.replaceChildren();
+    if (navCount) navCount.textContent = String(offset + entries.length);
+    if (!offset) tbody.replaceChildren();
     if (!entries.length) return emptyRow(tbody, 5, "No matching requests recorded yet.");
 
     for (const entry of entries) {
@@ -238,6 +244,7 @@ export async function renderTraces(root, ctx) {
   liveBox.addEventListener("change", () => {
     if (liveTimer) clearInterval(liveTimer);
     liveTimer = liveBox.checked ? setInterval(load, 2000) : null;
+    load();
   });
   await load();
 }
@@ -343,12 +350,13 @@ export async function renderCheckpoints(root, ctx) {
   const listBox = el("div", undefined, "card-grid");
   root.append(listBox);
 
-  async function load() {
-    listBox.replaceChildren();
+  async function load(offset = 0) {
+    if (!offset) listBox.replaceChildren();
     await tryRun(async () => {
-      const checkpoints = (await apiCall("GET", PATHS.checkpoints))?.checkpoints || [];
+      const { checkpoints, total } = await apiCall("GET", `${PATHS.checkpoints}?offset=${offset}`);
+      listBox.querySelector(".more")?.remove();
       const badge = document.getElementById("nav-count-checkpoints");
-      if (badge) badge.textContent = String(checkpoints.length);
+      if (badge) badge.textContent = String(total ?? checkpoints.length);
       if (!checkpoints.length) return listBox.append(emptyState("No checkpoints saved", "Create a named snapshot above before running destructive tests."));
       for (const cp of checkpoints) {
         const name = typeof cp === "string" ? cp : cp?.name;
@@ -363,6 +371,8 @@ export async function renderCheckpoints(root, ctx) {
         card.append(head);
         listBox.append(card);
       }
+      const next = offset + checkpoints.length;
+      if (next < total) listBox.append(btn("Load more checkpoints", () => load(next), "btn-secondary more"));
     });
   }
   await load();

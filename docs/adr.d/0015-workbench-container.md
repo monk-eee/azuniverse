@@ -1,0 +1,49 @@
+# ADR-0015: Serve the Workbench from an official container image
+
+- **Status:** Proposed
+
+## Context
+
+Some managed PCs can run containers but block downloaded executables.
+Publishing Azuniverse's loopback port isn't enough: the container runtime
+forwards traffic to the container's network interface, not its loopback
+socket. With Podman on Windows, `/ui/` returned 200 inside the container
+and an empty reply on the host.
+
+## Decision and scope
+
+Publish a non-root Linux image for amd64 and arm64 from the verified
+release archives. Give it a separate Workbench listener that users can
+publish on `127.0.0.1` without a proxy. Leave the native defaults alone.
+
+The listener should serve only the UI and the APIs its screens use.
+Keep the loopback Host check, same-origin policy, mutation header and
+loopback-only explorer targets. Keep registration, environment export,
+the token issuer and other admin routes off this listener.
+
+The container can't enforce the host's port mapping. Ship a loopback-only
+Compose example and use a private network with trusted containers only.
+A Host header isn't authentication.
+
+## Alternatives and consequences
+
+`--bind 0.0.0.0 --ui-allow-remote` accepts any Host and puts the admin
+listener on the network. That's too broad for a local browser.
+Sharing a network namespace with a local reverse proxy works today
+but needs another image and a second list of routes to maintain.
+An official image makes us responsible for rebuilding and signing it.
+
+## Verification criteria
+
+Verify both image architectures, signatures and archive checksums. On
+Docker and Podman, open the UI from the host, push a local commit and
+read its diff. Check that a foreign Host, an unmarked write, a remote
+explorer target, `/env` and `/discovery/register` all fail. Confirm
+registration still works inside the shared namespace and that the host
+publishes no port on a LAN address.
+
+## Rollout and rollback
+
+Keep the proxy example until the image passes those checks. Pin the
+verified image digest in Compose. To roll back, restore the proxy and
+the previous host archive without deleting the Git volume.

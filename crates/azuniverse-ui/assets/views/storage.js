@@ -5,6 +5,7 @@ import {
   addRow,
   btn,
   confirmDel,
+  download,
   downloadBytes,
   el,
   emptyRow,
@@ -32,7 +33,6 @@ import {
 } from "./api.js";
 
 const ACCOUNT = "devstoreaccount1";
-const MAX_UPLOAD_BYTES = 1024 * 1024;
 const ODATA_JSON = { Accept: "application/json;odata=nometadata" };
 const ENC = new TextEncoder();
 const enc = encodeURIComponent;
@@ -41,10 +41,7 @@ const az = (endpoint, path, opts = {}) => exploreCall("azuifer", `${ACCOUNT}${pa
 function dlBtn(endpoint, path, leaf) {
   return btn("Download", (e) => {
     e.stopPropagation();
-    return tryRun(async () => {
-      const b = await az(endpoint, path, { binary: true });
-      downloadBytes(b.bytes, leaf, b.headers["content-type"] || "application/octet-stream");
-    });
+    download("azuifer", `${ACCOUNT}${path}`, leaf, endpoint);
   }, "btn-secondary btn-sm");
 }
 
@@ -136,16 +133,14 @@ function uploadControls(placeholder, onUpload) {
   const nameIn = inp(placeholder);
   const bodyArea = el("textarea");
   bodyArea.rows = 3;
-  bodyArea.placeholder = "Text or JSON payload (<= 1 MiB)";
+  bodyArea.placeholder = "Text or JSON payload";
   const fileIn = inp("", "", "file");
 
   return [
     toolbar(nameIn, btn("Upload Text/JSON", () => tryRun(async () => {
       const name = nameIn.value.trim();
       if (!name) return;
-      const bytes = ENC.encode(bodyArea.value);
-      if (bytes.length > MAX_UPLOAD_BYTES) return toast("Payload exceeds 1 MiB interactive upload limit", "err");
-      await onUpload(name, bytes, name.endsWith(".json") ? "application/json" : "text/plain; charset=utf-8");
+      await onUpload(name, new Blob([bodyArea.value]), name.endsWith(".json") ? "application/json" : "text/plain; charset=utf-8");
       nameIn.value = "";
       bodyArea.value = "";
       toast(`Uploaded "${name}"`, "ok");
@@ -154,13 +149,11 @@ function uploadControls(placeholder, onUpload) {
     toolbar(fileIn, btn("Upload File", () => tryRun(async () => {
       const file = fileIn.files?.[0];
       if (!file) return;
-      if (file.size > MAX_UPLOAD_BYTES) return toast("File exceeds 1 MiB interactive upload limit", "err");
       const target = nameIn.value.trim() || file.name;
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      await onUpload(target, bytes, file.type || "application/octet-stream");
+      await onUpload(target, file, file.type || "application/octet-stream");
       fileIn.value = "";
       nameIn.value = "";
-      toast(`Uploaded "${target}" (${fmtBytes(bytes.length)})`, "ok");
+      toast(`Uploaded "${target}" (${fmtBytes(file.size)})`, "ok");
     }), "btn-secondary btn-sm")),
   ];
 }
@@ -168,18 +161,20 @@ function uploadControls(placeholder, onUpload) {
 async function renderBinaryPreview(preview, title, path, endpoint) {
   preview.replaceChildren(el("p", "Loading preview…", "muted small"));
   try {
-    const b = await exploreCall("azuifer", path, { endpoint, binary: true });
+    const b = await exploreCall("azuifer", path, { endpoint, preview: 16384, headers: { Range: "bytes=0-16383" } });
+    const size = b.headers["content-range"]?.split("/")[1] ?? b.headers["content-length"];
     const mime = b.headers["content-type"] || "application/octet-stream";
     let bodyText = "";
     try {
-      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(b.bytes.slice(0, 16384));
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(b.bytes, { stream: b.bytes.length === 16384 });
       bodyText = prettyPayload(decoded, false).text;
     } catch {
-      bodyText = `<binary payload: ${fmtBytes(b.bytes.length)} — use Download>`;
+      bodyText = "Binary file — use Download";
     }
     preview.replaceChildren(
       el("h4", `Preview: ${title}`),
-      kvList([["Content-Type", mime], ["ETag", b.headers.etag || "--"], ["Size", fmtBytes(b.bytes.length)]]),
+      kvList([["Content-Type", mime], ["ETag", b.headers.etag || "--"], ["Size", size ? fmtBytes(Number(size)) : "--"]]),
+      el("span", b.bytes.length < size || !size ? "Preview only. Download for the full file." : "", "muted"),
       el("pre", bodyText, "code-block"),
     );
   } catch (err) {
@@ -318,6 +313,7 @@ async function renderQueues(host) {
         countPill.textContent = `~${await queueCount(queue)} messages`;
         msgsHost.replaceChildren();
         try {
+          // Azure Queue Storage allows at most 32 messages per peek.
           const items = xmlAll(xmlDoc((await az("queue", `${qBase}?peekonly=true&numofmessages=32`)).text), "QueueMessage");
           if (!items.length) return msgsHost.append(el("p", "Queue is empty (no visible messages).", "muted small"));
           for (const m of items) {
@@ -533,8 +529,8 @@ async function renderDfs(host) {
       const uploads = uploadControls("dir/file.json", async (name, bytes, mime) => {
         const target = `/${encFs}/${encodePath(name)}`;
         await az("dfs", `${target}?resource=file`, { method: "PUT" });
-        if (bytes.length > 0) await az("dfs", `${target}?action=append&position=0`, { method: "PATCH", headers: { "content-type": mime }, body: bytes });
-        await az("dfs", `${target}?action=flush&position=${bytes.length}`, { method: "PATCH" });
+        if (bytes.size) await az("dfs", `${target}?action=append&position=0`, { method: "PATCH", headers: { "content-type": mime }, body: bytes });
+        await az("dfs", `${target}?action=flush&position=${bytes.size}`, { method: "PATCH" });
         await loadPaths();
       });
 
@@ -599,12 +595,15 @@ async function renderFiles(host) {
 
         const uploads = uploadControls("file.txt", async (name, bytes) => {
           const target = `${base}/${encodePath(name)}`;
-          await az("files", target, { method: "PUT", headers: { "x-ms-type": "file", "x-ms-content-length": String(bytes.length) } });
-          if (bytes.length > 0) {
+          await az("files", target, { method: "PUT", headers: { "x-ms-type": "file", "x-ms-content-length": String(bytes.size) } });
+          // FileREST Put Range accepts up to 4 MiB per update.
+          const step = 4 * 1024 * 1024;
+          for (let pos = 0; pos < bytes.size; pos += step) {
+            const chunk = bytes.slice(pos, pos + step);
             await az("files", `${target}?comp=range`, {
               method: "PUT",
-              headers: { "x-ms-write": "update", "x-ms-range": `bytes=0-${bytes.length - 1}`, "content-type": "application/octet-stream" },
-              body: bytes,
+              headers: { "x-ms-write": "update", "x-ms-range": `bytes=${pos}-${pos + chunk.size - 1}`, "content-type": "application/octet-stream" },
+              body: chunk,
             });
           }
           await loadDir(dirPath);

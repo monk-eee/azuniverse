@@ -4,6 +4,7 @@ import {
   btn,
   confirmDel,
   copyText,
+  download,
   el,
   emptyState,
   exploreCall,
@@ -42,7 +43,36 @@ export async function renderRegistry(root, ctx) {
   left.append(el("h3", "Repositories"), repoList);
   right.append(el("h3", "Tags & Manifest Inspector"), el("p", "Select a repository to inspect its tags and layers.", "muted small"));
 
-  let selectedRepo = null;
+  // Keep the registered target and path. A registry Link supplies only the next query.
+  async function pages(path, key, list, append) {
+    let query = "";
+    const seen = new Set();
+    const more = btn("Load more", () => page().catch((err) => toast(err.message, "err")));
+    async function page() {
+      more.disabled = true;
+      try {
+        const { json, headers } = await exploreCall("azcrate", path + query);
+        if (!list.isConnected) return;
+        const next = headers.link?.match(/<([^>]+)>;\s*rel="?next"?/i)?.[1];
+        const items = json?.[key] || [];
+        more.remove();
+        for (const item of items) append(item);
+        if (next) {
+          const url = new URL(next, `${location.origin}/${path}`);
+          if (url.pathname !== `/${path}` || !url.search || seen.has(url.search) || url.searchParams.has("__endpoint")) {
+            throw new Error("Invalid registry page link");
+          }
+          query = url.search;
+          seen.add(query);
+          list.append(more);
+        }
+        return items[0];
+      } finally {
+        more.disabled = false;
+      }
+    }
+    return page();
+  }
 
   async function inspectTag(repo, tag) {
     const out = right.querySelector("#manifest-detail");
@@ -68,6 +98,9 @@ export async function renderRegistry(root, ctx) {
         }, "btn-danger btn-sm"),
       );
       out.append(head, kvList([["Digest", digest], ["MediaType", manifest.mediaType || res.headers["content-type"] || "--"], ["Layers", `${layers.length} (${fmtBytes(totalSize)})`]]), el("pre", pretty(manifest), "code-block"));
+      for (const { digest } of layers) {
+        out.append(btn(`Download ${digest}`, () => download("azcrate", `v2/${repo}/blobs/${encodeURIComponent(digest)}`, digest)));
+      }
     } catch (err) {
       out.replaceChildren(el("p", err.message, "muted small"));
     }
@@ -80,10 +113,10 @@ export async function renderRegistry(root, ctx) {
     detail.id = "manifest-detail";
     right.append(tagRow, detail);
     try {
-      const tags = (await exploreCall("azcrate", `v2/${repo}/tags/list`)).json?.tags || [];
-      if (!tags.length) return tagRow.append(el("span", "No tags pushed yet.", "muted small"));
-      for (const tag of tags) tagRow.append(btn(tag, () => inspectTag(repo, tag), "chip-btn"));
-      await inspectTag(repo, tags[0]);
+      const first = await pages(`v2/${repo}/tags/list`, "tags", tagRow,
+        (tag) => tagRow.append(btn(tag, () => inspectTag(repo, tag), "chip-btn")));
+      if (!first) return tagRow.append(el("span", "No tags pushed yet.", "muted small"));
+      await inspectTag(repo, first);
     } catch (err) {
       detail.append(el("p", err.message, "muted small"));
     }
@@ -92,16 +125,18 @@ export async function renderRegistry(root, ctx) {
   async function loadCatalog() {
     repoList.replaceChildren();
     try {
-      const repos = (await exploreCall("azcrate", "v2/_catalog?n=100")).json?.repositories || [];
-      if (!repos.length) return repoList.append(el("li", "No repositories pushed yet.", "muted small"));
-      if (!selectedRepo || !repos.includes(selectedRepo)) selectedRepo = repos[0];
-      for (const repo of repos) {
-        const li = el("li", undefined, repo === selectedRepo ? "item-row selected" : "item-row");
-        li.append(el("span", repo, "mono"));
-        li.addEventListener("click", () => { selectedRepo = repo; loadCatalog(); });
+      const first = await pages("v2/_catalog", "repositories", repoList, (repo) => {
+        const li = el("li", undefined, "item-row");
+        li.append(btn(repo, () => {
+          repoList.querySelector(".selected")?.classList.remove("selected");
+          li.classList.add("selected");
+          loadTags(repo);
+        }, "mono"));
         repoList.append(li);
-      }
-      await loadTags(selectedRepo);
+      });
+      if (!first) return repoList.append(el("li", "No repositories pushed yet.", "muted small"));
+      repoList.firstChild.classList.add("selected");
+      await loadTags(first);
     } catch (err) {
       repoList.append(el("li", err.message, "muted small"));
     }

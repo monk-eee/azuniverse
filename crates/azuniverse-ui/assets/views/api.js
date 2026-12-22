@@ -200,83 +200,63 @@ export async function copyText(text, label) {
 }
 
 export async function apiCall(method, path, body) {
-  const headers = { Accept: "application/json" };
-  if (method !== "GET" && method !== "HEAD") {
-    headers[MUTATION_HEADER] = "1";
-    headers["Content-Type"] = "application/json";
-  }
-  const response = await fetch(path, {
-    method,
-    headers,
-    body: method === "GET" || method === "HEAD" ? undefined : JSON.stringify(body ?? {}),
-    cache: "no-store",
-    credentials: "same-origin",
-    redirect: "error",
-  });
-  const text = await response.text();
-  if (!response.ok) {
-    const err = new Error(`${method} ${path} failed (${response.status})${text ? `: ${text.slice(0, 180)}` : ""}`);
-    err.status = response.status;
-    throw err;
-  }
-  if (!text) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
+  const { json, text } = await request(path, { method, headers: { Accept: "application/json" }, body: body ?? {} });
+  return json ?? (text || null);
 }
 
-export async function exploreCall(service, path, options = {}) {
-  const method = options.method || "GET";
-  const endpoint = options.endpoint || "";
-  const headers = Object.assign({}, options.headers || {});
-  if (method !== "GET" && method !== "HEAD") {
-    headers[MUTATION_HEADER] = "1";
-  }
+function explorerUrl(service, path, endpoint) {
   const cleanPath = String(path || "").replace(/^\/+/, "");
   const [pathname, rawQuery] = cleanPath.split("?", 2);
   const params = new URLSearchParams(rawQuery || "");
   if (endpoint) params.set("__endpoint", endpoint);
   const qs = params.toString();
   const base = `${PATHS.explorePrefix}/${encodeURIComponent(service)}`;
-  const target = `${base}${pathname ? `/${pathname}` : ""}${qs ? `?${qs}` : ""}`;
+  return `${base}${pathname ? `/${pathname}` : ""}${qs ? `?${qs}` : ""}`;
+}
 
-  let body = options.body;
-  if (body !== undefined && body !== null && typeof body === "object" && !(body instanceof Uint8Array)) {
+export function download(service, path, filename, endpoint) {
+  const link = el("a");
+  link.href = explorerUrl(service, path, endpoint);
+  link.download = filename;
+  link.click();
+}
+
+export function exploreCall(service, path, options = {}) {
+  return request(explorerUrl(service, path, options.endpoint), options);
+}
+
+async function request(url, { method = "GET", headers, body, preview }) {
+  headers = { ...headers };
+  if (method === "GET" || method === "HEAD") body = undefined;
+  else headers[MUTATION_HEADER] = "1";
+  if (body && typeof body === "object" && !(body instanceof Uint8Array) && !(body instanceof Blob)) {
     headers["Content-Type"] = headers["Content-Type"] || "application/json";
     body = JSON.stringify(body);
   }
 
-  const response = await fetch(target, {
-    method,
-    headers,
-    body: method === "GET" || method === "HEAD" ? undefined : body,
+  const response = await fetch(url, {
+    method, headers, body,
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",
   });
-  const respHeaders = {};
-  response.headers.forEach((v, k) => {
-    respHeaders[k.toLowerCase()] = v;
-  });
-  if (options.binary) {
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (!response.ok) {
-      const msg = new TextDecoder().decode(bytes).slice(0, 200);
-      const err = new Error(`${service} ${method} /${pathname || ""} -> ${response.status}${msg ? `: ${msg}` : ""}`);
-      err.status = response.status;
-      throw err;
+  const respHeaders = Object.fromEntries(response.headers);
+  if (preview || !response.ok) {
+    const bytes = new Uint8Array(response.ok ? preview : 200);
+    let n = 0;
+    for await (const chunk of response.body ?? []) {
+      const part = chunk.subarray(0, bytes.length - n);
+      bytes.set(part, n);
+      n += part.length;
+      if (n === bytes.length) break;
     }
-    return { status: response.status, headers: respHeaders, bytes };
-  }
-  const text = await response.text();
-  if (!response.ok) {
-    const err = new Error(`${service} ${method} /${pathname || ""} -> ${response.status}${text ? `: ${text.slice(0, 200)}` : ""}`);
+    const part = bytes.subarray(0, n);
+    if (response.ok) return { headers: respHeaders, bytes: part };
+    const err = new Error(`${method} ${url.split("?")[0]} (${response.status}): ${new TextDecoder().decode(part)}`);
     err.status = response.status;
-    err.body = text;
     throw err;
   }
+  const text = await response.text();
   let json = null;
   try {
     if (text && (respHeaders["content-type"] || "").includes("json")) {

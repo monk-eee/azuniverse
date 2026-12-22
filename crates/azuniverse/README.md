@@ -34,6 +34,16 @@ directory with `--in-memory`. Startup prints `admin: <url>`, then
 
 ## Admin API
 
+`serve` and `up` keep the last 1,000 requests and up to 32 named
+checkpoints in memory. Set `--request-capacity` (0–10,000) or
+`--checkpoint-capacity` to change those defaults. Zero disables recording
+or saving new snapshots. At capacity you can replace a checkpoint by name.
+
+Use `limit` and `offset` on `/requests`, `/checkpoints` and `/ui/api/traces`
+to read another page. For example, `/checkpoints?offset=32&limit=32`
+returns the next 32 names. Offsets refer to the current list, so new
+requests can change which records appear on a page.
+
 | Route | Notes |
 | --- | --- |
 | `GET /healthz`, `/readyz`, `/status` | Shared runtime endpoints |

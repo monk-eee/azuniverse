@@ -51,9 +51,27 @@ impl StubServer {
                         let mut parts = first_line.split_whitespace();
                         let method = parts.next().unwrap_or("GET");
                         let path = parts.next().unwrap_or("/");
-                        let body = req.split_once("\r\n\r\n").map_or("", |(_, b)| b);
-
-                        let (status, extra_headers, payload) = responder(method, path, body);
+                        let (headers, prefix) = req.split_once("\r\n\r\n").unwrap_or(("", ""));
+                        let length = headers
+                            .lines()
+                            .find_map(|line| {
+                                let (key, value) = line.split_once(':')?;
+                                key.eq_ignore_ascii_case("content-length")
+                                    .then(|| value.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        let mut body = prefix.as_bytes().to_vec();
+                        let remaining = length.saturating_sub(body.len());
+                        if (&mut stream)
+                            .take(remaining as u64)
+                            .read_to_end(&mut body)
+                            .is_err()
+                        {
+                            continue;
+                        }
+                        let (status, extra_headers, payload) =
+                            responder(method, path, &String::from_utf8_lossy(&body));
                         let head = format!(
                             "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n{extra_headers}\r\n",
                             payload.len()
@@ -265,15 +283,16 @@ fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> T
     )?;
     assert_eq!(status, 502, "upstream redirect must be refused with 502");
 
-    // 6. Upstream >1 MiB body -> 413.
-    let (status, _, _) = send_raw(
+    // 6. An explorer transfer isn't an admin JSON document.
+    let (status, _, large) = send_raw(
         &host.admin,
         "GET",
         "/ui/api/explore/azcipher/huge",
         &[],
         &[],
     )?;
-    assert_eq!(status, 413, ">1 MiB upstream body must return 413");
+    assert_eq!(status, 200);
+    assert_eq!(large.len(), 1024 * 1024 + 64);
 
     // 7. Valid GET with query string & __endpoint selector preserves safe headers and does NOT log secrets.
     let (status, head, body) = send_raw(
@@ -300,12 +319,15 @@ fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> T
         "POST",
         "/ui/api/explore/azcipher/echo?__endpoint=admin",
         &[UI, ("content-type", "text/plain")],
-        b"hello",
+        &large,
     )?;
     assert_eq!(status, 201);
     let echoed: Value = serde_json::from_slice(&body)?;
     assert_eq!(echoed["method"], "POST");
-    assert_eq!(echoed["body"], "hello");
+    assert_eq!(
+        echoed["body"].as_str().map(str::as_bytes),
+        Some(large.as_slice())
+    );
 
     // 9. Verify revealed secret and Authorization bearer never appeared in host /requests or /ui/api/traces.
     let (status, _, req_body) = send_raw(&host.admin, "GET", "/requests", &[], &[])?;
