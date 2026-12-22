@@ -36,6 +36,10 @@ for the host once published. Use the same synthetic, base64-encoded
 `export AZUIFER_ACCOUNT_KEY="$(openssl rand -base64 32)"`. Don't put a real
 account key in this stack. Save the following as `compose.yaml` and run
 `docker compose up`. This example keeps all product data disposable.
+It uses Compose's ordinary bridge so Docker can publish the loopback
+ports. That bridge permits outbound traffic; don't attach other containers.
+The explicit health check also works when a runtime drops image health
+metadata during OCI import.
 
 ```yaml
 services:
@@ -47,7 +51,12 @@ services:
     ports: ["127.0.0.1:10010:18010", "127.0.0.1:10070:10070"]
     environment:
       AZUIFER_ACCOUNT_KEY: ${AZUIFER_ACCOUNT_KEY:?use a synthetic key}
-    networks: [local]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/workbench-ready"]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
   git:
     image: ${AZFORGE_IMAGE:?set AZFORGE_IMAGE}
     network_mode: service:workbench
@@ -65,8 +74,6 @@ services:
       AZUNIVERSE_ADMIN_URL: http://127.0.0.1:10010
       AZUIFER_ACCOUNT_KEY: ${AZUIFER_ACCOUNT_KEY:?use a synthetic key}
     command: ["serve", "--in-memory"]
-networks:
-  local: {internal: true}
 ```
 
 Open **Git** or **Storage** in the Workbench. If a product doesn't
