@@ -59,6 +59,8 @@ tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
+azuniverse-bench = { path = "../azuniverse-bench", version = "=0.3.2" }
+azuniverse-store = { path = "../azuniverse-store", version = "=0.3.2" }
 tempfile = "3"
 
 [lints]

@@ -345,11 +345,13 @@ name = "azuniverse"
 version = "0.3.2"
 dependencies = [
  "axum",
+ "azuniverse-bench",
  "azuniverse-clock",
  "azuniverse-discovery",
  "azuniverse-faults",
  "azuniverse-identity",
  "azuniverse-runtime",
+ "azuniverse-store",
  "azuniverse-tls",
  "azuniverse-trace",
  "azuniverse-ui",

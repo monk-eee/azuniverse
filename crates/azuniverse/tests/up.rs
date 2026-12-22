@@ -7,6 +7,9 @@
 //! binary copies itself onto a temporary `PATH` as `fake-product` and runs the
 //! tests, so `cargo test --tests` (as `cargo llvm-cov` runs it) needs nothing else.
 
+#[cfg(target_os = "linux")]
+#[path = "common/affinity_probe.rs"]
+mod affinity_probe;
 mod common;
 
 use std::{
@@ -37,6 +40,8 @@ fn main() -> ExitCode {
             }
         };
     }
+    #[cfg(target_os = "linux")]
+    affinity_probe::report();
     let tests: [Case; 2] = [
         (
             "up_launches_products_fans_out_the_clock_and_stops_them",
@@ -119,8 +124,21 @@ fn up_launches_products_fans_out_the_clock_and_stops_them() -> TestResult {
     assert_eq!(advanced["products"][0]["service"], PRODUCT);
     assert_eq!(advanced["products"][0]["status"], 200);
 
+    #[cfg(target_os = "linux")]
+    affinity_probe::watchers(host.child.id())?;
     assert!(host.stop()?.success());
     let lines = fs::read_to_string(&log)?;
+    #[cfg(target_os = "linux")]
+    {
+        let expected = allowed_cpus()?;
+        let actual = lines.lines().find(|s| s.starts_with("Cpus_allowed_list:"));
+        println!("up: parent {expected}, product {actual:?}");
+        assert_eq!(
+            actual,
+            Some(expected.as_str()),
+            "product inherited a worker's CPU mask"
+        );
+    }
     assert!(
         lines.contains(
             "args serve --shutdown-on-stdin-eof --in-memory --test-clock=2026-01-01T00:00:00.000Z"
@@ -177,6 +195,15 @@ fn up_fails_for_missing_or_crashing_products() -> TestResult {
 
 // The stand-in product.
 
+#[cfg(target_os = "linux")]
+fn allowed_cpus() -> io::Result<String> {
+    fs::read_to_string("/proc/thread-self/status")?
+        .lines()
+        .find(|line| line.starts_with("Cpus_allowed_list:"))
+        .map(str::to_owned)
+        .ok_or_else(|| io::Error::other("missing CPU mask"))
+}
+
 fn product(log: &str) -> io::Result<ExitCode> {
     let log = Arc::new(Mutex::new(
         OpenOptions::new().create(true).append(true).open(log)?,
@@ -192,6 +219,8 @@ fn product(log: &str) -> io::Result<ExitCode> {
         "args {}",
         env::args().skip(1).collect::<Vec<_>>().join(" ")
     ))?;
+    #[cfg(target_os = "linux")]
+    write(allowed_cpus()?)?;
     if let Ok(code) = env::var("FAKE_PRODUCT_EXIT_CODE") {
         let code = code.parse::<u8>().map_err(io::Error::other)?;
         write(format!("exit {code}"))?;
