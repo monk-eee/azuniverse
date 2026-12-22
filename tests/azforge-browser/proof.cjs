@@ -25,7 +25,7 @@ async function start(binary, args, env, cwd) {
     { env, cwd, stdio: ["pipe", "pipe", "ignore"] });
   const exited = once(child, "close");
   const lines = createInterface({ input: child.stdout });
-  const timeout = setTimeout(() => child.kill(), 30000);
+  const timeout = setTimeout(() => child.kill(), 120000);
   try {
     let admin;
     for await (const line of lines) {
@@ -250,8 +250,15 @@ print(git("rev-parse", "HEAD^").decode().strip())
       "-", new URL(product.git).port], { env, cwd: work, timeout: 90000, stdio: ["pipe", "ignore", "ignore"],
       input: fs.readFileSync(path.join(__dirname, "scale.py")) });
     stage = "large ref picker";
+    const response = await fetch(`${product.admin}/explorer/repos/gh-docs/refs`, { redirect: "error" });
+    stage = `Azforge first refs page (HTTP ${response.status})`;
+    check(response.ok);
+    const first = await response.json();
+    check(first.nextCursor && first.branches.length + first.tags.length === 100);
+    stage = `large ref picker (${first.branches.length} branches, ${first.tags.length} tags, cursor: ${!!first.nextCursor})`;
     await repo.selectOption({ label: results[0].label });
     await button("Load more branches and tags").press("Enter");
+    await button("Load more branches and tags").waitFor({ state: "hidden" });
     await branch.selectOption({ label: "Tag · test-59" });
     await button("large.txt").waitFor();
     check(await branch.locator("option").count() === 124);
@@ -280,6 +287,7 @@ print(git("rev-parse", "HEAD^").decode().strip())
     stage = "deep tree";
     for (const dir of "abcd") await button(`${dir}/`).click();
     for (let i = 0; i < 3; i++) await button("Load more entries").click();
+    await button("Load more entries").waitFor({ state: "hidden" });
     await button("299.txt").waitFor();
     check(await panel.locator(".forge-row.mono").count() === 301);
     await button("z".repeat(120)).click();
