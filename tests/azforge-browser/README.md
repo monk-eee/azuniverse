@@ -3,8 +3,10 @@
 Use locally built Azuniverse (with Git Explorer) and Azforge executables and
 Azforge's synthetic `scripts/proof.py` client. Have Git, curl, Node.js 22+,
 `playwright-core` (tested with 1.58.2), Chromium, uv and Python 3.12+ available
-offline. The client must expose `push`, `isolated_env`, `credentials` and
-`git_client`. Use only trusted local inputs.
+offline. Use only trusted local inputs. The client at `5fd1cc5` exposes
+`push` for commits but not tags. For tags the proof uses `isolated_env`,
+`credentials(env, base, provider, app)` and `git_client` with the same
+default synthetic App mode as `push`. It does not test signed App mode.
 
 From this directory, pass absolute paths as environment variables:
 

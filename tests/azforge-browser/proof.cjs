@@ -178,7 +178,7 @@ from scripts.proof import credentials, git_client, isolated_env
 base, provider = sys.argv[1:]
 root = Path.cwd()
 env = isolated_env(root)
-remote, token = credentials(env, base, provider)
+remote, token = credentials(env, base, provider, app="azforge-app")
 checkout = root / provider
 git = git_client(env, token, checkout)
 git("clone", "--branch", "main", remote, str(checkout), cwd=root)
