@@ -17,7 +17,7 @@ organization="garden"
 project="web"
 repositories=[{name="guide-0"}]
 `);
-const counts={uploads:0,cancels:0,pages:0,traces:0,restarts:0,heartbeats:0};
+const counts={uploads:0,cancels:0,pages:0,traces:0,restarts:0,heartbeats:0,events:0};
 let active=false,host,exit,browser,storage,git,trace,failure,start,generation=0,latency=0,stage='start';
 function record(data) {
   const row=JSON.stringify({s:Math.round((Date.now()-start)/1000),generation,...counts,...data});
@@ -46,13 +46,24 @@ async function metrics() {
 }
 async function sample(){
   const logs=await (await fetch(origin+'/requests?limit=1000',{signal:AbortSignal.timeout(5000)})).json();
-  assert(logs.returned<=logs.capacity && logs.capacity===1000);
+  assert.equal(logs.capacity,1000);
+  assert.equal(logs.returned,Math.min(logs.recorded,1000));
+  assert.equal(logs.evicted,logs.recorded-logs.returned);
   const processes=await metrics();
   assert.equal(processes.length,3);
   record({processes,retained:logs.returned,evicted:logs.evicted,recorded:logs.recorded,latency,heap:await storage.evaluate(()=>performance.memory.usedJSHeapSize)});
   latency=0;
 }
 function button(page,name){return page.getByRole('button',{name,exact:true})}
+async function events(){
+  await Promise.all(Array.from({length:12},async(_,i)=>{
+    const route=i%2?'/jwks':'/.well-known/openid-configuration';
+    const response=await fetch('http://127.0.0.1:10011'+route,{signal:AbortSignal.timeout(5000)});
+    assert(response.ok);
+    await response.arrayBuffer();
+    counts.events++;
+  }));
+}
 async function launch(){
   stage='launch';
   generation++;
@@ -76,6 +87,7 @@ async function launch(){
     await page.goto(origin+'/ui/#'+tab);
     if(generation>1)await page.reload();
   }
+  await events();
   await trace.getByRole('checkbox',{name:/Live/}).check();
   await trace.locator('tbody tr.clickable').first().waitFor();
   await storage.locator('[data-tab="files"]').click();
@@ -162,7 +174,7 @@ async function main(){
   const beat=setInterval(()=>{
     if(active&&!checking){
       const before=Date.now();
-      checking=Promise.all([storage,git,trace].map(p=>p.evaluate(async()=> (await fetch('/healthz',{signal:AbortSignal.timeout(5000)})).ok)))
+      checking=Promise.all([...([storage,git,trace].map(p=>p.evaluate(async()=> (await fetch('/healthz',{signal:AbortSignal.timeout(5000)})).ok))),events().then(()=>true)])
         .then(results=>{assert(results.every(Boolean));latency=Math.max(latency,Date.now()-before);assert(latency<5000);counts.heartbeats++})
         .catch(e=>{failure=e}).finally(()=>{checking=null});
     }
