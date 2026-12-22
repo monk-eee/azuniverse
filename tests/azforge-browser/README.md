@@ -31,6 +31,14 @@ the proof loads every history page, scrolls to the last coloured line of
 a diff over 64 KiB, and browses a 301-file directory four levels deep.
 It checks long names, a binary file error and a single line split across
 two file pages. Use a build of Azforge that returns `nextCursor`.
+The keyboard check holds the commit's tree request until **Diff** has focus.
+When the tree arrives it must not take focus away from **Diff**.
+
+Set `AZFORGE_CATALOG_PROOF=1` to run the repository picker scenario instead.
+It requires an Azforge build with `--config`, `q` and cursor paging. The
+proof creates a 102-repository fixture, searches across page boundaries,
+switches between provider groups by keyboard, checks the back page and
+empty results, and captures the picker at 320 pixels.
 
 Success exits zero and leaves `browser-<timestamp>/results.json` plus PNGs.
 Failures report the stage and exit nonzero. Normal cleanup stops the processes

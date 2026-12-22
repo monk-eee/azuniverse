@@ -96,9 +96,24 @@ async function run() {
     fs.copyFileSync(clientPath, client);
     stage = "host startup";
     host = await start(hostBin, ["--identity-port", "0", "--in-memory"], env, work);
+    const config = [];
+    if (process.env.AZFORGE_CATALOG_PROOF) {
+      const file = path.join(work, "catalog.toml");
+      fs.writeFileSync(file, `
+[[github]]
+owner="fern"
+installation=17
+repositories=[${Array.from({ length: 101 }, (_, i) => `{name="guide-${i}"}`).join(",")}]
+[[azure]]
+organization="garden"
+project="web"
+repositories=[{name="guide-0"}]
+`);
+      config.push("--config", file);
+    }
     const launch = async () => {
       stage = "product startup";
-      product = await start(forgeBin, ["--port", "0", "--data-dir", path.join(work, "data")],
+      product = await start(forgeBin, ["--port", "0", "--data-dir", path.join(work, "data"), ...config],
         { ...env, AZUNIVERSE_ADMIN_URL: host.admin }, work);
       stage = "registration";
       await registered(host, product);
@@ -136,6 +151,35 @@ async function run() {
     await page.goto(`${host.admin}/ui/#azforge`);
     await page.getByText("Git Explorer", { exact: true }).first().waitFor();
     await repo.waitFor();
+    if (config.length) {
+      stage = "repository search and paging";
+      await page.setViewportSize({ width: 320, height: 844 });
+      const search = page.getByRole("searchbox", { name: "Find repositories" });
+      const find = async value => {
+        await search.fill(value);
+        await search.press("Enter");
+      };
+      await find("GUIDE-");
+      await button("Next repositories").press("Enter");
+      await button("Previous repositories").waitFor();
+      check(await repo.evaluate(node => node === document.activeElement && node.options.length === 2));
+      const groups = await repo.locator("optgroup").evaluateAll(nodes => nodes.map(node => node.label));
+      check(groups.join("|") === "GitHub · fern|Azure Repos · garden/web");
+      await page.keyboard.press("End");
+      await panel.locator("strong").filter({ hasText: "Azure Repos · garden/web/guide-0" }).waitFor();
+      await shot("catalog");
+      await button("Previous repositories").press("Enter");
+      await button("Next repositories").waitFor();
+      check(await repo.locator("option").count() === 100);
+      await find("garden/web");
+      await repo.waitFor();
+      check(await repo.locator("option").count() === 1);
+      await find("no-such-repository");
+      await panel.getByRole("status").filter({ hasText: "No matches." }).waitFor();
+      check(await repo.count() === 0);
+      console.log("Repository search and paging passed");
+      return;
+    }
     const results = [];
     for (const [provider, label, remote] of [
       ["github", "GitHub · octo/docs", "/octo/docs.git"],

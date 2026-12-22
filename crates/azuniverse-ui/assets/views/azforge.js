@@ -1,10 +1,14 @@
 // Read-only Git snapshots. The Git endpoint is for copying, never for fetch.
-import { btn, copyText, el, emptyState, exploreCall, pill, sel, splitView, toolbar, viewHead } from "./api.js";
+import { btn, copyText, el, emptyState, exploreCall, inp, pill, sel, splitView, toolbar, viewHead } from "./api.js";
+
+function groupName(repo) {
+  return repo.provider === "github"
+    ? `GitHub · ${repo.owner}`
+    : `Azure Repos · ${repo.organization}/${repo.project}`;
+}
 
 function repositoryName(repo) {
-  return repo.provider === "github"
-    ? `GitHub · ${repo.owner}/${repo.name}`
-    : `Azure Repos · ${repo.organization}/${repo.project}/${repo.name}`;
+  return `${groupName(repo)}/${repo.name}`;
 }
 
 function localClone(repo, endpoint) {
@@ -76,6 +80,7 @@ export async function renderAzforge(root, ctx) {
   const refresh = btn("Refresh", connect);
   root.replaceChildren(viewHead("Git Explorer", "Browse local snapshots · Read only", [health, refresh]), body);
   let repoId, refKey, connectedTo, active = true;
+  let query = "", pages = [null];
   const service = () => ctx.fleet?.services.find((s) => s.name === "azforge" && s.ready);
 
   function more(label, first, path, params, append) {
@@ -152,11 +157,73 @@ export async function renderAzforge(root, ctx) {
     connectedTo = svc.admin_url;
     health.className = "pill ok";
     health.textContent = "azforge online";
-    await load(body, async () => {
-      const { repos } = await read();
-      if (!repos.length) return [emptyState("No repositories", "Load a local fixture and refresh.")];
-      const detail = el("div");
-      const refs = el("div");
+    const detail = el("div");
+    const refs = el("div");
+    const search = inp("Owner, project or name", query, "search");
+    const label = el("label", "Find repositories", "field");
+    label.append(search);
+    const form = el("form", undefined, "toolbar");
+    form.setAttribute("role", "search");
+    form.append(label, el("button", "Search", "btn-secondary"));
+    const results = el("div");
+    const status = el("div", undefined, "small muted");
+    status.setAttribute("role", "status");
+    body.replaceChildren(form, status, results, refs, detail);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      query = search.value.trim();
+      showPage([null]);
+    });
+
+    async function showPage(stack, moved = false) {
+      const cursor = stack.at(-1);
+      const params = query ? { q: query } : {};
+      if (cursor) params.cursor = cursor;
+      const pending = el("span");
+      results.replaceChildren(pending);
+      refs.replaceChildren();
+      detail.replaceChildren();
+      status.textContent = "Loading repositories…";
+      let page;
+      try {
+        page = await read("", params);
+        if (page.nextCursor && stack.includes(page.nextCursor)) throw new Error("Repeated cursor");
+      } catch (error) {
+        if (!pending.isConnected) return;
+        if (cursor && error.status === 409) return showPage([null], true);
+        status.textContent = "Could not load repositories.";
+        results.replaceChildren(btn("Retry", () => showPage(stack, true)));
+        return;
+      }
+      if (!pending.isConnected) return;
+      pages = stack;
+      const { repos, nextCursor } = page;
+      if (!repos.length) {
+        status.textContent = query ? "No matches. Try another name." : "No repositories. Load a fixture and refresh.";
+        return;
+      }
+      const field = picker("Repository", [], "", select);
+      const choices = field.lastChild;
+      const groups = new Map();
+      for (const repo of repos) {
+        const name = groupName(repo);
+        if (!groups.has(name)) {
+          const group = el("optgroup");
+          group.label = name;
+          groups.set(name, group);
+          choices.append(group);
+        }
+        groups.get(name).append(new Option(repositoryName(repo), repo.id));
+      }
+      choices.value = repos.find(r => r.id === repoId)?.id ?? repos[0].id;
+      const controls = toolbar(field);
+      if (cursor) controls.append(btn("Previous repositories", () => showPage(stack.slice(0, -1), true)));
+      if (nextCursor) controls.append(btn("Next repositories", () => showPage([...stack, nextCursor], true)));
+      results.replaceChildren(controls);
+      status.textContent = `Page ${stack.length} · ${repos.length} shown${nextCursor ? " · more available" : ""}`;
+      select(choices.value);
+      if (moved) choices.focus();
+
       function select(id) {
         if (id !== repoId) refKey = null;
         repoId = id;
@@ -173,10 +240,8 @@ export async function renderAzforge(root, ctx) {
         detail.replaceChildren(meta, link, snapshot);
         showRefs(repo, refs, snapshot);
       }
-      select(repos.find((r) => r.id === repoId)?.id ?? repos[0].id);
-      const choices = repos.map((r) => [r.id, repositoryName(r)]);
-      return [toolbar(picker("Repository", choices, repoId, select), refs), detail];
-    });
+    }
+    await showPage(pages);
   }
 
   function showRefs(repo, refs, snapshot) {
