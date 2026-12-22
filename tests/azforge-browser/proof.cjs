@@ -1,0 +1,222 @@
+// Opt-in ADR-0014 proof. Requires Node 22+, playwright-core (tested 1.58.2)
+// on NODE_PATH, Git, curl, uv and offline Python 3.12+. Set BROWSER_EXE for
+// an existing Chromium and UV_EXE if uv isn't on PATH. No downloads.
+// node proof.cjs <azuniverse> <azforge> <client proof.py> <external evidence dir>
+const { spawn, execFileSync } = require("node:child_process");
+const { once } = require("node:events");
+const fs = require("node:fs");
+const path = require("node:path");
+const { createInterface } = require("node:readline");
+const { setTimeout: delay } = require("node:timers/promises");
+const { chromium } = require("playwright-core");
+
+let stage = "preflight";
+function check(ok) {
+  if (!ok) throw Error(stage);
+}
+
+function local(url) {
+  check(/^http:\/\/127\.0\.0\.1:[1-9]\d*\/?$/.test(url));
+  return new URL(url).origin;
+}
+
+async function start(binary, args, env, cwd) {
+  const child = spawn(binary, ["serve", "--shutdown-on-stdin-eof", "--admin-port", "0", ...args],
+    { env, cwd, stdio: ["pipe", "pipe", "ignore"] });
+  const exited = once(child, "close");
+  const lines = createInterface({ input: child.stdout });
+  const timeout = setTimeout(() => child.kill(), 30000);
+  try {
+    let admin;
+    for await (const line of lines) {
+      if (line.startsWith("admin: ")) admin = local(line.slice(7));
+      if (line === "ready" && admin) return { child, exited, admin };
+      if (line.startsWith("{") && env.AZUNIVERSE_ADMIN_URL) {
+        const info = JSON.parse(line);
+        return { child, exited, admin: local(info.admin), git: local(info.git) };
+      }
+    }
+    throw Error(stage);
+  } catch (error) {
+    child.kill();
+    await exited;
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    child.stdout.resume();
+  }
+}
+
+async function stop(service) {
+  if (!service) return;
+  const timeout = setTimeout(() => service.child.kill(), 15000);
+  try {
+    service.child.stdin.end();
+    const [status] = await service.exited;
+    check(status === 0);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function registered(host, product) {
+  const deadline = Date.now() + 25000;
+  do {
+    const response = await fetch(`${host.admin}/discovery/services`,
+      { redirect: "error", signal: AbortSignal.timeout(3000) });
+    const service = (await response.json()).services.find(s => s.name === "azforge");
+    if (!product && !service) return;
+    if (product && service && local(service.admin_url) === product.admin &&
+        service.endpoints.some(e => e.name === "git" && local(e.url) === product.git)) return;
+    await delay(200);
+  } while (Date.now() < deadline);
+  throw Error(stage);
+}
+
+async function run() {
+  const [hostPath, forgePath, clientPath, output] = process.argv.slice(2).map(p => path.resolve(p));
+  for (const file of [hostPath, forgePath, clientPath]) check(fs.statSync(file).isFile());
+  const evidence = path.join(output, `browser-${Date.now()}`);
+  const work = path.join(evidence, "work");
+  fs.mkdirSync(path.join(work, "scripts"), { recursive: true, mode: 0o700 });
+  const env = Object.fromEntries(Object.entries(process.env)
+    .filter(([key]) => /^(path|systemroot|windir|comspec|pathext|localappdata)$/i.test(key)));
+  Object.assign(env, { HOME: work, USERPROFILE: work, TMP: work, TEMP: work, TMPDIR: work,
+    UV_CACHE_DIR: path.join(work, "uv"), GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: require("node:os").devNull, GIT_TERMINAL_PROMPT: "0" });
+  Object.assign(process.env, { TMP: work, TEMP: work, TMPDIR: work });
+  let host, product, browser;
+  try {
+    // Snapshots avoid locking workers' binaries and keep the client's checkout out of Git.
+    const hostBin = path.join(work, path.basename(hostPath));
+    const forgeBin = path.join(work, path.basename(forgePath));
+    const client = path.join(work, "scripts", "proof.py");
+    fs.copyFileSync(hostPath, hostBin);
+    fs.copyFileSync(forgePath, forgeBin);
+    fs.copyFileSync(clientPath, client);
+    stage = "host startup";
+    host = await start(hostBin, ["--identity-port", "0", "--in-memory"], env, work);
+    const launch = async () => {
+      stage = "product startup";
+      product = await start(forgeBin, ["--port", "0", "--data-dir", path.join(work, "data")],
+        { ...env, AZUNIVERSE_ADMIN_URL: host.admin }, work);
+      stage = "registration";
+      await registered(host, product);
+    };
+    await launch();
+    stage = "browser startup";
+    browser = await chromium.launch({ executablePath: process.env.BROWSER_EXE, env });
+    const page = await browser.newPage({ viewport: { width: 1440, height: 920 }, serviceWorkers: "block" });
+    page.setDefaultTimeout(20000);
+    let invalid = false;
+    page.on("pageerror", () => { invalid = true; });
+    await page.route("**/*", route => {
+      if (new URL(route.request().url()).origin === host.admin) return route.continue();
+      invalid = true;
+      return route.abort();
+    });
+    const button = name => page.getByRole("button", { name, exact: true });
+    const panel = page.locator(".forge");
+    const source = panel.locator("pre");
+    const repo = page.getByRole("combobox", { name: "Repository" });
+    const branch = page.getByRole("combobox", { name: "Branch or tag" });
+    const shot = async name => {
+      check(!invalid && !/authorization:|bearer |-----BEGIN|azforge-(app|writer|reader)|https?:\/\/[^/\s]+@/i
+        .test(await page.locator("body").innerText()));
+      check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: path.join(evidence, `${name}.png`), animations: "disabled" });
+    };
+    stage = "native explorer";
+    await page.goto(`${host.admin}/ui/#azforge`);
+    await page.getByText("Git Explorer", { exact: true }).first().waitFor();
+    await repo.waitFor();
+    const results = [];
+    for (const [provider, label, remote] of [
+      ["github", "GitHub · octo/docs", "/octo/docs.git"],
+      ["azure", "Azure Repos · acme/site/docs", "/acme/site/_git/docs"],
+    ]) {
+      stage = `${provider} seed`;
+      await repo.selectOption({ label });
+      stage = `${provider} clone URL`;
+      await panel.getByText(product.git + remote, { exact: true }).waitFor();
+      stage = `${provider} preview`;
+      await branch.selectOption({ label: "Branch · preview" });
+      await button("docs/").press("Enter");
+      await button("index.md").press("Enter");
+      check((await source.textContent()).length > 0);
+      await branch.selectOption({ label: "Branch · main" });
+      await button("README.md").press("Enter");
+      check(await source.textContent() === "# Azforge\n");
+      await page.keyboard.press("Tab");
+      check(await button("Back").evaluate(node => node === document.activeElement));
+      await page.keyboard.press("Enter");
+      await button("README.md").waitFor();
+      await shot(`${provider}-seed`);
+      stage = `${provider} client push`;
+      const receipt = JSON.parse(execFileSync(process.env.UV_EXE || "uv",
+        ["run", "--offline", "--no-project", "python", client, "push",
+          "--port", new URL(product.git).port, "--provider", provider],
+        { env, cwd: work, timeout: 90000, stdio: ["ignore", "pipe", "ignore"] }));
+      const { commit, marker } = receipt;
+      check(receipt.provider === provider && /^[a-f0-9]{40}$/.test(commit) &&
+        new RegExp(`^Azforge ${provider} [a-f0-9]{32}$`).test(marker));
+      stage = `${provider} refresh`;
+      await button("Refresh").press("Enter");
+      await panel.getByText(commit, { exact: true }).waitFor();
+      await panel.getByRole("button", { name: new RegExp(commit.slice(0, 8)) }).press("Enter");
+      stage = `${provider} diff`;
+      await button("Diff").press("Enter");
+      const lines = (await source.textContent()).split("\n");
+      check(lines.includes("-# Azforge") && lines.includes(`+# ${marker}`));
+      await shot(`${provider}-diff`);
+      stage = `${provider} file`;
+      await button("Files").press("Enter");
+      await button("README.md").press("Enter");
+      check(await source.textContent() === `# ${marker}\n`);
+      await shot(`${provider}-file`);
+      results.push({ provider, label, commit, marker });
+    }
+    stage = "deregistration and offline";
+    await stop(product);
+    product = null;
+    await registered(host, null);
+    await page.getByText("Azforge is offline", { exact: true }).waitFor();
+    check(await source.count() === 0);
+    await shot("offline");
+    await launch();
+    stage = "automatic reconnect";
+    await repo.waitFor();
+    for (const { provider, label, commit, marker } of results) {
+      stage = `${provider} restart persistence`;
+      await repo.selectOption({ label });
+      await panel.getByText(commit, { exact: true }).waitFor();
+      await button("README.md").press("Enter");
+      check(await source.textContent() === `# ${marker}\n`);
+      for (const width of [390, 320]) {
+        stage = `${provider} mobile ${width}`;
+        await page.setViewportSize({ width, height: 844 });
+        await source.scrollIntoViewIfNeeded();
+        await shot(`${provider}-restart-${width}`);
+        check(await source.evaluate(node => node.clientWidth >= innerWidth / 2));
+      }
+    }
+    const report = JSON.stringify({ browser: browser.version(), results, evidence });
+    fs.writeFileSync(path.join(evidence, "results.json"), report);
+    console.log(report);
+  } finally {
+    const closed = await Promise.allSettled([browser?.close(), stop(product)]);
+    try {
+      await stop(host);
+    } finally {
+      fs.rmSync(work, { recursive: true, force: true, maxRetries: 5 });
+    }
+    check(closed.every(item => item.status === "fulfilled"));
+  }
+}
+
+run().catch(error => {
+  // Never print process output, DOM snapshots, or Playwright diagnostics.
+  const line = error.stack?.match(/proof\.cjs:(\d+)/)?.[1];
+  console.error(`Failed: ${stage} (${error.name}, line ${line})`);
+  process.exitCode = 1;
+});
