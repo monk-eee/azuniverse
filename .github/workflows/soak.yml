@@ -17,10 +17,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          path: platform
       - name: Extract verified host and storage archives
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python tests/soak-setup.py
+        run: python platform/tests/soak-setup.py
       - name: Build exact Azforge and install Chromium driver
         shell: bash
         run: |
@@ -32,7 +33,7 @@ jobs:
           cargo build --release --locked -q
           if [[ "$RUNNER_OS" == Windows ]]; then cp target/release/azforge.exe ../bin/; else cp target/release/azforge ../bin/; fi
       - name: Exercise a single browser session
-        run: node tests/soak.cjs 10
+        run: node platform/tests/soak.cjs 10
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
