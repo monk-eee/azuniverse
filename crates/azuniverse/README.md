@@ -62,7 +62,8 @@ managed-identity endpoint is experimental and runs only with
 `<name> serve --shutdown-on-stdin-eof`. It passes `--in-memory` or
 `--location <location>/<name>`, the test-clock and fault-injection flags, and
 the `AZUNIVERSE_ADMIN_URL` and `AZUNIVERSE_IDENTITY_URL` environment
-variables. It never downloads binaries.
+variables. It never downloads binaries. On Linux, products inherit the host's
+CPU allocation rather than the single CPU of an async worker.
 
 Azbus registers with the host. A local Azforge development build also supports
 `azuniverse up --with azforge --in-memory` or `--location <directory>` and

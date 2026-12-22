@@ -3,9 +3,8 @@
 //!
 //! Products spawn tasks and offload blocking work through these functions
 //! instead of naming a runtime, so their own crates need no direct `tokio`
-//! spawning dependency. On a worker of an `arty` runtime initialized with
-//! [`install_arty`] (as [`crate::boot::block_on`] and
-//! [`crate::boot::block_on_with`] do), [`spawn`] keeps a task on the calling
+//! spawning dependency. On a worker of an `arty` runtime initialized through
+//! [`crate::boot`] or [`install_arty`], [`spawn`] keeps a task on the calling
 //! worker, [`spawn_balanced`] spreads independent work such as accepted
 //! connections round-robin across every worker, and [`spawn_blocking`] runs on
 //! `arty`'s blocking pool with the caller's Tokio reactor and scheduler in
@@ -14,6 +13,7 @@
 
 use std::cell::RefCell;
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -32,6 +32,7 @@ struct Ambient {
 struct Workers {
     schedulers: Vec<Scheduler>,
     next: AtomicUsize,
+    startup_parallelism: Option<NonZeroUsize>,
 }
 
 impl Workers {
@@ -71,6 +72,13 @@ fn enter(ambient: Ambient) -> Entered {
 ///
 /// Returns an [`arty::task::JoinError`] if a worker registration task fails.
 pub async fn install_arty(cx: &Context) -> Result<(), arty::task::JoinError> {
+    install_workers(cx, None).await
+}
+
+pub(crate) async fn install_workers(
+    cx: &Context,
+    startup_parallelism: Option<NonZeroUsize>,
+) -> Result<(), arty::task::JoinError> {
     let schedulers = cx
         .control()
         .workers()
@@ -83,6 +91,7 @@ pub async fn install_arty(cx: &Context) -> Result<(), arty::task::JoinError> {
     let workers = Arc::new(Workers {
         schedulers: schedulers.clone(),
         next: AtomicUsize::new(0),
+        startup_parallelism,
     });
     let installs = schedulers
         .iter()
@@ -104,6 +113,16 @@ pub async fn install_arty(cx: &Context) -> Result<(), arty::task::JoinError> {
     Ok(())
 }
 
+/// The launching thread's [`std::thread::available_parallelism`] before
+/// [`crate::boot`] started this runtime. Use this snapshot to size shared
+/// work, not to determine the current thread's CPU affinity.
+///
+/// Returns `None` if the OS couldn't provide an estimate, outside the boot
+/// runtime, or for manually registered workers ([`install_arty`]).
+pub fn startup_parallelism() -> Option<NonZeroUsize> {
+    AMBIENT.with_borrow(|slot| slot.as_ref()?.workers.startup_parallelism)
+}
+
 /// A spawner for the runtime that is current at the call: the calling `arty`
 /// worker when inside an installed `arty` runtime, or the ambient Tokio
 /// runtime otherwise.
@@ -115,14 +134,16 @@ pub fn spawner() -> Spawner {
 }
 
 /// Runs `work` as a task on the calling worker. Dropping the handle lets it
-/// run to completion.
+/// run to completion. A pinned worker may see just one CPU on Linux. Use
+/// [`startup_parallelism`] for sizing and [`spawn_blocking`] for child launches.
 pub fn spawn<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> JoinHandle<T> {
     spawner().spawn(work)
 }
 
 /// Runs `work` as a task on the next `arty` worker in round-robin order, so
 /// independent work such as accepted connections spreads across cores. Outside
-/// `arty` it delegates to [`spawn`].
+/// `arty` it delegates to [`spawn`]. Each task still runs on one worker;
+/// don't launch a multi-core child from that pinned thread.
 pub fn spawn_balanced<T: Send + 'static>(
     work: impl Future<Output = T> + Send + 'static,
 ) -> JoinHandle<T> {
@@ -138,6 +159,9 @@ pub fn spawn_balanced<T: Send + 'static>(
 /// Runs blocking `work` (SQLite, the file system) off the async threads. On
 /// `arty`, the work runs on `arty`'s blocking pool with the caller's Tokio
 /// reactor and scheduler in scope, so it may still spawn or use Tokio I/O.
+/// On Linux, new threads and processes inherit the launching thread's CPU
+/// mask. Under [`crate::boot`], launch them here instead of on a pinned worker.
+/// This doesn't widen the CPU allocation given to the parent process.
 pub fn spawn_blocking<T, F>(work: F) -> JoinHandle<T>
 where
     T: Send + 'static,
