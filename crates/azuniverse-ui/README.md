@@ -68,14 +68,22 @@ an OCI layer without loading it into the page.
 
 ### Storage uploads
 
-Data Lake and Azure Files uploads write a temporary sibling, then rename it
-over the destination. A failed write attempts to remove the sibling. Closing
-the page or stopping the host can leave `.upload-…` files for manual cleanup.
+Azure Files uploads write a temporary sibling, then rename it over the
+destination. The host watches the browser connection and checks the file's
+identity under a lease before removing an abandoned upload. If the host or
+storage service stops, manual cleanup may still be needed.
+
+Data Lake uploads require Azuifer's Blob and DFS endpoints. They commit in
+place to preserve the existing owner, group and ACL. This is specific to
+Azuifer 0.5.3: [Azure's known issues](https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-known-issues#blob-storage-apis)
+rule out block-list overwrites of files created through DFS.
+
 Blob uploads above 256 MiB stage blocks in parallel and commit the block list
 only when all writes succeed. Azuifer's configured assembled-size limit still
 applies. To exercise all three endpoints with synthetic data, use the Chromium
 prerequisites above and run `node tests/storage.cjs "$HOST_BIN" "$AZUIFER_BIN"`
 with Azuifer 0.5.3. The test starts both services in memory on loopback.
+Append `wire` to check delayed rejection bodies and offline errors instead.
 
 ### Azforge implementation requirement
 

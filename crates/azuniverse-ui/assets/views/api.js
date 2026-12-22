@@ -221,11 +221,17 @@ export function download(service, path, filename, endpoint) {
   link.click();
 }
 
-export function exploreCall(service, path, options = {}) {
-  return request(explorerUrl(service, path, options.endpoint), options);
+export async function exploreCall(service, path, options = {}) {
+  try {
+    return await request(explorerUrl(service, path, options.endpoint), options);
+  } catch (error) {
+    if (!(error instanceof TypeError) && error.status !== 502) throw error;
+    const hint = `Could not reach ${service}. Check that the host and ${service} are running and verify the endpoint in Fleet Overview.`;
+    throw Object.assign(new Error(error.status ? `${hint} ${error.message}` : hint), { status: error.status });
+  }
 }
 
-async function request(url, { method = "GET", headers, body, preview }) {
+async function request(url, { method = "GET", headers, body, preview, watch, keepalive }) {
   headers = { ...headers };
   if (method === "GET" || method === "HEAD") body = undefined;
   else headers[MUTATION_HEADER] = "1";
@@ -235,12 +241,13 @@ async function request(url, { method = "GET", headers, body, preview }) {
   }
 
   const response = await fetch(url, {
-    method, headers, body,
+    method, headers, body, keepalive,
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",
   });
   const respHeaders = Object.fromEntries(response.headers);
+  if (watch && response.ok) return response;
   if (preview || !response.ok) {
     const bytes = new Uint8Array(response.ok ? preview : 200);
     let n = 0;

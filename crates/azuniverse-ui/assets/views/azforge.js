@@ -198,13 +198,19 @@ export async function renderAzforge(root, ctx) {
       }
       add(first);
       const preferred = `Branch · ${repo.defaultBranch}`;
-      const wanted = refKey || preferred;
-      if (!options.has(wanted) && first.nextCursor) {
-        const branch = wanted.startsWith("Branch · ");
-        add(await read(`${path}/refs`, branch
-          ? { branch: wanted.slice("Branch · ".length) }
-          : { tag: wanted.slice("Tag · ".length) }));
-        if (!snapshot.isConnected) return [];
+      let wanted;
+      for (const candidate of new Set([refKey, preferred])) {
+        if (!candidate) continue;
+        if (!options.has(candidate) && first.nextCursor) {
+          add(await read(`${path}/refs`, candidate.startsWith("Branch · ")
+            ? { branch: candidate.slice("Branch · ".length) }
+            : { tag: candidate.slice("Tag · ".length) }));
+          if (!snapshot.isConnected) return [];
+        }
+        if (options.has(candidate)) {
+          wanted = candidate;
+          break;
+        }
       }
       if (!options.size) return [emptyState("No branches or tags", "Push a commit and refresh.")];
       const fullRef = el("div", undefined, "small muted");
@@ -216,7 +222,7 @@ export async function renderAzforge(root, ctx) {
         fullRef.textContent = key;
         history(snapshot, path, options.get(key));
       }
-      choose(options.has(wanted) ? wanted : options.keys().next().value);
+      choose(wanted ?? options.keys().next().value);
       field.lastChild.value = refKey;
       return [field, fullRef, more("branches and tags", first, `${path}/refs`, {}, add)];
     });
