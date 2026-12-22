@@ -4,13 +4,18 @@ use std::{
     io,
     path::PathBuf,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{Context, Poll},
     time::Duration,
 };
 
-use axum::{body::Body, extract::Request, response::Response};
+use axum::{
+    body::{Body, HttpBody as _},
+    extract::Request,
+    response::Response,
+};
 use azuniverse_runtime::exec;
+use futures_util::{StreamExt as _, stream::poll_fn};
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::ServerName;
@@ -61,7 +66,7 @@ pub(super) async fn send(
 
 async fn transfer<T: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     socket: T,
-    request: Request,
+    mut request: Request,
 ) -> Result<Response, ClientError> {
     let io = TokioIo::new(IdleIo {
         socket,
@@ -74,12 +79,72 @@ async fn transfer<T: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
         .handshake(io)
         .await
         .map_err(|_| ClientError::Malformed)?;
-    drop(exec::spawn(connection));
-    sender
-        .send_request(request)
-        .await
-        .map(|response| response.map(Body::new))
-        .map_err(|_| ClientError::Malformed)
+    let (hold, cancelled) = tokio::sync::oneshot::channel::<()>();
+    drop(exec::spawn(async move {
+        tokio::select! {
+            _ = connection => {}
+            _ = cancelled => {}
+        }
+    }));
+    // Azuifer can reject Content-Length without reading a single byte.
+    // Avoid racing that reply with a write to an already closed socket.
+    let mut ready = request
+        .headers()
+        .contains_key(hyper::header::EXPECT)
+        .then(|| {
+            let notify = Arc::new(tokio::sync::Notify::new());
+            let signal = notify.clone();
+            hyper::ext::on_informational(&mut request, move |response| {
+                if response.status() == hyper::StatusCode::CONTINUE {
+                    signal.notify_one();
+                }
+            });
+            // As in curl, allow one second for older servers that ignore Expect.
+            Box::pin(timeout(Duration::from_secs(1), notify.notified_owned()))
+        });
+    let (parts, body) = request.into_parts();
+    // Hyper can stop polling a rejected upload as soon as it receives a
+    // response. Keep the unread stream available without buffering chunks.
+    let upload = (!body.is_end_stream()).then(|| Arc::new(Mutex::new(body.into_data_stream())));
+    let outgoing = upload.clone().map_or_else(Body::empty, |stream| {
+        Body::from_stream(poll_fn(move |cx| {
+            if let Some(wait) = &mut ready {
+                if wait.as_mut().poll(cx).is_pending() {
+                    return Poll::Pending;
+                }
+                ready = None;
+            }
+            stream
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .poll_next_unpin(cx)
+        }))
+    });
+    let reply = sender
+        .send_request(Request::from_parts(parts, outgoing))
+        .await;
+    if !reply
+        .as_ref()
+        .is_ok_and(|response| response.status().is_success())
+        && let Some(stream) = upload
+    {
+        // Closing the browser socket with outstanding request bytes resets
+        // the connection and hides the service's error behind "Failed to fetch".
+        let mut remaining = std::mem::replace(
+            &mut *stream
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            Body::empty().into_data_stream(),
+        );
+        while let Ok(Some(Ok(_))) = timeout(IDLE, remaining.next()).await {}
+    }
+    let response = reply.map_err(|_| ClientError::Malformed)?;
+    Ok(response.map(|body| {
+        Body::from_stream(Body::new(body).into_data_stream().map(move |chunk| {
+            let _keep_alive = &hold;
+            chunk
+        }))
+    }))
 }
 
 // A slow upload may be writing for minutes before the first response byte.
@@ -149,5 +214,27 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for IdleIo<T> {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.socket).poll_shutdown(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt as _;
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_transfer_expires_without_wall_clock_sleep() {
+        let (socket, _peer) = tokio::io::duplex(8);
+        let start = Instant::now();
+        let mut io = IdleIo {
+            socket,
+            timer: Box::pin(sleep(IDLE)),
+        };
+        assert!(
+            io.read_u8()
+                .await
+                .is_err_and(|err| err.kind() == io::ErrorKind::TimedOut)
+        );
+        assert!(start.elapsed() >= IDLE);
     }
 }

@@ -19,9 +19,10 @@ use axum::{
     routing::{any, get, post},
 };
 use azuniverse_discovery::{EndpointEntry, ServiceAnnouncement, ServiceSnapshot};
-use azuniverse_runtime::exec;
+use azuniverse_runtime::{ConnectionDrain, exec};
 use azuniverse_trace::Filter;
 use azuniverse_ui::{MUTATION_HEADER, is_loopback_host, paths};
+use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -128,7 +129,19 @@ fn attach_proxy_security_headers(headers: &mut HeaderMap) {
 async fn require_explore_mutation_header(request: Request, next: Next) -> Response {
     let safe = matches!(*request.method(), Method::GET | Method::HEAD);
     if safe || request.headers().contains_key(MUTATION_HEADER) {
-        next.run(request).await
+        if !request.uri().path().starts_with(paths::EXPLORE_PREFIX) {
+            return next.run(request).await;
+        }
+        let guard = request
+            .extensions()
+            .get::<ConnectionDrain>()
+            .map(ConnectionDrain::interruptible);
+        next.run(request).await.map(|body| {
+            Body::from_stream(body.into_data_stream().map(move |chunk| {
+                let _keep_alive = &guard;
+                chunk
+            }))
+        })
     } else {
         json_error(
             StatusCode::FORBIDDEN,
@@ -209,6 +222,37 @@ async fn forward_explore(
 
     let mut forward_headers = collect_forward_headers(&incoming_headers);
     if service_name.eq_ignore_ascii_case("azuifer") {
+        if method == Method::PUT {
+            if endpoint_override.as_deref() == Some("files")
+                && clean_query.as_deref() == Some("comp=rename")
+                && let Some(source) = incoming_headers.get("x-ms-file-rename-source")
+            {
+                let Ok(source) = source.to_str() else {
+                    return json_error(StatusCode::BAD_REQUEST, "invalid file rename source");
+                };
+                if !source.starts_with("/devstoreaccount1/") || source.contains(['?', '#', '\\']) {
+                    return json_error(StatusCode::BAD_REQUEST, "expected a local file path");
+                }
+                // FileREST requires an absolute source URL. Never accept an
+                // authority from the browser; use the checked destination.
+                forward_headers.push((
+                    "x-ms-file-rename-source".into(),
+                    format!("{target_base}{source}"),
+                ));
+                let replace = "x-ms-file-rename-replace-if-exists";
+                if incoming_headers.get(replace).is_some_and(|v| v == "true") {
+                    forward_headers.push((replace.into(), "true".into()));
+                }
+            }
+            if endpoint_override.as_deref() == Some("blob")
+                && clean_query.as_deref() == Some("comp=blocklist")
+                && let Some(mime) = incoming_headers
+                    .get("x-ms-blob-content-type")
+                    .and_then(|v| v.to_str().ok())
+            {
+                forward_headers.push(("x-ms-blob-content-type".into(), mime.into()));
+            }
+        }
         let now = host
             .clock
             .as_ref()
@@ -234,8 +278,11 @@ async fn forward_explore(
     // headers outside the allowlist after the request has been signed.
     if let Some(length) = body.size_hint().exact() {
         builder = builder.header(header::CONTENT_LENGTH, length);
+        if length > 0 && service_name.eq_ignore_ascii_case("azuifer") {
+            builder = builder.header(header::EXPECT, "100-continue");
+        }
     }
-    let Ok(request) = builder.body(Body::from_stream(body.into_data_stream())) else {
+    let Ok(request) = builder.body(body) else {
         return json_error(StatusCode::BAD_REQUEST, "invalid upstream request");
     };
     let mut response =
@@ -281,7 +328,7 @@ async fn forward_explore(
         }
     }
     attach_proxy_security_headers(response.headers_mut());
-    response.map(|body| Body::from_stream(body.into_data_stream()))
+    response
 }
 
 fn find_service(host: &HostState, name: &str) -> Option<ServiceSnapshot> {

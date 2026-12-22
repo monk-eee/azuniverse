@@ -54,7 +54,7 @@ pub use health::{
 };
 pub use logging::{LogFormat, LogSettings, LoggingError, init_logging};
 #[cfg(feature = "axum")]
-pub use serve_arty::{Peer, serve_arty};
+pub use serve_arty::{ConnectionDrain, Peer, serve_arty};
 pub use shutdown::{Shutdown, shutdown_on_signal};
 pub use tracing_subscriber::filter::LevelFilter;
 pub use {anyspawn, arty, fundle, ohno, rallocator, seismograph};

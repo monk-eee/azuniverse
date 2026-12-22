@@ -66,6 +66,17 @@ branch list changes between pages, it refreshes the list. Storage shows
 the first 16 KiB of a file. Choose **Download** to save the whole file or
 an OCI layer without loading it into the page.
 
+### Storage uploads
+
+Data Lake and Azure Files uploads write a temporary sibling, then rename it
+over the destination. A failed write attempts to remove the sibling. Closing
+the page or stopping the host can leave `.upload-…` files for manual cleanup.
+Blob uploads above 256 MiB stage blocks in parallel and commit the block list
+only when all writes succeed. Azuifer's configured assembled-size limit still
+applies. To exercise all three endpoints with synthetic data, use the Chromium
+prerequisites above and run `node tests/storage.cjs "$HOST_BIN" "$AZUIFER_BIN"`
+with Azuifer 0.5.3. The test starts both services in memory on loopback.
+
 ### Azforge implementation requirement
 
 [ADR-0014, track D](../../docs/adr.d/0014-azforge.md#integration) requires
@@ -85,7 +96,9 @@ a provider compatibility claim.
    page through matches. This needs Azforge's `q` filter and `nextCursor` support.
    Select a repository and a branch or tag. Select
    a commit to inspect **Files** or its first-parent **Diff**. **Refresh**
-   re-reads the selected ref after a push. The visible view checks fleet
+   re-reads the selected ref after a push and keeps an older selected commit.
+   Refs beyond the first page require Azforge's `branch` and `tag` selectors.
+   The visible view checks fleet
    health every ten seconds and reconnects after re-registration.
 3. Use **Copy clone URL** only for the credential-free loopback Git address.
    The explorer uses the separate admin endpoint for all reads. Permission

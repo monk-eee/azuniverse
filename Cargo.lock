@@ -355,6 +355,7 @@ dependencies = [
  "azuniverse-ui",
  "base64",
  "clap",
+ "futures-util",
  "httpdate",
  "hyper",
  "hyper-util",

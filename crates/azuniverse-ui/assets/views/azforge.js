@@ -81,6 +81,7 @@ export async function renderAzforge(root, ctx) {
   root.replaceChildren(viewHead("Git Explorer", "Browse local snapshots · Read only", [health, refresh]), body);
   let repoId, refKey, connectedTo, active = true;
   let query = "", pages = [null];
+  let pinnedCommit;
   const service = () => ctx.fleet?.services.find((s) => s.name === "azforge" && s.ready);
 
   function more(label, first, path, params, append) {
@@ -256,24 +257,33 @@ export async function renderAzforge(root, ctx) {
         for (const [kind, refs] of [["Branch", branches], ["Tag", tags]]) {
           for (const { name, sha } of refs) {
             const key = `${kind} · ${name}`;
+            if (options.has(key)) continue;
             options.set(key, sha);
             field.lastChild.add(new Option(key, key));
           }
         }
       }
       add(first);
+      const preferred = `Branch · ${repo.defaultBranch}`;
+      const wanted = refKey || preferred;
+      if (!options.has(wanted) && first.nextCursor) {
+        const branch = wanted.startsWith("Branch · ");
+        add(await read(`${path}/refs`, branch
+          ? { branch: wanted.slice("Branch · ".length) }
+          : { tag: wanted.slice("Tag · ".length) }));
+        if (!snapshot.isConnected) return [];
+      }
       if (!options.size) return [emptyState("No branches or tags", "Push a commit and refresh.")];
       const fullRef = el("div", undefined, "small muted");
       function choose(key) {
+        if (key !== refKey) pinnedCommit = null;
         refKey = key;
         // Native selects clip long names, especially on narrow screens.
         fullRef.hidden = key.length <= 30;
         fullRef.textContent = key;
         history(snapshot, path, options.get(key));
       }
-      const preferred = `Branch · ${repo.defaultBranch}`;
-      if (!options.has(refKey)) refKey = options.has(preferred) ? preferred : options.keys().next().value;
-      choose(refKey);
+      choose(options.has(wanted) ? wanted : options.keys().next().value);
       field.lastChild.value = refKey;
       return [field, fullRef, more("branches and tags", first, `${path}/refs`, {}, add)];
     });
@@ -286,10 +296,11 @@ export async function renderAzforge(root, ctx) {
       if (!commits.length) return [emptyState("No commits", "Choose another branch or tag.")];
       const { split, left, right } = splitView();
       const list = el("div", undefined, "forge-history");
-      let selected = sha;
+      let selected = pinnedCommit ?? sha;
       const update = windowed(list, commits, 72, (commit) => {
         const row = btn(commit.subject, () => {
           selected = commit.sha;
+          pinnedCommit = selected === sha ? null : selected;
           update();
           browse(right, path, commit.sha);
         }, "forge-row");
@@ -302,7 +313,7 @@ export async function renderAzforge(root, ctx) {
         for (const item of page.commits) commits.push(item);
         update();
       }));
-      browse(right, path, sha);
+      browse(right, path, selected);
       return [split];
     });
   }

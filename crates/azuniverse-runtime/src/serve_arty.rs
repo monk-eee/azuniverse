@@ -12,6 +12,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::pin::pin;
+use std::sync::{Arc, Weak};
 
 use axum::Router;
 use axum::body::Body;
@@ -32,6 +33,19 @@ use crate::exec::{ArtyExecutor, spawn_balanced};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Peer(pub IpAddr);
 
+/// Request extension for streams that cannot drain if their client stops reading.
+#[derive(Clone)]
+pub struct ConnectionDrain(Weak<()>);
+
+impl ConnectionDrain {
+    /// Holding the returned guard opts this connection into cancellation on
+    /// shutdown, including any HTTP/2 streams sharing the socket.
+    #[must_use]
+    pub fn interruptible(&self) -> impl Send + 'static {
+        self.0.upgrade()
+    }
+}
+
 /// Serves `router` on `listener` across `arty` workers until `shutdown` is
 /// triggered and every in-flight connection has drained.
 pub async fn serve_arty<L>(mut listener: L, router: Router, shutdown: Shutdown)
@@ -45,11 +59,14 @@ where
             () = shutdown.wait() => break,
         };
         let peer = Peer(remote.ip());
+        let streams = Arc::new(());
+        let drain = ConnectionDrain(Arc::downgrade(&streams));
         let service = TowerToHyperService::new(router.clone().map_request(
             move |request: hyper::Request<Incoming>| {
                 let mut request = request.map(Body::new);
                 request.extensions_mut().insert(ConnectInfo(peer));
                 request.extensions_mut().insert(ConnectInfo(remote));
+                request.extensions_mut().insert(drain.clone());
                 request
             },
         ));
@@ -65,6 +82,11 @@ where
                 tokio::select! {
                     _ = connection.as_mut() => break,
                     () = &mut stopping, if !draining => {
+                        // A backpressured socket may never poll its response
+                        // body again. Cancel at the connection, not just the body.
+                        if Arc::strong_count(&streams) > 1 {
+                            break;
+                        }
                         draining = true;
                         connection.as_mut().graceful_shutdown();
                     }

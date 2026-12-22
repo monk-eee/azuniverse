@@ -93,6 +93,53 @@ async function focus(page, origin) {
   await button("Copy redacted curl").waitFor();
 }
 
+async function refs(page, origin) {
+  const sha = "a".repeat(40), old = "b".repeat(40);
+  const local = url => url.origin === origin;
+  const service = { name: "azforge", ready: true, admin_url: origin, endpoints: [] };
+  await page.route(url => local(url) && url.pathname === "/ui/api/fleet",
+    route => route.fulfill({ json: { services: [service] } }));
+  const branches = Array.from({ length: 100 }, (_, i) => ({ name: `a${i}`, sha }));
+  let expired = false, lookups = 0;
+  await page.route(url => local(url) && url.pathname.startsWith("/ui/api/explore/azforge/"), route => {
+    const { pathname, searchParams: params } = new URL(route.request().url());
+    const respond = json => route.fulfill({ json });
+    if (pathname.endsWith("/repos")) return respond({ repos: [{
+      id: "one", provider: "github", owner: "test", name: "one", defaultBranch: "main", permissions: [],
+    }] });
+    if (pathname.endsWith("/refs")) {
+      if (params.has("branch")) return respond({ branches: [{ name: params.get("branch"), sha }], tags: [] });
+      if (params.has("tag")) {
+        lookups++;
+        return respond({ branches: [], tags: [{ name: params.get("tag"), sha }] });
+      }
+      if (!params.has("cursor")) return respond({ branches, tags: [], nextCursor: "more" });
+      if (expired) return route.fulfill({ status: 409, json: {} });
+      return respond({ branches: [{ name: "main", sha }], tags: [{ name: "release", sha }] });
+    }
+    if (pathname.endsWith("/commits")) return respond({ commits: [{ sha, subject: "new" }, { sha: old, subject: "older" }] });
+    return respond({ entries: [] });
+  });
+  await page.locator('[data-view="azforge"]').press("Enter");
+  const ref = page.getByRole("combobox", { name: "Branch or tag" });
+  assert.equal(await ref.inputValue(), "Branch · main");
+  const next = page.getByRole("button", { name: "Load more branches and tags" });
+  await next.click();
+  await ref.selectOption("Tag · release");
+  assert.equal(await ref.locator("option", { hasText: "Branch · main" }).count(), 1);
+  await page.locator('[title="older"]').click();
+  await page.getByText(old, { exact: true }).waitFor();
+  expired = true;
+  for (const action of [page.getByRole("button", { name: "Refresh", exact: true }), next]) {
+    const request = page.waitForResponse(r => new URL(r.url()).searchParams.get("tag") === "release");
+    await action.click();
+    await request;
+    await page.getByText(old, { exact: true }).waitFor();
+    assert.equal(await ref.inputValue(), "Tag · release");
+  }
+  assert.equal(lookups, 2);
+}
+
 function cpu() {
   const ticks = cpus().map(core => core.times);
   return [ticks.reduce((sum, t) => sum + t.idle, 0),
@@ -109,6 +156,7 @@ async function run() {
     }
     assert(hosts.length, "specify the host binary");
     await screen(browser, hosts[0].admin, "cold", focus);
+    await screen(browser, hosts[0].admin, "cold", refs);
     console.log("Delayed Fleet and Trace focus checks passed");
     for (const mode of ["cold", "cpu", "link"]) {
       const samples = hosts.map(() => []);
