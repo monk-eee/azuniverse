@@ -144,7 +144,11 @@ def check_adrs(root: Path) -> list[str]:
         return ["docs/adr.d/README.md: missing ADR index"]
     records = [path for path in sorted(folder.glob("*.md")) if ADR_FILE_RE.match(path.name)]
     rows: dict[str, list[str]] = {}
+    reserved: set[int] = set()
     for line in read_text(index).splitlines():
+        reservation = re.fullmatch(r"\| ADR-(\d{4}): [^|]+ \| Reserved \|", line)
+        if reservation:
+            reserved.add(int(reservation[1]))
         match = ADR_ROW_RE.match(line)
         if match:
             name = Path(unquote(match["target"].partition("#")[0])).name
@@ -155,8 +159,10 @@ def check_adrs(root: Path) -> list[str]:
         if count > 1:
             errors.append(f"docs/adr.d: duplicate ADR number {number:04d}")
     for number in range(1, max(numbers, default=0) + 1):
-        if number not in numbers:
+        if number not in numbers and number not in reserved:
             errors.append(f"docs/adr.d: ADR number {number:04d} is missing")
+    for number in reserved.intersection(numbers):
+        errors.append(f"docs/adr.d: remove reservation for existing ADR-{number:04d}")
     for record in records:
         label = record.relative_to(root).as_posix()
         if record.name not in rows:

@@ -14,14 +14,14 @@ use azuniverse_ui::is_loopback_host;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 
-/// Largest response body accepted (1 MiB interactive preview cap per ADR-0012).
-pub const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
-const MAX_HEAD_BYTES: usize = 16 * 1024;
+// Only small control-plane replies are collected. Explorer transfers use streaming HTTP.
+const ADMIN_REPLY_BYTES: usize = 1024 * 1024;
+// Bound parser memory even when the peer never terminates its headers.
+pub const MAX_HEAD_BYTES: usize = 16 * 1024;
 
 #[derive(Debug)]
 pub struct Reply {
     pub status: u16,
-    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
@@ -132,7 +132,7 @@ pub fn send_loopback(
     }
     request.push_str("\r\n");
 
-    let limit = (MAX_HEAD_BYTES + 2 * MAX_RESPONSE_BYTES) as u64;
+    let limit = (MAX_HEAD_BYTES + 2 * ADMIN_REPLY_BYTES) as u64;
     let mut raw = Vec::new();
     if is_tls {
         let tls_cfg = build_tls_client_config(ca_pem_path)?;
@@ -157,7 +157,7 @@ pub fn send_loopback(
     parse(&raw)
 }
 
-fn has_port(authority: &str) -> bool {
+pub fn has_port(authority: &str) -> bool {
     if let Some(rest) = authority.strip_prefix('[') {
         rest.contains("]:")
     } else {
@@ -165,7 +165,7 @@ fn has_port(authority: &str) -> bool {
     }
 }
 
-fn strip_port_for_sni(authority: &str) -> &str {
+pub fn strip_port_for_sni(authority: &str) -> &str {
     if let Some(rest) = authority.strip_prefix('[') {
         rest.split(']').next().unwrap_or(authority)
     } else {
@@ -175,7 +175,7 @@ fn strip_port_for_sni(authority: &str) -> &str {
     }
 }
 
-fn build_tls_client_config(
+pub fn build_tls_client_config(
     ca_pem_path: Option<&Path>,
 ) -> Result<rustls::ClientConfig, ClientError> {
     let mut roots = rustls::RootCertStore::empty();
@@ -232,7 +232,7 @@ pub fn send(
     stream.write_all(request.as_bytes())?;
     stream.write_all(body)?;
     let mut raw = Vec::new();
-    let limit = (MAX_HEAD_BYTES + 2 * MAX_RESPONSE_BYTES) as u64;
+    let limit = (MAX_HEAD_BYTES + 2 * ADMIN_REPLY_BYTES) as u64;
     stream.take(limit + 1).read_to_end(&mut raw)?;
     if raw.len() as u64 > limit {
         return Err(ClientError::TooLarge);
@@ -253,7 +253,6 @@ fn parse(raw: &[u8]) -> Result<Reply, ClientError> {
         .and_then(|line| line.split(' ').nth(1))
         .and_then(|code| code.parse().ok())
         .ok_or(ClientError::Malformed)?;
-    let mut headers = Vec::new();
     let mut chunked = false;
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
@@ -262,7 +261,6 @@ fn parse(raw: &[u8]) -> Result<Reply, ClientError> {
             if n.eq_ignore_ascii_case("transfer-encoding") && v.eq_ignore_ascii_case("chunked") {
                 chunked = true;
             }
-            headers.push((n.to_owned(), v.to_owned()));
         }
     }
     let body = &raw[end + 4..];
@@ -271,14 +269,10 @@ fn parse(raw: &[u8]) -> Result<Reply, ClientError> {
     } else {
         body.to_vec()
     };
-    if body.len() > MAX_RESPONSE_BYTES {
+    if body.len() > ADMIN_REPLY_BYTES {
         return Err(ClientError::TooLarge);
     }
-    Ok(Reply {
-        status,
-        headers,
-        body,
-    })
+    Ok(Reply { status, body })
 }
 
 fn dechunk(mut input: &[u8]) -> Result<Vec<u8>, ClientError> {
@@ -296,7 +290,7 @@ fn dechunk(mut input: &[u8]) -> Result<Vec<u8>, ClientError> {
         if size == 0 {
             return Ok(body);
         }
-        if body.len() + size > MAX_RESPONSE_BYTES {
+        if size > ADMIN_REPLY_BYTES - body.len() {
             return Err(ClientError::TooLarge);
         }
         let chunk = input.get(..size).ok_or(ClientError::Malformed)?;

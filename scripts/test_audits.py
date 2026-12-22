@@ -133,6 +133,18 @@ class DocsTests(FixtureTests):
         self.assert_error("duplicate ADR number 0001")
         self.assert_error("ADR number 0002 is missing")
 
+    def test_index_can_reserve_a_gap_only_until_the_proposal_lands(self) -> None:
+        self.write("docs/adr.d/0003-third.md", "# ADR\n- **Status:** Proposed\n")
+        self.write(
+            "docs/adr.d/README.md",
+            "| [First](0001-first.md) | Proposed |\n"
+            "| ADR-0002: Separate proposal | Reserved |\n"
+            "| [Third](0003-third.md) | Proposed |\n",
+        )
+        self.assertEqual(DOCS.audit(self.root), [])
+        self.write("docs/adr.d/0002-second.md", "# ADR\n- **Status:** Proposed\n")
+        self.assert_error("remove reservation for existing ADR-0002")
+
     def test_missing_invalid_and_mismatched_statuses_fail(self) -> None:
         for status, fragment in (
             ("", "expected exactly one"),
@@ -208,6 +220,8 @@ class SizeTests(FixtureTests):
 
     def test_growth_against_real_git_base(self) -> None:
         self.write("src/large.rs", "// line\n" * 1000)
+        self.write("crates/azuniverse-ui/assets/app.js", "app")
+        self.write("crates/azuniverse-ui/assets/old.css", "ab")
         for args in (
             ("init", "--quiet"),
             ("add", "."),
@@ -216,8 +230,14 @@ class SizeTests(FixtureTests):
         ):
             SIZES.git(self.root, *args)
         self.write("src/large.rs", "// line\n" * 1001)
+        self.write("crates/azuniverse-ui/assets/app.js", "apple")
+        (self.root / "crates/azuniverse-ui/assets/old.css").unlink()
+        self.write("crates/azuniverse-ui/assets/views/large.js", "x" * 160000)
         notes, errors = SIZES.audit(self.root, "HEAD")
         self.assertEqual(errors, [])
+        self.assertIn("UI: crates/azuniverse-ui/assets/app.js: 5 bytes (+2)", notes)
+        self.assertIn("UI: crates/azuniverse-ui/assets/old.css: 0 bytes (-2)", notes)
+        self.assertIn("UI: total uncompressed: 160005 bytes (+160000)", notes)
         self.assertTrue(any("1000 -> 1001 (+1 lines" in note for note in notes), notes)
         self.write("src/large.rs", "// line\n" * 1000)
         notes, _ = SIZES.audit(self.root, "HEAD")

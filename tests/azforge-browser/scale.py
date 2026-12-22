@@ -33,5 +33,7 @@ for index in range(201):
         stream.extend(f"M 100644 inline {name}\ndata {len(data)}\n".encode() + data + b"\n")
     stream.extend(b"\n")
 git("fast-import", "--quiet", data=stream)
-refs = [f"HEAD:refs/{kind}/test-{i}" for kind in ("heads", "tags") for i in range(60)]
+# Sort the default branch off the first page.
+refs = [f"HEAD:refs/heads/a-{i}" for i in range(110)]
+refs.extend(f"HEAD:refs/tags/test-{i}" for i in range(50, 60))
 git("push", remote, "main", "HEAD:refs/heads/" + "x" * 120, *refs)

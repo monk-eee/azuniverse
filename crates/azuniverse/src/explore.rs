@@ -1,6 +1,8 @@
 //! Loopback-only protocol explorer proxy, unified fleet health, and merged trace stream
 //! backing the modern Azuniverse UI (ADR-0012 Track T1).
 
+mod stream;
+
 use std::{
     path::PathBuf,
     sync::Arc,
@@ -9,32 +11,31 @@ use std::{
 
 use axum::{
     Json, Router,
-    body::Bytes,
-    extract::{DefaultBodyLimit, Path, Query, Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header},
+    body::{Body, HttpBody as _},
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next},
     response::{IntoResponse as _, Response},
     routing::{any, get, post},
 };
 use azuniverse_discovery::{EndpointEntry, ServiceAnnouncement, ServiceSnapshot};
-use azuniverse_runtime::exec;
+use azuniverse_runtime::{ConnectionDrain, exec};
 use azuniverse_trace::Filter;
 use azuniverse_ui::{MUTATION_HEADER, is_loopback_host, paths};
+use futures_util::StreamExt as _;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    client::{self, ClientError, MAX_RESPONSE_BYTES},
+    client::{self, ClientError},
     host::{HostState, PRODUCT},
     storage_auth,
     time_fmt::rfc3339_millis,
 };
 
-const EXPLORE_TIMEOUT: Duration = Duration::from_secs(5);
+// Stopped emulators must not stall the fleet dashboard.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(750);
-const MAX_EXPLORE_REQUEST_BYTES: usize = MAX_RESPONSE_BYTES;
 const DEFAULT_TRACE_LIMIT: usize = 200;
-const MAX_TRACE_LIMIT: usize = 1_000;
 
 /// Known az* family catalog so stopped products render with launch hints in the Fleet view.
 struct CatalogSpec {
@@ -104,7 +105,6 @@ pub fn router(state: Arc<HostState>) -> Router {
         .route(&explore_root_route, any(explore_root))
         .route(&explore_path_route, any(explore_path))
         .layer(middleware::from_fn(require_explore_mutation_header))
-        .layer(DefaultBodyLimit::max(MAX_EXPLORE_REQUEST_BYTES))
         .with_state(state)
 }
 
@@ -129,7 +129,19 @@ fn attach_proxy_security_headers(headers: &mut HeaderMap) {
 async fn require_explore_mutation_header(request: Request, next: Next) -> Response {
     let safe = matches!(*request.method(), Method::GET | Method::HEAD);
     if safe || request.headers().contains_key(MUTATION_HEADER) {
-        next.run(request).await
+        if !request.uri().path().starts_with(paths::EXPLORE_PREFIX) {
+            return next.run(request).await;
+        }
+        let guard = request
+            .extensions()
+            .get::<ConnectionDrain>()
+            .map(ConnectionDrain::interruptible);
+        next.run(request).await.map(|body| {
+            Body::from_stream(body.into_data_stream().map(move |chunk| {
+                let _keep_alive = &guard;
+                chunk
+            }))
+        })
     } else {
         json_error(
             StatusCode::FORBIDDEN,
@@ -144,7 +156,7 @@ async fn explore_root(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     forward_explore(host, service, String::new(), method, uri, headers, body).await
 }
@@ -155,7 +167,7 @@ async fn explore_path(
     method: Method,
     uri: Uri,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     forward_explore(host, service, path, method, uri, headers, body).await
 }
@@ -167,7 +179,7 @@ async fn forward_explore(
     method: Method,
     uri: Uri,
     incoming_headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     if !matches!(
         method,
@@ -191,7 +203,7 @@ async fn forward_explore(
         );
     };
 
-    let Some((_, authority)) = client::parse_base(&target_base) else {
+    let Some((tls, authority)) = client::parse_base(&target_base) else {
         return json_error(
             StatusCode::FORBIDDEN,
             "refusing invalid explorer target URL",
@@ -209,102 +221,113 @@ async fn forward_explore(
     };
 
     let mut forward_headers = collect_forward_headers(&incoming_headers);
-    let method_str = method.as_str().to_owned();
     if service_name.eq_ignore_ascii_case("azuifer") {
+        if method == Method::PUT {
+            if endpoint_override.as_deref() == Some("files")
+                && clean_query.as_deref() == Some("comp=rename")
+                && let Some(source) = incoming_headers.get("x-ms-file-rename-source")
+            {
+                let Ok(source) = source.to_str() else {
+                    return json_error(StatusCode::BAD_REQUEST, "invalid file rename source");
+                };
+                if !source.starts_with("/devstoreaccount1/") || source.contains(['?', '#', '\\']) {
+                    return json_error(StatusCode::BAD_REQUEST, "expected a local file path");
+                }
+                // FileREST requires an absolute source URL. Never accept an
+                // authority from the browser; use the checked destination.
+                forward_headers.push((
+                    "x-ms-file-rename-source".into(),
+                    format!("{target_base}{source}"),
+                ));
+                let replace = "x-ms-file-rename-replace-if-exists";
+                if incoming_headers.get(replace).is_some_and(|v| v == "true") {
+                    forward_headers.push((replace.into(), "true".into()));
+                }
+            }
+            if endpoint_override.as_deref() == Some("blob")
+                && clean_query.as_deref() == Some("comp=blocklist")
+                && let Some(mime) = incoming_headers
+                    .get("x-ms-blob-content-type")
+                    .and_then(|v| v.to_str().ok())
+            {
+                forward_headers.push(("x-ms-blob-content-type".into(), mime.into()));
+            }
+        }
         let now = host
             .clock
             .as_ref()
             .map_or_else(SystemTime::now, |clock| clock.now());
         storage_auth::maybe_sign_storage_request(
             endpoint_override.as_deref(),
-            &method_str,
+            method.as_str(),
             &upstream_path,
             &mut forward_headers,
-            body.len(),
+            body.size_hint().exact().unwrap_or_default() as usize,
             now,
         );
     }
-    let ca_bundle = PathBuf::from(&host.ca_bundle);
-    let body_vec = body.to_vec();
-
-    let result = exec::spawn_blocking(move || {
-        let header_refs: Vec<(&str, &str)> = forward_headers
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .collect();
-        client::send_loopback(
-            &target_base,
-            &method_str,
-            &upstream_path,
-            &header_refs,
-            &body_vec,
-            EXPLORE_TIMEOUT,
-            Some(ca_bundle.as_path()),
-        )
-    })
-    .await;
-
-    let reply = match result {
-        Ok(Ok(reply)) => reply,
-        Ok(Err(ClientError::NonLoopback)) => {
-            return json_error(
-                StatusCode::FORBIDDEN,
-                "refusing non-loopback explorer target",
-            );
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(upstream_path)
+        .header(header::HOST, authority)
+        .header(header::CONNECTION, "close");
+    for (name, value) in forward_headers {
+        builder = builder.header(name, value);
+    }
+    // Only forward data frames. Unchecked HTTP trailers must not introduce
+    // headers outside the allowlist after the request has been signed.
+    if let Some(length) = body.size_hint().exact() {
+        builder = builder.header(header::CONTENT_LENGTH, length);
+        if length > 0 && service_name.eq_ignore_ascii_case("azuifer") {
+            builder = builder.header(header::EXPECT, "100-continue");
         }
-        Ok(Err(ClientError::TooLarge)) => {
-            return json_error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "upstream response exceeds 1 MiB interactive preview limit",
-            );
-        }
-        Ok(Err(ClientError::InvalidUrl)) => {
-            return json_error(StatusCode::BAD_REQUEST, "invalid upstream explorer target");
-        }
-        Ok(Err(ClientError::Io(err))) => {
-            return json_error(
-                StatusCode::BAD_GATEWAY,
-                format!("upstream service unreachable: {err}"),
-            );
-        }
-        Ok(Err(ClientError::Malformed)) => {
-            return json_error(
-                StatusCode::BAD_GATEWAY,
-                "malformed response from upstream service",
-            );
-        }
-        Err(_) => {
-            return json_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "explorer proxy task failed",
-            );
-        }
+    }
+    let Ok(request) = builder.body(body) else {
+        return json_error(StatusCode::BAD_REQUEST, "invalid upstream request");
     };
+    let mut response =
+        match stream::send(tls, authority, PathBuf::from(&host.ca_bundle), request).await {
+            Ok(reply) => reply,
+            Err(ClientError::NonLoopback) => {
+                return json_error(
+                    StatusCode::FORBIDDEN,
+                    "refusing non-loopback explorer target",
+                );
+            }
+            Err(ClientError::InvalidUrl) => {
+                return json_error(StatusCode::BAD_REQUEST, "invalid upstream explorer target");
+            }
+            Err(ClientError::Io(err)) => {
+                return json_error(
+                    StatusCode::BAD_GATEWAY,
+                    format!("upstream service unreachable: {err}"),
+                );
+            }
+            Err(_) => {
+                return json_error(
+                    StatusCode::BAD_GATEWAY,
+                    "malformed response from upstream service",
+                );
+            }
+        };
 
-    if (300..=399).contains(&reply.status) {
+    if response.status().is_redirection() {
         return json_error(
             StatusCode::BAD_GATEWAY,
             format!(
                 "upstream redirect ({}) refused by explorer proxy",
-                reply.status
+                response.status()
             ),
         );
     }
 
-    let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::BAD_GATEWAY);
-    let mut response = (status, reply.body).into_response();
-    let out_headers = response.headers_mut();
-    for (name, value) in &reply.headers {
-        if is_safe_response_header(name)
-            && let (Ok(hname), Ok(hval)) = (
-                HeaderName::from_bytes(name.as_bytes()),
-                HeaderValue::from_str(value),
-            )
-        {
-            out_headers.append(hname, hval);
+    let headers = std::mem::take(response.headers_mut());
+    for (name, value) in &headers {
+        if is_safe_response_header(name.as_str()) {
+            response.headers_mut().append(name.clone(), value.clone());
         }
     }
-    attach_proxy_security_headers(out_headers);
+    attach_proxy_security_headers(response.headers_mut());
     response
 }
 
@@ -425,6 +448,7 @@ fn is_safe_request_header(lower: &str) -> bool {
             | "x-ms-client-request-id"
             | "x-ms-type"
             | "x-ms-content-length"
+            | "x-ms-content-type"
             | "x-ms-write"
             | "x-ms-range"
             | "x-ms-resource-type"
@@ -463,6 +487,7 @@ fn is_safe_response_header(name: &str) -> bool {
             | "x-ms-approximate-messages-count"
             | "x-ms-resource-type"
             | "x-ms-type"
+            | "x-ms-properties"
             | "x-ms-permissions"
             | "x-ms-acl"
             | "x-ms-owner"
@@ -661,6 +686,7 @@ fn probe_local_default(
     ca_bundle: &std::path::Path,
 ) -> Option<ServiceAnnouncement> {
     let admin_url = format!("http://127.0.0.1:{}", spec.admin_port);
+    // Discovery tries ports that may not have a running emulator.
     let discover_timeout = Duration::from_millis(400);
     let ready = match client::send_loopback(
         &admin_url,
@@ -814,6 +840,8 @@ fn probe_service(service: ServiceSnapshot, ca_bundle: &std::path::Path) -> Value
 
 #[derive(Default, Deserialize)]
 struct TraceQuery {
+    #[serde(default)]
+    offset: usize,
     product: Option<String>,
     status_class: Option<String>,
     method: Option<String>,
@@ -822,16 +850,13 @@ struct TraceQuery {
 }
 
 async fn traces(State(host): Host, Query(query): Query<TraceQuery>) -> Response {
-    let limit = query
-        .limit
-        .unwrap_or(DEFAULT_TRACE_LIMIT)
-        .clamp(1, MAX_TRACE_LIMIT);
+    let limit = query.limit.unwrap_or(DEFAULT_TRACE_LIMIT).max(1);
 
     let mut entries: Vec<Value> = Vec::new();
     let mut sources: Vec<String> = vec![PRODUCT.to_owned()];
 
     if let Ok(report) = host.requests.read(&Filter {
-        limit: MAX_TRACE_LIMIT,
+        limit: host.requests.capacity(),
         ..Filter::default()
     }) {
         for entry in report.requests {
@@ -875,6 +900,7 @@ async fn traces(State(host): Host, Query(query): Query<TraceQuery>) -> Response 
     entries.retain(|entry| matches_trace_filter(entry, &query));
     entries.sort_by_key(|a| std::cmp::Reverse(trace_timestamp_ms(a)));
 
+    entries.drain(..query.offset.min(entries.len()));
     let truncated = entries.len() > limit;
     entries.truncate(limit);
 

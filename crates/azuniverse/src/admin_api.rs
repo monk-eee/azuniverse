@@ -26,9 +26,8 @@ use crate::{
     time_fmt::rfc3339_millis,
 };
 
+// Admin JSON is decoded in memory. Bulk data belongs on the streaming explorer.
 const MAX_BODY_BYTES: usize = 64 * 1024;
-const MAX_CHECKPOINTS: usize = 32;
-const MAX_REQUESTS: usize = 1_000;
 const FANOUT_TIMEOUT: Duration = Duration::from_secs(2);
 
 type Host = State<Arc<HostState>>;
@@ -230,6 +229,8 @@ async fn remove_fault(State(host): Host, Path(id): Path<u64>) -> Response {
 
 #[derive(Deserialize)]
 struct RequestQuery {
+    #[serde(default)]
+    offset: usize,
     service: Option<String>,
     status: Option<u16>,
     path_prefix: Option<String>,
@@ -241,11 +242,15 @@ async fn requests(State(host): Host, Query(query): Query<RequestQuery>) -> Respo
         service: query.service.as_deref(),
         status: query.status,
         path_prefix: query.path_prefix.as_deref(),
-        limit: query.limit.unwrap_or(100).min(MAX_REQUESTS),
+        limit: query.offset.saturating_add(query.limit.unwrap_or(100)),
         ..Filter::default()
     };
     match host.requests.read(&filter) {
-        Ok(report) => Json(report).into_response(),
+        Ok(mut report) => {
+            report.requests.drain(..query.offset.min(report.returned));
+            report.returned = report.requests.len();
+            Json(report).into_response()
+        }
         Err(problem) => error(StatusCode::INTERNAL_SERVER_ERROR, problem),
     }
 }
@@ -260,14 +265,23 @@ fn valid_checkpoint_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
 }
 
-async fn list_checkpoints(State(host): Host) -> Response {
+#[derive(Deserialize)]
+struct CheckpointPage {
+    #[serde(default)]
+    offset: usize,
+    limit: Option<usize>,
+}
+
+async fn list_checkpoints(State(host): Host, Query(page): Query<CheckpointPage>) -> Response {
     match host.checkpoints.lock() {
         Ok(checkpoints) => {
             let names: Vec<_> = checkpoints
                 .keys()
+                .skip(page.offset)
+                .take(page.limit.unwrap_or(32))
                 .map(|name| json!({ "name": name }))
                 .collect();
-            Json(json!({ "checkpoints": names })).into_response()
+            Json(json!({ "checkpoints": names, "total": checkpoints.len() })).into_response()
         }
         Err(_) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -311,10 +325,13 @@ async fn create_checkpoint(State(host): Host, Json(request): Json<NewCheckpoint>
             "checkpoint lock poisoned",
         );
     };
-    if checkpoints.len() >= MAX_CHECKPOINTS && !checkpoints.contains_key(&request.name) {
+    if checkpoints.len() >= host.checkpoint_capacity && !checkpoints.contains_key(&request.name) {
         return error(
             StatusCode::CONFLICT,
-            format!("at most {MAX_CHECKPOINTS} checkpoints are kept"),
+            format!(
+                "at most {} checkpoints are kept; raise --checkpoint-capacity to save more",
+                host.checkpoint_capacity
+            ),
         );
     }
     checkpoints.insert(request.name.clone(), checkpoint);

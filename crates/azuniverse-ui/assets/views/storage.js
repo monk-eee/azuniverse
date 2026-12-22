@@ -5,6 +5,7 @@ import {
   addRow,
   btn,
   confirmDel,
+  download,
   downloadBytes,
   el,
   emptyRow,
@@ -32,19 +33,16 @@ import {
 } from "./api.js";
 
 const ACCOUNT = "devstoreaccount1";
-const MAX_UPLOAD_BYTES = 1024 * 1024;
 const ODATA_JSON = { Accept: "application/json;odata=nometadata" };
 const ENC = new TextEncoder();
+const MIB = 1024 * 1024;
 const enc = encodeURIComponent;
 const az = (endpoint, path, opts = {}) => exploreCall("azuifer", `${ACCOUNT}${path}`, { ...opts, endpoint });
 
 function dlBtn(endpoint, path, leaf) {
   return btn("Download", (e) => {
     e.stopPropagation();
-    return tryRun(async () => {
-      const b = await az(endpoint, path, { binary: true });
-      downloadBytes(b.bytes, leaf, b.headers["content-type"] || "application/octet-stream");
-    });
+    download("azuifer", `${ACCOUNT}${path}`, leaf, endpoint);
   }, "btn-secondary btn-sm");
 }
 
@@ -136,16 +134,14 @@ function uploadControls(placeholder, onUpload) {
   const nameIn = inp(placeholder);
   const bodyArea = el("textarea");
   bodyArea.rows = 3;
-  bodyArea.placeholder = "Text or JSON payload (<= 1 MiB)";
+  bodyArea.placeholder = "Text or JSON payload";
   const fileIn = inp("", "", "file");
 
   return [
     toolbar(nameIn, btn("Upload Text/JSON", () => tryRun(async () => {
       const name = nameIn.value.trim();
       if (!name) return;
-      const bytes = ENC.encode(bodyArea.value);
-      if (bytes.length > MAX_UPLOAD_BYTES) return toast("Payload exceeds 1 MiB interactive upload limit", "err");
-      await onUpload(name, bytes, name.endsWith(".json") ? "application/json" : "text/plain; charset=utf-8");
+      await onUpload(name, new Blob([bodyArea.value]), name.endsWith(".json") ? "application/json" : "text/plain; charset=utf-8");
       nameIn.value = "";
       bodyArea.value = "";
       toast(`Uploaded "${name}"`, "ok");
@@ -154,33 +150,178 @@ function uploadControls(placeholder, onUpload) {
     toolbar(fileIn, btn("Upload File", () => tryRun(async () => {
       const file = fileIn.files?.[0];
       if (!file) return;
-      if (file.size > MAX_UPLOAD_BYTES) return toast("File exceeds 1 MiB interactive upload limit", "err");
       const target = nameIn.value.trim() || file.name;
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      await onUpload(target, bytes, file.type || "application/octet-stream");
+      await onUpload(target, file, file.type || "application/octet-stream");
       fileIn.value = "";
       nameIn.value = "";
-      toast(`Uploaded "${target}" (${fmtBytes(bytes.length)})`, "ok");
+      toast(`Uploaded "${target}" (${fmtBytes(file.size)})`, "ok");
     }), "btn-secondary btn-sm")),
   ];
+}
+
+function uploadId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function putBlob(path, bytes, mime) {
+  // Put Blob defaults to 256 MiB on Azuifer. Stage larger uploads in four
+  // parallel 8 MiB blocks, growing blocks only to stay within 50,000 IDs.
+  if (bytes.size <= 256 * MIB) {
+    return az("blob", path, {
+      method: "PUT", headers: { "x-ms-blob-type": "BlockBlob", "content-type": mime }, body: bytes,
+    });
+  }
+  const step = Math.max(8 * MIB, Math.ceil(bytes.size / 50000));
+  const prefix = uploadId();
+  const ids = [];
+  while (ids.length * step < bytes.size) {
+    const batch = [];
+    while (batch.length < 4 && ids.length * step < bytes.size) {
+      const start = ids.length * step;
+      const id = btoa(prefix + String(ids.length).padStart(5, "0"));
+      ids.push(id);
+      batch.push(az("blob", `${path}?comp=block&blockid=${enc(id)}`, {
+        method: "PUT", body: bytes.slice(start, start + step),
+      }));
+    }
+    const failed = (await Promise.allSettled(batch)).find(item => item.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+  const body = `<BlockList>${ids.map(id => `<Uncommitted>${id}</Uncommitted>`).join("")}</BlockList>`;
+  await az("blob", `${path}?comp=blocklist`, {
+    method: "PUT", headers: { "content-type": "application/xml", "x-ms-blob-content-type": mime }, body,
+  });
+}
+
+async function destination(endpoint, target, signal) {
+  const path = endpoint === "dfs" ? `${target}?action=getAccessControl` : target;
+  try {
+    const { headers } = await az(endpoint, path, { method: "HEAD", signal });
+    if (!headers.etag) throw new Error("Cannot safely replace this file without its ETag.");
+    if (headers["x-ms-resource-type"] === "directory") throw new Error("Choose a file, not a directory.");
+    return headers;
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    return {};
+  }
+}
+
+async function putFile(endpoint, target, bytes, mime, controls) {
+  const dfs = endpoint === "dfs";
+  const temp = `${target.slice(0, target.lastIndexOf("/") + 1)}.upload-${uploadId()}`;
+  const source = `/${ACCOUNT}${temp}`;
+  const controller = new AbortController();
+  const { signal } = controller;
+  const cancel = btn(`Cancel upload: ${decodeURIComponent(target.split("/").pop())}`, () => controller.abort());
+  controls.append(cancel);
+  const cleanup = keepalive => az(endpoint, temp, { method: "DELETE", keepalive });
+  const close = () => {
+    controller.abort();
+    void cleanup(true).catch(() => {});
+  };
+  const conflict = "Someone else changed this file while you were uploading. Refresh and try again.";
+  let created = false;
+  try {
+    const old = await destination(endpoint, target, signal);
+    const create = dfs ? { "if-none-match": "*" }
+      : { "x-ms-type": "file", "x-ms-content-length": String(bytes.size) };
+    if (dfs && old.etag) {
+      // getAccessControl omits Content-Type. Read properties at the same revision.
+      const { headers } = await az(endpoint, target, { method: "HEAD", headers: { "if-match": old.etag }, signal });
+      mime = headers["content-type"] || mime;
+      if (headers["x-ms-properties"]) create["x-ms-properties"] = headers["x-ms-properties"];
+    }
+    const access = ["x-ms-owner", "x-ms-group", "x-ms-acl"];
+    const copyAccess = async () => {
+      if (!dfs || !old.etag) return;
+      const headers = {};
+      for (const key of access) {
+        if (!old[key]) throw new Error("Cannot safely copy the file's permissions.");
+        headers[key] = old[key];
+      }
+      await az(endpoint, `${temp}?action=setAccessControl`, { method: "PATCH", headers, signal });
+    };
+    window.addEventListener("pagehide", close);
+    // Let create finish on ordinary cancellation so DELETE cannot overtake it.
+    await az(endpoint, dfs ? `${temp}?resource=file` : temp, { method: "PUT", headers: create });
+    created = true;
+    signal.throwIfAborted();
+    await copyAccess();
+    // DFS Append accepts at most 100 MiB; FileREST Put Range accepts 4 MiB.
+    const step = (dfs ? 100 : 4) * MIB;
+    for (let pos = 0; pos < bytes.size; pos += step) {
+      const body = bytes.slice(pos, pos + step);
+      if (dfs) {
+        await az(endpoint, `${temp}?action=append&position=${pos}`, {
+          method: "PATCH", body, signal,
+        });
+      } else {
+        await az(endpoint, `${temp}?comp=range`, {
+          method: "PUT", body, signal,
+          headers: { "x-ms-write": "update", "x-ms-range": `bytes=${pos}-${pos + body.size - 1}`, "content-type": "application/octet-stream" },
+        });
+      }
+    }
+    if (dfs) await az(endpoint, `${temp}?action=flush&position=${bytes.size}`, {
+      method: "PATCH", signal, headers: { "x-ms-content-type": mime },
+    });
+    // FileREST rename has no destination If-Match. Check again immediately
+    // before replacing; DFS also checks atomically during rename.
+    const current = await destination(endpoint, target, signal);
+    // Azuifer can change an ACL without changing the file's ETag.
+    if (current.etag !== old.etag || (dfs && access.some(key => current[key] !== old[key]))) {
+      throw new Error(conflict);
+    }
+    if (dfs) {
+      await copyAccess();
+      const guard = old.etag ? { "if-match": old.etag } : { "if-none-match": "*" };
+      await az(endpoint, `${target}?mode=posix`, {
+        method: "PUT", signal, headers: { "x-ms-rename-source": source, ...guard },
+      });
+    } else {
+      await az(endpoint, `${target}?comp=rename`, {
+        method: "PUT", signal, headers: { "x-ms-file-rename-source": source, "x-ms-file-rename-replace-if-exists": String(!!old.etag) },
+      });
+    }
+  } catch (err) {
+    try {
+      if (created) await cleanup(false);
+    } catch (cleanup) {
+      if (cleanup.status !== 404) throw new Error(`${err.message}. Cleanup failed: ${cleanup.message}`);
+    }
+    if (err.status === 412 || err.status === 409) throw new Error(conflict);
+    if (signal.aborted) throw new Error("Upload cancelled.");
+    throw err;
+  } finally {
+    window.removeEventListener("pagehide", close);
+    cancel.remove();
+  }
 }
 
 async function renderBinaryPreview(preview, title, path, endpoint) {
   preview.replaceChildren(el("p", "Loading preview…", "muted small"));
   try {
-    const b = await exploreCall("azuifer", path, { endpoint, binary: true });
+    const b = await exploreCall("azuifer", path, { endpoint, preview: 16384, headers: { Range: "bytes=0-16383" } })
+      .catch(async error => {
+        if (error.status !== 416) throw error;
+        const { headers } = await exploreCall("azuifer", path, { endpoint, method: "HEAD" });
+        if (headers["content-length"] !== "0") throw error;
+        return { headers, bytes: new Uint8Array() };
+      });
+    const size = b.headers["content-range"]?.split("/")[1] ?? b.headers["content-length"];
     const mime = b.headers["content-type"] || "application/octet-stream";
     let bodyText = "";
     try {
-      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(b.bytes.slice(0, 16384));
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(b.bytes, { stream: b.bytes.length === 16384 });
       bodyText = prettyPayload(decoded, false).text;
     } catch {
-      bodyText = `<binary payload: ${fmtBytes(b.bytes.length)} — use Download>`;
+      bodyText = "Binary file — use Download";
     }
     preview.replaceChildren(
       el("h4", `Preview: ${title}`),
-      kvList([["Content-Type", mime], ["ETag", b.headers.etag || "--"], ["Size", fmtBytes(b.bytes.length)]]),
-      el("pre", bodyText, "code-block"),
+      kvList([["Content-Type", mime], ["ETag", b.headers.etag || "--"], ["Size", size ? fmtBytes(Number(size)) : "--"]]),
+      el("span", b.bytes.length < size || !size ? "Preview only. Download for the full file." : "", "muted"),
+      el("pre", b.bytes.length ? bodyText : "Empty file", "code-block"),
     );
   } catch (err) {
     preview.replaceChildren(el("p", err.message, "muted small"));
@@ -261,9 +402,7 @@ async function renderBlobs(host) {
       };
 
       const uploads = uploadControls("blob-name.json", async (name, bytes, mime) => {
-        await az("blob", `/${enc(container)}/${encodePath(name)}`, {
-          method: "PUT", headers: { "x-ms-blob-type": "BlockBlob", "content-type": mime }, body: bytes,
-        });
+        await putBlob(`/${enc(container)}/${encodePath(name)}`, bytes, mime);
         await loadItems();
       });
 
@@ -318,6 +457,7 @@ async function renderQueues(host) {
         countPill.textContent = `~${await queueCount(queue)} messages`;
         msgsHost.replaceChildren();
         try {
+          // Azure Queue Storage allows at most 32 messages per peek.
           const items = xmlAll(xmlDoc((await az("queue", `${qBase}?peekonly=true&numofmessages=32`)).text), "QueueMessage");
           if (!items.length) return msgsHost.append(el("p", "Queue is empty (no visible messages).", "muted small"));
           for (const m of items) {
@@ -532,9 +672,7 @@ async function renderDfs(host) {
 
       const uploads = uploadControls("dir/file.json", async (name, bytes, mime) => {
         const target = `/${encFs}/${encodePath(name)}`;
-        await az("dfs", `${target}?resource=file`, { method: "PUT" });
-        if (bytes.length > 0) await az("dfs", `${target}?action=append&position=0`, { method: "PATCH", headers: { "content-type": mime }, body: bytes });
-        await az("dfs", `${target}?action=flush&position=${bytes.length}`, { method: "PATCH" });
+        await putFile("dfs", target, bytes, mime, right);
         await loadPaths();
       });
 
@@ -548,7 +686,7 @@ async function renderDfs(host) {
           toast(`Created directory "${p}"`, "ok");
           await loadPaths();
         }), "btn-primary btn-sm")),
-        wrap, inspector, el("h4", "Upload File (ADLS Gen2 create -> append -> flush)"), ...uploads,
+        wrap, inspector, el("h4", "Upload File"), ...uploads,
       );
       await loadPaths();
     },
@@ -565,8 +703,13 @@ async function renderFiles(host) {
     create: (name) => az("files", `/${enc(name)}?restype=share`, { method: "PUT" }),
     remove: (name) => az("files", `/${enc(name)}?restype=share`, { method: "DELETE" }),
     onSelect: async (share, right) => {
+      const listing = el("div");
+      right.replaceChildren(listing);
+      let revision = 0;
+      let currentDir;
       async function loadDir(dirPath) {
-        right.replaceChildren();
+        currentDir = dirPath;
+        const request = ++revision;
         const head = el("div", undefined, "card-head");
         head.append(el("h3", dirPath ? `Share: ${share}/${dirPath}` : `Share: ${share}`));
         if (dirPath) head.append(btn("Up", () => loadDir(dirPath.split("/").slice(0, -1).join("/")), "btn-secondary btn-sm"));
@@ -597,20 +740,14 @@ async function renderFiles(host) {
           emptyRow(tbody, 4, err.message);
         }
 
-        const uploads = uploadControls("file.txt", async (name, bytes) => {
+        const uploads = uploadControls("file.txt", async (name, bytes, mime) => {
           const target = `${base}/${encodePath(name)}`;
-          await az("files", target, { method: "PUT", headers: { "x-ms-type": "file", "x-ms-content-length": String(bytes.length) } });
-          if (bytes.length > 0) {
-            await az("files", `${target}?comp=range`, {
-              method: "PUT",
-              headers: { "x-ms-write": "update", "x-ms-range": `bytes=0-${bytes.length - 1}`, "content-type": "application/octet-stream" },
-              body: bytes,
-            });
-          }
-          await loadDir(dirPath);
+          await putFile("files", target, bytes, mime, right);
+          if (currentDir === dirPath) await loadDir(dirPath);
         });
 
-        right.append(
+        if (request !== revision) return;
+        listing.replaceChildren(
           head,
           toolbar(dirIn, btn("Create Directory", () => tryRun(async () => {
             const name = dirIn.value.trim().replace(/^\/+/, "");

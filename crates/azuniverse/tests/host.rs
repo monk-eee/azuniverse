@@ -45,6 +45,31 @@ fn health_status_ui_and_discovery_are_served_until_stdin_closes() -> TestResult 
 }
 
 #[test]
+fn retention_and_page_size_are_independent() -> TestResult {
+    let mut args = SERVE.to_vec();
+    args.extend(["--request-capacity", "1500", "--checkpoint-capacity", "33"]);
+    let host = Host::start(&args, &[])?;
+    for n in 0..33 {
+        let body = format!(r#"{{"name":"snapshot{n:02}"}}"#);
+        assert!(post(&host.admin, "/checkpoints", &body)?.status < 300);
+    }
+    let last = get(&host.admin, "/checkpoints?offset=32&limit=1")?.json()?;
+    assert_eq!(last["total"], 33);
+    assert_eq!(last["checkpoints"][0]["name"], "snapshot32");
+    assert!(post(&host.admin, "/checkpoints", r#"{"name":"extra"}"#)?.status >= 400);
+    assert!(post(&host.admin, "/checkpoints", r#"{"name":"snapshot32"}"#)?.status < 300);
+    let issuer = host.identity()?;
+    get(issuer, "/jwks/first")?;
+    get(issuer, "/jwks/second")?;
+    let page = get(&host.admin, "/requests?offset=1&limit=1")?.json()?;
+    assert_eq!(page["capacity"], 1500);
+    assert_eq!(page["returned"], 1);
+    assert_eq!(page["requests"][0]["path"], "/jwks/first");
+    assert!(host.stop()?.success());
+    Ok(())
+}
+
+#[test]
 fn clock_controls_and_checkpoints_change_the_shared_clock() -> TestResult {
     let mut args = SERVE.to_vec();
     args.push("--test-clock=2026-01-01T00:00:00Z");

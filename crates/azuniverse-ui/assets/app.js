@@ -208,7 +208,12 @@ function wirePalette() {
       {
         title: "Refresh Fleet Health",
         meta: "Action",
-        run: () => ctx.refreshFleet().then(() => openView(currentView)),
+        run: async () => {
+          const view = currentView;
+          const focus = document.activeElement;
+          await ctx.refreshFleet();
+          if (currentView === view && document.activeElement === focus) await openView(view);
+        },
       },
     );
     if (clockState) {
@@ -340,7 +345,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   await Promise.all([loadStatus(), ctx.refreshFleet()]);
-  const initial = window.location.hash.replace(/^#/, "");
-  await openView(VIEWS[initial] ? initial : "fleet");
+  if (!$("workspace").childElementCount) {
+    const initial = window.location.hash.replace(/^#/, "");
+    await openView(VIEWS[initial] ? initial : "fleet");
+  }
 });
 

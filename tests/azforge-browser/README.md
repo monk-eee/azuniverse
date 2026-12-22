@@ -27,8 +27,10 @@ refresh and diffs, then verifies offline detection, automatic reconnection
 and persistence across an Azforge restart. Mobile captures use 390 and 320
 pixel widths with navigation collapsed. `scale.py` then pushes 201 more
 commits, 61 branches and 60 tags to the isolated GitHub fixture. At 320px
-the proof checks history limits, a complete diff over 64 KiB, a 301-file
-directory four levels deep, long names, and binary and oversized file errors.
+the proof loads every history page, scrolls to the last coloured line of
+a diff over 64 KiB, and browses a 301-file directory four levels deep.
+It checks long names, a binary file error and a single line split across
+two file pages. Use a build of Azforge that returns `nextCursor`.
 
 Success exits zero and leaves `browser-<timestamp>/results.json` plus PNGs.
 Failures report the stage and exit nonzero. Normal cleanup stops the processes

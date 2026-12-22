@@ -38,6 +38,12 @@ pub enum Command {
 
 #[derive(Args, Debug, Clone)]
 pub struct HostArgs {
+    /// Request history entries kept in memory (0 disables recording, maximum 10000).
+    #[arg(long, default_value_t = 1000)]
+    pub request_capacity: usize,
+    /// Named snapshots kept in memory (0 disables new checkpoints).
+    #[arg(long, default_value_t = 32)]
+    pub checkpoint_capacity: usize,
     /// Identity / token endpoint port; 0 picks an ephemeral port.
     #[arg(long, default_value_t = IDENTITY_PORT)]
     pub identity_port: u16,

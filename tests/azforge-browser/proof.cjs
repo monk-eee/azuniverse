@@ -25,7 +25,7 @@ async function start(binary, args, env, cwd) {
     { env, cwd, stdio: ["pipe", "pipe", "ignore"] });
   const exited = once(child, "close");
   const lines = createInterface({ input: child.stdout });
-  const timeout = setTimeout(() => child.kill(), 30000);
+  const timeout = setTimeout(() => child.kill(), 120000);
   try {
     let admin;
     for await (const line of lines) {
@@ -119,6 +119,11 @@ async function run() {
     const button = name => page.getByRole("button", { name, exact: true });
     const panel = page.locator(".forge");
     const source = panel.locator("pre");
+    async function visibleSource() {
+      const lines = source.locator("[data-index]");
+      await lines.first().waitFor({ state: "attached" });
+      return (await lines.allTextContents()).join("\n");
+    }
     const repo = page.getByRole("combobox", { name: "Repository" });
     const branch = page.getByRole("combobox", { name: "Branch or tag" });
     const shot = async (name, fullPage = false) => {
@@ -146,15 +151,15 @@ async function run() {
       stage = `${provider} preview`;
       await branch.selectOption({ label: "Branch · preview" });
       await button("README.md").press("Enter");
-      check(await source.textContent() === "# Preview\n");
+      check(await visibleSource() === "# Preview\n");
       await button("Back").press("Enter");
       await button("docs/").press("Enter");
       await button("index.md").press("Enter");
-      check(await source.textContent() === "# Documentation");
+      check(await visibleSource() === "# Documentation");
       await shot(`${provider}-nested`);
       await branch.selectOption({ label: "Branch · main" });
       await button("README.md").press("Enter");
-      check(await source.textContent() === "# Azforge\n");
+      check(await visibleSource() === "# Azforge\n");
       await page.keyboard.press("Tab");
       check(await button("Back").evaluate(node => node === document.activeElement));
       await page.keyboard.press("Enter");
@@ -189,22 +194,35 @@ print(git("rev-parse", "HEAD^").decode().strip())
       stage = `${provider} refresh`;
       await button("Refresh").press("Enter");
       await panel.getByText(commit, { exact: true }).waitFor();
+      await button("README.md").waitFor();
+      // Complete the tree load between focusing Diff and pressing Enter.
+      const tree = Promise.withResolvers();
+      await page.route(url => url.origin === host.admin && url.pathname.endsWith("/tree"),
+        route => tree.resolve(route), { times: 1 });
       await panel.getByRole("button", { name: new RegExp(commit.slice(0, 8)) }).press("Enter");
+      stage = `${provider} diff keyboard focus`;
+      const diff = button("Diff");
+      await diff.focus();
+      const route = await Promise.race([tree.promise, delay(20000, null, { ref: false })]);
+      check(route);
+      await route.continue();
+      await button("README.md").waitFor();
+      check(await diff.evaluate(node => node === document.activeElement));
       stage = `${provider} diff`;
-      await button("Diff").press("Enter");
-      const lines = (await source.textContent()).split("\n");
+      await page.keyboard.press("Enter");
+      const lines = (await visibleSource()).split("\n");
       check(lines.includes("-# Azforge") && lines.includes(`+# ${marker}`));
       await shot(`${provider}-diff`);
       stage = `${provider} file`;
       await button("Files").press("Enter");
       await button("README.md").press("Enter");
-      check(await source.textContent() === `# ${marker}\n`);
+      check(await visibleSource() === `# ${marker}\n`);
       await shot(`${provider}-file`);
       stage = `${provider} tag selection`;
       await branch.selectOption({ label: "Tag · browser-seed" });
       await panel.getByText(seed, { exact: true }).waitFor();
       await button("README.md").press("Enter");
-      check(await source.textContent() === "# Azforge\n");
+      check(await visibleSource() === "# Azforge\n");
       await shot(`${provider}-tag`);
       await branch.selectOption({ label: "Branch · main" });
       await panel.getByText(commit, { exact: true }).waitFor();
@@ -226,7 +244,7 @@ print(git("rev-parse", "HEAD^").decode().strip())
       await repo.selectOption({ label });
       await panel.getByText(commit, { exact: true }).waitFor();
       await button("README.md").press("Enter");
-      check(await source.textContent() === `# ${marker}\n`);
+      check(await visibleSource() === `# ${marker}\n`);
       for (const width of [390, 320]) {
         stage = `${provider} mobile ${width}`;
         await page.setViewportSize({ width, height: 844 });
@@ -245,44 +263,72 @@ print(git("rev-parse", "HEAD^").decode().strip())
       "-", new URL(product.git).port], { env, cwd: work, timeout: 90000, stdio: ["pipe", "ignore", "ignore"],
       input: fs.readFileSync(path.join(__dirname, "scale.py")) });
     stage = "large ref picker";
+    const response = await fetch(`${product.admin}/explorer/repos/gh-docs/refs`, { redirect: "error" });
+    stage = `Azforge first refs page (HTTP ${response.status})`;
+    check(response.ok);
+    const first = await response.json();
+    check(first.nextCursor && first.branches.length + first.tags.length === 100);
+    stage = `large ref picker (${first.branches.length} branches, ${first.tags.length} tags, cursor: ${!!first.nextCursor})`;
     await repo.selectOption({ label: results[0].label });
+    await button("large.txt").waitFor();
+    check(await branch.inputValue() === "Branch · main");
+    await button("Load more branches and tags").press("Enter");
+    await button("Load more branches and tags").waitFor({ state: "hidden" });
     await branch.selectOption({ label: "Tag · test-59" });
     await button("large.txt").waitFor();
+    check(await branch.locator("option").count() === 124);
+    const tagLookup = page.waitForResponse(r => new URL(r.url()).searchParams.get("tag") === "test-59");
+    await button("Refresh").click();
+    await tagLookup;
+    await button("large.txt").waitFor();
+    check(await branch.inputValue() === "Tag · test-59");
+    await button("Load more branches and tags").click();
+    await button("Load more branches and tags").waitFor({ state: "hidden" });
     check(await branch.locator("option").count() === 124);
     const longRef = `Branch · ${"x".repeat(120)}`;
     await branch.selectOption({ label: longRef });
     check(await panel.locator("div.small").filter({ hasText: longRef }).isVisible());
     await button("large.txt").waitFor();
     await shot("scale-history");
-    stage = "bounded history";
-    const history = panel.locator(".panel-box").first();
-    check(await history.locator("button").count() === 50);
-    check(await history.evaluate(node => node.clientHeight <= innerHeight && node.scrollHeight > node.clientHeight));
-    check((await history.innerText()).includes("Showing up to 50 recent commits"));
+    stage = "paged history";
+    const history = panel.locator(".forge-history");
+    const tip = await panel.locator(".panel-box code").last().textContent();
+    for (let i = 0; i < 4; i++) await button("Load more commits").click();
+    await button("Load more commits").waitFor({ state: "hidden" });
+    await history.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await history.getByRole("button", { name: /^00000/ }).waitFor();
+    check(await history.locator("button").count() < 50);
+    check(await panel.locator(".panel-box code").last().textContent() === tip);
     stage = "large diff";
     await button("Diff").click();
-    const diff = await source.textContent();
-    check(diff.length > 65536 && diff.includes("+end"));
+    await source.locator(".added").first().waitFor();
+    await source.evaluate(node => { node.scrollTop = node.scrollHeight; });
+    await source.locator(".added").filter({ hasText: /^\+end$/ }).waitFor();
+    check(await source.locator("[data-index]").count() < 100);
     await shot("scale-diff");
     await button("Files").click();
     stage = "deep tree";
     for (const dir of "abcd") await button(`${dir}/`).click();
+    for (let i = 0; i < 3; i++) await button("Load more entries").click();
+    await button("Load more entries").waitFor({ state: "hidden" });
     await button("299.txt").waitFor();
     check(await panel.locator(".forge-row.mono").count() === 301);
     await button("z".repeat(120)).click();
-    check(await source.textContent() === "last file");
+    check(await visibleSource() === "last file");
     await shot("scale-file");
     await button("Back").click();
-    for (const [file, reason] of [["binary.bin", "Only UTF-8 text can be previewed."],
-      ["oversize.txt", "Content exceeds the preview limit."]]) {
-      stage = file;
-      await button("Files").click();
-      await button(file).click();
-      await panel.getByRole("alert").getByText(reason, { exact: true }).waitFor();
-      await shot(file);
-      await button("Back").click();
-      await button(file).waitFor();
-    }
+    stage = "binary file";
+    await button("Files").click();
+    await button("binary.bin").click();
+    await panel.getByRole("alert").getByText("Only UTF-8 text can be previewed.", { exact: true }).waitFor();
+    await shot("binary");
+    await button("Back").click();
+    stage = "split text line";
+    await button("oversize.txt").click();
+    await button("Load more file").click();
+    await button("Load more file").waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.querySelector(".forge pre").textContent.length === 262145);
+    check(await visibleSource() === "x".repeat(262145));
     const report = JSON.stringify({ browser: browser.version(), results, evidence });
     fs.writeFileSync(path.join(evidence, "results.json"), report);
     console.log(report);
@@ -297,7 +343,8 @@ print(git("rev-parse", "HEAD^").decode().strip())
   }
 }
 
-run().catch(error => {
+module.exports = { start, stop };
+if (require.main === module) run().catch(error => {
   // Never print process output, DOM snapshots, or Playwright diagnostics.
   const line = error.stack?.match(/proof\.cjs:(\d+)/)?.[1];
   console.error(`Failed: ${stage} (${error.name}, line ${line})`);

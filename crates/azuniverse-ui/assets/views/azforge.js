@@ -37,13 +37,70 @@ async function read(path = "", params = {}) {
   return result.json;
 }
 
+// Keep only the visible rows and a little overscan in the DOM. The spacers
+// preserve the scrollbar position when the user appends another page.
+function windowed(view, rows, height, render) {
+  const list = el("div");
+  view.append(list);
+  let frame;
+  function paint() {
+    frame = null;
+    const start = Math.max(0, Math.floor(view.scrollTop / height) - 8);
+    const end = Math.min(rows.length, start + Math.ceil(view.clientHeight / height) + 16);
+    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.index : null;
+    list.style.paddingTop = `${start * height}px`;
+    list.style.paddingBottom = `${(rows.length - end) * height}px`;
+    const visible = rows.slice(start, end).map((row, i) => {
+      const node = render(row);
+      node.dataset.index = start + i;
+      node.style.height = `${height}px`;
+      return node;
+    });
+    list.replaceChildren(...visible);
+    if (focused != null) (visible[focused - start] || view).focus({ preventScroll: true });
+  }
+  function update() {
+    frame ??= requestAnimationFrame(paint);
+  }
+  view.tabIndex = 0;
+  view.addEventListener("scroll", update);
+  const observer = new ResizeObserver(() => view.isConnected ? update() : observer.disconnect());
+  observer.observe(view);
+  update();
+  return update;
+}
+
 export async function renderAzforge(root, ctx) {
   const body = el("section", undefined, "forge");
   const health = pill("Connecting");
   const refresh = btn("Refresh", connect);
   root.replaceChildren(viewHead("Git Explorer", "Browse local snapshots · Read only", [health, refresh]), body);
   let repoId, refKey, connectedTo, active = true;
+  let pinnedCommit;
   const service = () => ctx.fleet?.services.find((s) => s.name === "azforge" && s.ready);
+
+  function more(label, first, path, params, append) {
+    let cursor = first.nextCursor;
+    const button = btn(`Load more ${label}`, async () => {
+      button.disabled = true;
+      try {
+        const page = await read(path, { ...params, cursor });
+        if (!button.isConnected) return;
+        if (page.nextCursor === cursor) throw new Error("Cursor did not advance");
+        append(page);
+        cursor = page.nextCursor;
+        button.hidden = !cursor;
+      } catch (err) {
+        if (!button.isConnected) return;
+        if (err.status === 409) return connect();
+        button.textContent = `Couldn't load ${label}. Retry`;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    button.hidden = !cursor;
+    return button;
+  }
 
   function offline() {
     connectedTo = null;
@@ -59,11 +116,15 @@ export async function renderAzforge(root, ctx) {
     const pending = el("p", "Loading…", "muted");
     pending.setAttribute("role", "status");
     panel.replaceChildren(pending);
+    const focus = document.activeElement;
+    function restoreFocus() {
+      if (panel.hasAttribute("tabindex") && document.activeElement === focus) panel.focus();
+    }
     try {
       const nodes = await render();
       if (pending.isConnected) {
         panel.replaceChildren(...nodes);
-        if (panel.hasAttribute("tabindex")) panel.focus();
+        restoreFocus();
       }
     } catch (err) {
       if (!pending.isConnected) return;
@@ -77,7 +138,7 @@ export async function renderAzforge(root, ctx) {
       if (back) error.append(btn("Back", back));
       error.append(btn("Retry", () => load(panel, render, back)));
       panel.replaceChildren(error);
-      if (panel.hasAttribute("tabindex")) panel.focus();
+      restoreFocus();
     }
   }
 
@@ -121,45 +182,77 @@ export async function renderAzforge(root, ctx) {
   function showRefs(repo, refs, snapshot) {
     load(refs, async () => {
       const path = `/${encodeURIComponent(repo.id)}`;
-      const { branches, tags } = await read(`${path}/refs`);
+      const first = await read(`${path}/refs`);
       if (!snapshot.isConnected) return [];
       const options = new Map();
-      for (const b of branches) options.set(`Branch · ${b.name}`, b.sha);
-      for (const t of tags) options.set(`Tag · ${t.name}`, t.sha);
+      const field = picker("Branch or tag", [], "", choose);
+      function add({ branches, tags }) {
+        for (const [kind, refs] of [["Branch", branches], ["Tag", tags]]) {
+          for (const { name, sha } of refs) {
+            const key = `${kind} · ${name}`;
+            if (options.has(key)) continue;
+            options.set(key, sha);
+            field.lastChild.add(new Option(key, key));
+          }
+        }
+      }
+      add(first);
+      const preferred = `Branch · ${repo.defaultBranch}`;
+      let wanted;
+      for (const candidate of new Set([refKey, preferred])) {
+        if (!candidate) continue;
+        if (!options.has(candidate) && first.nextCursor) {
+          add(await read(`${path}/refs`, candidate.startsWith("Branch · ")
+            ? { branch: candidate.slice("Branch · ".length) }
+            : { tag: candidate.slice("Tag · ".length) }));
+          if (!snapshot.isConnected) return [];
+        }
+        if (options.has(candidate)) {
+          wanted = candidate;
+          break;
+        }
+      }
       if (!options.size) return [emptyState("No branches or tags", "Push a commit and refresh.")];
       const fullRef = el("div", undefined, "small muted");
       function choose(key) {
+        if (key !== refKey) pinnedCommit = null;
         refKey = key;
         // Native selects clip long names, especially on narrow screens.
         fullRef.hidden = key.length <= 30;
         fullRef.textContent = key;
         history(snapshot, path, options.get(key));
       }
-      const preferred = `Branch · ${repo.defaultBranch}`;
-      if (!options.has(refKey)) refKey = options.has(preferred) ? preferred : options.keys().next().value;
-      choose(refKey);
-      return [picker("Branch or tag", [...options.keys()], refKey, choose), fullRef];
+      choose(wanted ?? options.keys().next().value);
+      field.lastChild.value = refKey;
+      return [field, fullRef, more("branches and tags", first, `${path}/refs`, {}, add)];
     });
   }
 
   function history(panel, path, sha) {
     load(panel, async () => {
-      const { commits } = await read(`${path}/commits`, { sha });
+      const first = await read(`${path}/commits`, { sha });
+      const { commits } = first;
       if (!commits.length) return [emptyState("No commits", "Choose another branch or tag.")];
       const { split, left, right } = splitView();
-      left.classList.add("forge-history");
-      left.append(el("h3", "Commit history"));
-      if (commits.length === 50) left.append(el("span", "Showing up to 50 recent commits", "small muted"));
-      for (const commit of commits) {
+      const list = el("div", undefined, "forge-history");
+      let selected = pinnedCommit ?? sha;
+      const update = windowed(list, commits, 72, (commit) => {
         const row = btn(commit.subject, () => {
-          for (const item of left.querySelectorAll("button")) item.setAttribute("aria-pressed", String(item === row));
+          selected = commit.sha;
+          pinnedCommit = selected === sha ? null : selected;
+          update();
           browse(right, path, commit.sha);
         }, "forge-row");
+        row.title = commit.subject;
         row.append(el("span", `${commit.sha.slice(0, 8)} · ${commit.author} · ${commit.date}`, "small muted"));
-        row.setAttribute("aria-pressed", String(commit.sha === sha));
-        left.append(row);
-      }
-      browse(right, path, sha);
+        row.setAttribute("aria-pressed", String(commit.sha === selected));
+        return row;
+      });
+      left.append(el("h3", "Commit history"), list, more("commits", first, `${path}/commits`, { sha }, (page) => {
+        for (const item of page.commits) commits.push(item);
+        update();
+      }));
+      browse(right, path, selected);
       return [split];
     });
   }
@@ -174,18 +267,25 @@ export async function renderAzforge(root, ctx) {
       content.tabIndex = -1;
       const back = file ? () => tree(parent(file)) : null;
       load(content, async () => {
-        const data = await read(`${path}/${kind}`, file ? { sha, path: file } : { sha });
-        const source = el("pre", (file ? data.text : data.diff) || (file ? "Empty file" : "No changes"));
-        if (!file && data.diff && data.diff.length < 64000) {
-          source.replaceChildren();
-          for (const line of data.diff.split("\n")) {
-            const tone = line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : "";
-            source.append(el("span", `${line}\n`, tone));
-          }
+        const params = file ? { sha, path: file } : { sha };
+        const url = `${path}/${kind}`;
+        const data = await read(url, params);
+        const source = el("pre");
+        const lines = [];
+        const update = windowed(source, lines, 21, (line) => {
+          const tone = file ? "" : line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : "";
+          return el("div", line, tone);
+        });
+        function append(page) {
+          // A chunk can end in the middle of a line.
+          const text = (lines.pop() ?? "") + (file ? page.text : page.diff);
+          for (const line of text.split("\n")) lines.push(line);
+          update();
         }
-        source.tabIndex = 0;
+        append(data);
         const title = file ? toolbar(btn("Back", back), el("strong", file)) : el("h3", "Commit diff");
-        return [title, source];
+        if (!data.nextCursor && !lines[0] && lines.length === 1) return [title, el("p", file ? "Empty file" : "No changes")];
+        return [title, source, more(kind, data, url, params, append)];
       }, back);
     }
 
@@ -196,14 +296,19 @@ export async function renderAzforge(root, ctx) {
     function tree(dir) {
       if (content.isConnected) content.tabIndex = -1;
       load(content, async () => {
-        const { entries } = await read(`${path}/tree`, { sha, path: dir });
+        const params = { sha, path: dir };
+        const first = await read(`${path}/tree`, params);
         const list = toolbar(el("strong", dir || "Repository root"));
         if (dir) list.prepend(btn("Up", () => tree(parent(dir))));
-        const rows = entries.map((item) => item.kind === "dir"
-          ? btn(`${item.name}/`, () => tree(item.path), "forge-row mono")
-          : btn(item.name, () => preview("file", item.path), "forge-row mono"));
-        if (!rows.length) rows.push(el("p", "Empty directory", "muted"));
-        return [list, ...rows];
+        const rows = el("div");
+        function append({ entries }) {
+          for (const item of entries) rows.append(item.kind === "dir"
+            ? btn(`${item.name}/`, () => tree(item.path), "forge-row mono")
+            : btn(item.name, () => preview("file", item.path), "forge-row mono"));
+        }
+        append(first);
+        if (!rows.childElementCount) rows.append(el("p", "Empty directory", "muted"));
+        return [list, rows, more("entries", first, `${path}/tree`, params, append)];
       });
     }
     tree("");

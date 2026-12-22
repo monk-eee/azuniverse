@@ -842,6 +842,8 @@ dialog::backdrop {
   border-color: var(--ok);
 }
 
+button[hidden] { display: none; }
+
 .forge {
   overflow-wrap: anywhere;
 }
@@ -859,8 +861,10 @@ dialog::backdrop {
   overflow-y: auto;
 }
 
-.forge-history > * {
-  flex-shrink: 0;
+.forge-history .forge-row, .forge-history .forge-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .forge h3 {
@@ -893,6 +897,7 @@ dialog::backdrop {
 }
 
 .forge pre {
+  white-space: pre;
   max-height: 60vh;
   overflow: auto;
   background: var(--bg);

@@ -355,7 +355,10 @@ dependencies = [
  "azuniverse-ui",
  "base64",
  "clap",
+ "futures-util",
  "httpdate",
+ "hyper",
+ "hyper-util",
  "ohno",
  "ring",
  "rustls",
@@ -363,6 +366,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

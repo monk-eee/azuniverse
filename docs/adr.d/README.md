@@ -33,3 +33,5 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0012: Lightweight Modern Azuniverse UI — Full-Family Resource Explorers & Control Plane](0012-modern-lightweight-azuniverse-ui.md) | Accepted |
 | [ADR-0013: Live Authenticated Storage Explorer, Queue Visibility & Universal Host Registration](0013-live-storage-explorer-and-queue-visibility.md) | Accepted |
 | [ADR-0014: Run GitHub and Azure Repos locally with Azforge](0014-azforge.md) | Accepted |
+| ADR-0015: Workbench container image | Reserved |
+| [ADR-0016: Stream explorer transfers, page previews and measure Workbench startup](0016-stream-explorer-transfers.md) | Accepted |
