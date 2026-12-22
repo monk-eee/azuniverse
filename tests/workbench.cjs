@@ -100,7 +100,7 @@ async function refs(page, origin) {
   await page.route(url => local(url) && url.pathname === "/ui/api/fleet",
     route => route.fulfill({ json: { services: [service] } }));
   const branches = Array.from({ length: 100 }, (_, i) => ({ name: `a${i}`, sha }));
-  let expired = false, lookups = 0;
+  let expired = false, deleted = false, lookups = 0;
   await page.route(url => local(url) && url.pathname.startsWith("/ui/api/explore/azforge/"), route => {
     const { pathname, searchParams: params } = new URL(route.request().url());
     const respond = json => route.fulfill({ json });
@@ -108,14 +108,15 @@ async function refs(page, origin) {
       id: "one", provider: "github", owner: "test", name: "one", defaultBranch: "main", permissions: [],
     }] });
     if (pathname.endsWith("/refs")) {
-      if (params.has("branch")) return respond({ branches: [{ name: params.get("branch"), sha }], tags: [] });
+      if (params.has("branch")) return respond({ branches: params.get("branch") === "gone" && deleted
+        ? [] : [{ name: params.get("branch"), sha }], tags: [] });
       if (params.has("tag")) {
         lookups++;
         return respond({ branches: [], tags: [{ name: params.get("tag"), sha }] });
       }
       if (!params.has("cursor")) return respond({ branches, tags: [], nextCursor: "more" });
       if (expired) return route.fulfill({ status: 409, json: {} });
-      return respond({ branches: [{ name: "main", sha }], tags: [{ name: "release", sha }] });
+      return respond({ branches: [{ name: "main", sha }, { name: "gone", sha }], tags: [{ name: "release", sha }] });
     }
     if (pathname.endsWith("/commits")) return respond({ commits: [{ sha, subject: "new" }, { sha: old, subject: "older" }] });
     return respond({ entries: [] });
@@ -138,6 +139,14 @@ async function refs(page, origin) {
     assert.equal(await ref.inputValue(), "Tag · release");
   }
   assert.equal(lookups, 2);
+  expired = false;
+  await next.click();
+  await ref.selectOption("Branch · gone");
+  deleted = true;
+  const lookup = page.waitForResponse(r => new URL(r.url()).searchParams.get("branch") === "gone");
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await lookup;
+  assert.equal(await ref.inputValue(), "Branch · main");
 }
 
 function cpu() {

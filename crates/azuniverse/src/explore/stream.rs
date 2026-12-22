@@ -105,7 +105,8 @@ async fn transfer<T: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     let (parts, body) = request.into_parts();
     // Hyper can stop polling a rejected upload as soon as it receives a
     // response. Keep the unread stream available without buffering chunks.
-    let upload = (!body.is_end_stream()).then(|| Arc::new(Mutex::new(body.into_data_stream())));
+    let upload =
+        (!body.is_end_stream()).then(|| Arc::new(Mutex::new(Some(body.into_data_stream()))));
     let outgoing = upload.clone().map_or_else(Body::empty, |stream| {
         Body::from_stream(poll_fn(move |cx| {
             if let Some(wait) = &mut ready {
@@ -117,7 +118,8 @@ async fn transfer<T: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
             stream
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .poll_next_unpin(cx)
+                .as_mut()
+                .map_or(Poll::Pending, |body| body.poll_next_unpin(cx))
         }))
     });
     let reply = sender
@@ -130,13 +132,15 @@ async fn transfer<T: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
     {
         // Closing the browser socket with outstanding request bytes resets
         // the connection and hides the service's error behind "Failed to fetch".
-        let mut remaining = std::mem::replace(
-            &mut *stream
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            Body::empty().into_data_stream(),
-        );
-        while let Ok(Some(Ok(_))) = timeout(IDLE, remaining.next()).await {}
+        // Leave the outbound body pending, not EOF: an early EOF violates
+        // Content-Length and Hyper discards a delayed response body.
+        let remaining = stream
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(mut remaining) = remaining {
+            while let Ok(Some(Ok(_))) = timeout(IDLE, remaining.next()).await {}
+        }
     }
     let response = reply.map_err(|_| ClientError::Malformed)?;
     Ok(response.map(|body| {
