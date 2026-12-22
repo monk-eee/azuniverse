@@ -85,43 +85,37 @@ prerequisites above and run `node tests/storage.cjs "$HOST_BIN" "$AZUIFER_BIN"`
 with Azuifer 0.5.3. The test starts both services in memory on loopback.
 Append `wire` to check delayed rejection bodies and offline errors instead.
 
-### Azforge implementation requirement
+### Git Explorer
 
-[ADR-0014, track D](../../docs/adr.d/0014-azforge.md#integration) requires
-optional, read-only browsing of the same local repositories that Git clients
-use. This is a development integration, not a published Azforge version or
-a provider compatibility claim.
+See what your build pushed to [Azforge](../../docs/local-stack.md#optional-local-git-with-azforge),
+a local stand-in for GitHub and Azure Repos. With Git and `azforge` on your
+`PATH`, run `azuniverse up --with azforge --in-memory`.
 
-1. With `azforge` on `PATH`, run `azuniverse up --with azforge --in-memory`.
-   For separate processes, start `azuniverse serve --in-memory`. Set `AZUNIVERSE_ADMIN_URL` in the
-   Azforge process environment to the host's printed loopback admin URL,
-   then run `azforge serve`. Alternatively, use **Discover Local** in Fleet
-   Overview for standalone defaults (Git 10070, admin 10071).
-2. Open `/ui/#azforge` on the host. **Find repositories** searches part
-   of a GitHub `owner/repository` or Azure Repos `organization/project/repository`
-   path when you press Enter or choose **Search**. Clear the field and submit
-   to see all groups again. **Next repositories** and **Previous repositories**
-   page through matches. This needs Azforge's `q` filter and `nextCursor` support.
-   Select a repository and a branch or tag. Select
-   a commit to inspect **Files** or its first-parent **Diff**. **Refresh**
-   re-reads the selected ref after a push and keeps an older selected commit.
-   Refs beyond the first page require Azforge's `branch` and `tag` selectors.
-   The visible view checks fleet
-   health every ten seconds and reconnects after re-registration.
-3. A **Symlink** shows the stored target as text. A **Submodule** shows
-   its recorded commit without fetching anything. Names Azforge marks
-   `lossy` contain invalid UTF-8. Use Git to open those paths: the displayed
-   name could identify a different file.
-4. Use **Copy clone URL** only for the credential-free loopback Git address.
-   The explorer uses the separate admin endpoint for all reads. Permission
-   labels describe synthetic fixtures, not grants. No login or token is
-   required by the view. Use only synthetic repositories: source and diffs
-   are displayed as plain text, not scanned for secrets.
+Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge). In **Find repositories**,
+type part of a GitHub `owner/repository` or Azure Repos
+`organization/project/repository` path and press Enter or choose **Search**.
+Use **Next repositories** and **Previous repositories** to page through matches.
+Clear the field and submit to see all groups again.
 
-The host registry replaces announcements by service name. Readiness and
-version use `/readyz` and `/status`; graceful deregistration removes the
-live card. Git execution, authorization, fixture data and provider APIs
-stay in Azforge.
+Try `octo/docs` in the sample repositories.
+Switch from `main` to `preview` and open `README.md` to see the difference.
+Pick a commit and choose **Files** to browse
+that version or **Diff** to see what changed since its first parent.
+
+A **Symlink** shows the stored target as text. A **Submodule** shows
+its recorded commit without fetching anything. Names Azforge marks
+`lossy` contain invalid UTF-8. Use Git to open those paths: the displayed
+name could identify a different file.
+
+The explorer is read-only. **Copy clone URL** gives you the local address
+without credentials. Push with Git, then click **Refresh** to see your commit.
+If you selected an older commit, **Refresh** keeps it selected. While visible,
+the explorer checks fleet health every ten seconds and reconnects after
+Azforge registers again.
+
+The permission labels describe the sample accounts. You don't need a token
+to browse, and the explorer shows file contents as they are. Keep real code
+and secrets out of these repositories.
 
 Every mutating request carries the `x-azuniverse-ui` header (`MUTATION_HEADER`)
 and a JSON body. A cross-site form post can't send either without a CORS

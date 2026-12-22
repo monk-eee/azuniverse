@@ -1,0 +1,19 @@
+# Git Explorer
+
+Run `docker compose up` here, then open [Git Explorer](http://127.0.0.1:10010/ui/#azforge).
+If you use Podman, run `podman compose up` instead. The first run downloads
+the Linux binaries for your machine. You don't need to install them on Windows.
+
+Pick `octo/docs` and switch from `main` to `preview`. Open `README.md` to
+see the difference. You can also [push a change with Git](https://github.com/monk-eee/azforge/blob/v0.1.0/docs/clients.md),
+then click **Refresh** and **Diff**. Use sample data only. Anyone on your
+machine can use the built-in logins.
+
+The Workbench listens on `127.0.0.1:10010` and Git on `127.0.0.1:10070`.
+Set `UI_PORT` or `GIT_PORT` before starting Compose to use other ports.
+Use the new UI port in your browser. **Copy clone URL** uses your Git port.
+The proxy keeps both admin ports private. The Workbench can control the
+local test clock and faults. Only Azforge is included in this example.
+
+Stop with Ctrl+C. The next run uses the same repositories. To **delete
+them and start fresh**, run `docker compose down -v` (or `podman compose down -v`).

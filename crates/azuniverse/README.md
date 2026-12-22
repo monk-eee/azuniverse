@@ -75,10 +75,10 @@ the `AZUNIVERSE_ADMIN_URL` and `AZUNIVERSE_IDENTITY_URL` environment
 variables. It never downloads binaries. On Linux, products inherit the host's
 CPU allocation rather than the single CPU of an async worker.
 
-Azbus registers with the host. A local Azforge development build also supports
-`azuniverse up --with azforge --in-memory` or `--location <directory>` and
-registers its Git endpoint. Omit `--test-clock` and `--fault-injection`:
-Azforge does not implement those optional modes.
+Azbus registers with the host. So does [Azforge](../../docs/local-stack.md#optional-local-git-with-azforge).
+Run `azuniverse up --with azforge --in-memory` to try the sample Git repositories.
+To keep your changes, replace `--in-memory` with `--location <directory>`.
+Azforge doesn't support `--test-clock` or `--fault-injection`.
 
 Azuifer, Azcipher, Azguard, and Azcrate do not
 register; launch them independently for the [local stack](../../docs/local-stack.md).

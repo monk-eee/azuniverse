@@ -104,10 +104,64 @@ them in **one command**, use the [end-to-end order example](../examples/local-st
 - `python3 examples/local-stack/up.py --mode azguard --run-example` adds **Azguard** so Azcipher,
   Azuifer, and Azbus all auto-refresh Azguard's live JWKS URL and enforce RS256 Entra ID tokens and RBAC roles.
 - Append `--with-ui` to either command to also start `azuniverse serve --in-memory --no-identity` and register the running emulators into the [Workbench UI](http://127.0.0.1:10010/ui).
-- Append `--with-azforge` with a local Azforge development build on `PATH` to start disposable Git fixtures (Git `10070`, admin `10071`). Combine with `--with-ui` to use the [Git Explorer](../crates/azuniverse-ui/README.md#azforge-implementation-requirement). This does not change the order flow or configure an upstream provider.
+- Add `--with-azforge --with-ui` to browse [Azforge's sample repositories](#optional-local-git-with-azforge) alongside the order example.
 - Append `--with-azcrate` (with `--azcrate-registry <origin>`, default `http://127.0.0.1:5000`) to include **Azcrate** (`v0.1.2+`, wired to Azguard's live `--jwks-url` in `azguard` mode and registered into the Workbench UI Registry Explorer when combined with `--with-ui`).
 
 The Event Grid emulator is still planned.
+
+## Optional local Git with Azforge
+
+Azforge lets you test a build or script that uses GitHub or Azure Repos
+without an account. Push a commit with Git, then look at it in Azuniverse.
+
+If you can't run downloaded programs on your PC, [use Compose](#run-git-explorer-in-containers).
+To run natively, put Git and [Azforge](https://github.com/monk-eee/azforge/releases/tag/v0.1.0)
+on your `PATH`. On Windows, use Git for Windows 2.48.1 or newer. Then run:
+
+```sh
+azuniverse up --with azforge --in-memory
+```
+
+Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge) and pick `octo/docs`
+or `acme/site/docs`. Choose **Copy clone URL** to get the address for Git.
+See [Connecting a client](https://github.com/monk-eee/azforge/blob/v0.1.0/docs/clients.md)
+for the sample logins. They're the same for everyone, so keep the server on
+`127.0.0.1` and don't use real code or credentials.
+
+Stopping the server discards your changes. To keep them, replace `--in-memory`
+with `--location ./git-demo`. Start with an empty directory, not a checkout.
+
+### If Azforge is already running
+
+Start `azuniverse serve --in-memory` and choose **Discover Local** in
+**Fleet Overview**. By default, Git and the APIs use port `10070` and the
+admin service uses `10071`. For other ports, set `AZUNIVERSE_ADMIN_URL`
+to the admin URL Azuniverse prints before you start `azforge serve`.
+
+### Connecting your own service
+
+<!-- Provisional: verify option names, links and image digest against v0.1.0. -->
+
+You can set `azforge serve` options with `AZFORGE_*` environment variables.
+For example, `--admin-port` overrides `AZFORGE_ADMIN_PORT`.
+
+- **Different clone addresses:** Set `AZFORGE_GITHUB_PUBLIC_URL` and
+  `AZFORGE_AZURE_PUBLIC_URL` to the addresses your client uses. Both default
+  to `AZFORGE_PUBLIC_URL` or, if unset, the local Git address.
+- **Signed Azure tokens:** To use a local issuer such as Azguard instead of
+  the sample Azure logins, set `--azure-issuer` and `--azure-jwks`. Give at
+  least one test identity access with `--azure-member`. A valid token alone
+  doesn't grant access. The example launcher doesn't set this up for you.
+
+Use Git for writes. Azforge doesn't
+support `az devops`, `az repos`, pull requests, commit statuses or REST
+repository writes.
+
+### Run Git Explorer in containers
+
+In [examples/git-explorer](../examples/git-explorer/README.md), run `docker compose up` or `podman compose up`.
+Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge). Your repositories survive restarts.
+In FSTOP, put Azuniverse, Azforge and the proxy in one `loopbackGroup` under `loopbackGroups:` in `slice.yaml`. Publish only the UI and Git ports.
 
 ## Optional: add the host
 
