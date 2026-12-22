@@ -1,6 +1,9 @@
 # ADR-0014: Run GitHub and Azure Repos locally with Azforge
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Decision:** Lyndon Swan accepted the design on 2026-12-22, ahead of
+  implementation as an exception to the usual merge requirement. The
+  verification tracks below still need implementation and evidence.
 
 ## Context
 
@@ -89,11 +92,11 @@ GitHub or Azure DevOps compatibility.
 
 | Track | Prerequisite | Evidence required | Status |
 | --- | --- | --- | --- |
-| A. Standalone Git | None | Seed, clone, fetch, push, fresh clone and restart against a real binary. Verify exact commit and file bytes. | Proposed |
-| B. GitHub | A | App lookup and issuance, REST/Git agreement, denial for expired, revoked, wrong-repository and read-only writes. | Proposed |
-| C. Azure Repos | A, independent of B | Both project URL forms, scoped access, Git round trip and cross-project denial. | Proposed |
-| D. Packaging and discovery | A | Linux container, private startup probe, isolated test runs, optional host discovery and read-only explorer. | Proposed |
-| E. Consumer proof | B, C, D | Run unchanged clients against each provider without internet access. Correlate the selected commit with rendered output and a local preview. | Proposed |
+| A. Standalone Git | None | Seed, clone, fetch, push, fresh clone and restart against a real binary. Verify exact commit and file bytes. | Pending |
+| B. GitHub | A | App lookup and issuance, REST/Git agreement, denial for expired, revoked, wrong-repository and read-only writes. | Pending |
+| C. Azure Repos | A, independent of B | Both project URL forms, scoped access, Git round trip and cross-project denial. | Pending |
+| D. Packaging and discovery | A | Linux container, private startup probe, isolated test runs, optional host discovery and read-only explorer. | Pending |
+| E. Consumer proof | B, C, D | Run unchanged clients against each provider without internet access. Correlate the selected commit with rendered output and a local preview. | Pending |
 
 Keep a compatibility matrix tied to reproducible tests. Record client,
 Git and emulator versions. A fixture passing its own HTTP tests is not proof
