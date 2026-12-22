@@ -160,12 +160,20 @@ repositories=[{name="guide-0"}]
         await search.press("Enter");
       };
       await find("GUIDE-");
+      const next = Promise.withResolvers();
+      await page.route(url => url.origin === host.admin && url.pathname.endsWith("/explorer/repos")
+        && url.searchParams.has("cursor"), route => next.resolve(route), { times: 1 });
       await button("Next repositories").press("Enter");
+      await search.focus();
+      const pending = await Promise.race([next.promise, delay(20000, null, { ref: false })]);
+      check(pending);
+      await pending.continue();
       await button("Previous repositories").waitFor();
-      check(await repo.evaluate(node => node === document.activeElement && node.options.length === 2));
+      check(await search.evaluate(node => node === document.activeElement));
+      check(await repo.locator("option").count() === 2);
       const groups = await repo.locator("optgroup").evaluateAll(nodes => nodes.map(node => node.label));
       check(groups.join("|") === "GitHub · fern|Azure Repos · garden/web");
-      await page.keyboard.press("End");
+      await repo.press("End");
       await panel.locator("strong").filter({ hasText: "Azure Repos · garden/web/guide-0" }).waitFor();
       await shot("catalog");
       await button("Previous repositories").press("Enter");
@@ -377,7 +385,8 @@ print(git("rev-parse", "HEAD^").decode().strip())
   }
 }
 
-run().catch(error => {
+module.exports = { start, stop };
+if (require.main === module) run().catch(error => {
   // Never print process output, DOM snapshots, or Playwright diagnostics.
   const line = error.stack?.match(/proof\.cjs:(\d+)/)?.[1];
   console.error(`Failed: ${stage} (${error.name}, line ${line})`);

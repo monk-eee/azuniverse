@@ -181,6 +181,7 @@ export async function renderAzforge(root, ctx) {
       if (cursor) params.cursor = cursor;
       const pending = el("span");
       results.replaceChildren(pending);
+      const focus = document.activeElement;
       refs.replaceChildren();
       detail.replaceChildren();
       status.textContent = "Loading repositories…";
@@ -222,7 +223,7 @@ export async function renderAzforge(root, ctx) {
       results.replaceChildren(controls);
       status.textContent = `Page ${stack.length} · ${repos.length} shown${nextCursor ? " · more available" : ""}`;
       select(choices.value);
-      if (moved) choices.focus();
+      if (moved && document.activeElement === focus) choices.focus();
 
       function select(id) {
         if (id !== repoId) refKey = null;
