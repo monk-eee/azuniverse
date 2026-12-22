@@ -378,9 +378,20 @@ export async function renderAzforge(root, ctx) {
         if (dir) list.prepend(btn("Up", () => tree(parent(dir))));
         const rows = el("div");
         function append({ entries }) {
-          for (const item of entries) rows.append(item.kind === "dir"
-            ? btn(`${item.name}/`, () => tree(item.path), "forge-row mono")
-            : btn(item.name, () => preview("file", item.path), "forge-row mono"));
+          for (const item of entries) {
+            if (item.kind === "submodule" || item.lossy) {
+              const row = el("div", item.name, "forge-row mono");
+              const note = item.kind === "submodule" ? `Submodule · ${item.sha}`
+                : "Name contains non-UTF-8 bytes. Use Git to open this path.";
+              row.append(el("span", note, "small muted"));
+              rows.append(row);
+            } else if (item.kind === "dir") {
+              rows.append(btn(`${item.name}/`, () => tree(item.path), "forge-row mono"));
+            } else {
+              const label = item.mode === "120000" ? `${item.name} · Symlink` : item.name;
+              rows.append(btn(label, () => preview("file", item.path), "forge-row mono"));
+            }
+          }
         }
         append(first);
         if (!rows.childElementCount) rows.append(el("p", "Empty directory", "muted"));

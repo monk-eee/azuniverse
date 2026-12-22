@@ -83,7 +83,7 @@ async function run() {
     .filter(([key]) => /^(path|systemroot|windir|comspec|pathext|localappdata)$/i.test(key)));
   Object.assign(env, { HOME: work, USERPROFILE: work, TMP: work, TEMP: work, TMPDIR: work,
     UV_CACHE_DIR: path.join(work, "uv"), GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: require("node:os").devNull, GIT_TERMINAL_PROMPT: "0" });
+    GIT_CONFIG_GLOBAL: path.join(work, "empty.gitconfig"), GIT_TERMINAL_PROMPT: "0" });
   Object.assign(process.env, { TMP: work, TEMP: work, TMPDIR: work });
   let host, product, browser;
   try {
@@ -97,7 +97,12 @@ async function run() {
     stage = "host startup";
     host = await start(hostBin, ["--identity-port", "0", "--in-memory"], env, work);
     const config = [];
-    if (process.env.AZFORGE_CATALOG_PROOF) {
+    let imported;
+    if (process.env.AZFORGE_IMPORT_PROOF) {
+      stage = "bare repository fixture";
+      imported = require("./import.cjs").prepare(work, env);
+      config.push("--config", imported.catalog);
+    } else if (process.env.AZFORGE_CATALOG_PROOF) {
       const file = path.join(work, "catalog.toml");
       fs.writeFileSync(file, `
 [[github]]
@@ -151,6 +156,11 @@ repositories=[{name="guide-0"}]
     await page.goto(`${host.admin}/ui/#azforge`);
     await page.getByText("Git Explorer", { exact: true }).first().waitFor();
     await repo.waitFor();
+    if (imported) {
+      await imported.exercise({ page, panel, branch, repo, button, visibleSource, shot,
+        step: name => { stage = name; console.log(name); } });
+      return;
+    }
     if (config.length) {
       stage = "repository search and paging";
       await page.setViewportSize({ width: 320, height: 844 });
@@ -398,7 +408,7 @@ print(git("rev-parse", "HEAD^").decode().strip())
 module.exports = { start, stop };
 if (require.main === module) run().catch(error => {
   // Never print process output, DOM snapshots, or Playwright diagnostics.
-  const line = error.stack?.match(/proof\.cjs:(\d+)/)?.[1];
+  const line = error.stack?.match(/(?:proof|import)\.cjs:(\d+)/)?.[1];
   console.error(`Failed: ${stage} (${error.name}, line ${line})`);
   process.exitCode = 1;
 });
