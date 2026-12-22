@@ -53,9 +53,12 @@ pub struct HostArgs {
     /// Do not serve the admin UI under /ui.
     #[arg(long)]
     pub no_ui: bool,
-    /// Serve the admin UI on a non-loopback admin address and to any Host header.
+    /// Serve the UI on a non-loopback address. Admin host checks still apply.
     #[arg(long)]
     pub ui_allow_remote: bool,
+    /// Trust an extra admin Host name (no port). Repeat for each trusted name.
+    #[arg(long, value_parser = crate::admin_guard::extra_host)]
+    pub allow_admin_host: Vec<String>,
     /// Enable the experimental App Service-style managed-identity endpoint.
     #[arg(long)]
     pub managed_identity: bool,

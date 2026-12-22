@@ -188,6 +188,9 @@ async fn forward_explore(
         return json_error(StatusCode::METHOD_NOT_ALLOWED, "unsupported HTTP method");
     }
 
+    if service_name.eq_ignore_ascii_case(PRODUCT) {
+        return json_error(StatusCode::FORBIDDEN, ClientError::HostListener);
+    }
     let Some(service) = find_service(&host, &service_name) else {
         return json_error(
             StatusCode::NOT_FOUND,
@@ -285,31 +288,33 @@ async fn forward_explore(
     let Ok(request) = builder.body(body) else {
         return json_error(StatusCode::BAD_REQUEST, "invalid upstream request");
     };
-    let mut response =
-        match stream::send(tls, authority, PathBuf::from(&host.ca_bundle), request).await {
-            Ok(reply) => reply,
-            Err(ClientError::NonLoopback) => {
-                return json_error(
-                    StatusCode::FORBIDDEN,
-                    "refusing non-loopback explorer target",
-                );
-            }
-            Err(ClientError::InvalidUrl) => {
-                return json_error(StatusCode::BAD_REQUEST, "invalid upstream explorer target");
-            }
-            Err(ClientError::Io(err)) => {
-                return json_error(
-                    StatusCode::BAD_GATEWAY,
-                    format!("upstream service unreachable: {err}"),
-                );
-            }
-            Err(_) => {
-                return json_error(
-                    StatusCode::BAD_GATEWAY,
-                    "malformed response from upstream service",
-                );
-            }
-        };
+    let mut response = match stream::send(tls, authority, &host, request).await {
+        Ok(reply) => reply,
+        Err(ClientError::HostListener) => {
+            return json_error(StatusCode::FORBIDDEN, ClientError::HostListener);
+        }
+        Err(ClientError::NonLoopback) => {
+            return json_error(
+                StatusCode::FORBIDDEN,
+                "refusing non-loopback explorer target",
+            );
+        }
+        Err(ClientError::InvalidUrl) => {
+            return json_error(StatusCode::BAD_REQUEST, "invalid upstream explorer target");
+        }
+        Err(ClientError::Io(err)) => {
+            return json_error(
+                StatusCode::BAD_GATEWAY,
+                format!("upstream service unreachable: {err}"),
+            );
+        }
+        Err(_) => {
+            return json_error(
+                StatusCode::BAD_GATEWAY,
+                "malformed response from upstream service",
+            );
+        }
+    };
 
     if response.status().is_redirection() {
         return json_error(
