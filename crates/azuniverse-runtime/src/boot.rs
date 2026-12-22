@@ -91,8 +91,8 @@ fn monitor_policy(monitor: bool) -> MonitorPolicy {
 /// Runs the future that `factory` builds on a thread-per-core `arty` runtime
 /// configured by `options` and returns its output.
 ///
-/// The future is built on an `arty` worker after [`crate::exec::install_arty`]
-/// has registered every worker, so it need not be `Send`. When it completes,
+/// The future is built on an `arty` worker after every worker has been
+/// registered, so it need not be `Send`. When it completes,
 /// the `arty` runtime stops first (cancelling pending tasks and letting
 /// started blocking work finish) before the passive Tokio reactor is dropped.
 ///
@@ -107,6 +107,7 @@ where
     F: Future<Output = R>,
     R: Send + 'static,
 {
+    let parallelism = std::thread::available_parallelism().ok();
     let reactor = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .thread_name(format!("{}-reactor", options.name))
@@ -123,7 +124,7 @@ where
         .build()
         .into_app_err("could not start the runtime")?;
     let result = runtime.scheduler().block_on(move |cx| async move {
-        crate::exec::install_arty(&cx).await?;
+        crate::exec::install_workers(&cx, parallelism).await?;
         Ok::<_, arty::task::JoinError>(factory(cx).await)
     });
     // Stop arty workers before dropping the Tokio reactor their tasks registered with.
@@ -167,6 +168,21 @@ mod tests {
 
     fn thread_name() -> String {
         std::thread::current().name().unwrap_or_default().to_owned()
+    }
+
+    #[test]
+    fn startup_parallelism_is_scoped_to_the_booted_runtime()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let expected = std::thread::available_parallelism().ok();
+        assert_eq!(exec::startup_parallelism(), None);
+        let (root, balanced, blocking) = block_on(|_| async {
+            let balanced = exec::spawn_balanced(async { exec::startup_parallelism() }).await?;
+            let blocking = exec::spawn_blocking(exec::startup_parallelism).await?;
+            Ok::<_, exec::JoinError>((exec::startup_parallelism(), balanced, blocking))
+        })??;
+        assert_eq!((root, balanced, blocking), (expected, expected, expected));
+        assert_eq!(exec::startup_parallelism(), None);
+        Ok(())
     }
 
     #[test]

@@ -7,9 +7,6 @@
 //! binary copies itself onto a temporary `PATH` as `fake-product` and runs the
 //! tests, so `cargo test --tests` (as `cargo llvm-cov` runs it) needs nothing else.
 
-#[cfg(target_os = "linux")]
-#[path = "common/affinity_probe.rs"]
-mod affinity_probe;
 mod common;
 
 use std::{
@@ -40,8 +37,6 @@ fn main() -> ExitCode {
             }
         };
     }
-    #[cfg(target_os = "linux")]
-    affinity_probe::report();
     let tests: [Case; 2] = [
         (
             "up_launches_products_fans_out_the_clock_and_stops_them",
@@ -124,8 +119,6 @@ fn up_launches_products_fans_out_the_clock_and_stops_them() -> TestResult {
     assert_eq!(advanced["products"][0]["service"], PRODUCT);
     assert_eq!(advanced["products"][0]["status"], 200);
 
-    #[cfg(target_os = "linux")]
-    affinity_probe::watchers(host.child.id())?;
     assert!(host.stop()?.success());
     let lines = fs::read_to_string(&log)?;
     #[cfg(target_os = "linux")]

@@ -100,7 +100,10 @@ impl Store {
     /// Opens or creates a store, migrating it to `schema`. Filesystem and
     /// migration work runs on the ambient Tokio blocking pool; pass an
     /// explicit [`anyspawn::Spawner`] to [`Self::open_with`] to run on `arty`
-    /// or another executor.
+    /// or another executor. On Linux a Tokio blocking thread created by a
+    /// pinned `arty` worker can inherit its single CPU, limiting the default
+    /// reader count and the writer thread. On `arty` prefer [`Self::open_with`]
+    /// with `azuniverse_runtime::exec::spawner()`.
     ///
     /// # Errors
     ///
