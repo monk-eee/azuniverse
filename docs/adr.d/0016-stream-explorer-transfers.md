@@ -1,6 +1,7 @@
 # ADR-0016: Stream explorer transfers, page previews and measure Workbench startup
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Decision:** On 2026-12-22, we chose streamed transfers, paged previews and measured Workbench startup instead of fixed transfer and asset size limits.
 
 ## Problem
 
@@ -14,7 +15,7 @@ had six bytes left. Adding repository search, paging and keyboard fixes
 increased the payload from 153,594 to 156,845 bytes. A byte count tells
 us what changed, not when someone can start using the page.
 
-## Proposal
+## Decision
 
 Replace the 1 MiB preview rule. Stream uploads and downloads with
 backpressure and stop idle connections rather than long transfers.
