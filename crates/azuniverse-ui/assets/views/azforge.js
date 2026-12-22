@@ -55,7 +55,7 @@ export async function renderAzforge(root, ctx) {
   }
 
   // Replacing a parent detaches all outstanding child loads, even on fast ref switches.
-  async function load(panel, render) {
+  async function load(panel, render, back) {
     const pending = el("p", "Loading…", "muted");
     pending.setAttribute("role", "status");
     panel.replaceChildren(pending);
@@ -70,11 +70,14 @@ export async function renderAzforge(root, ctx) {
       await ctx.refreshFleet();
       if (!pending.isConnected) return;
       if (!service()) return offline();
-      const error = emptyState("Unable to load snapshot",
-        err.status === 413 ? "Content exceeds the preview limit." : "Content may be unavailable or unsupported.");
+      const reason = err.status === 413 ? "Content exceeds the preview limit."
+        : err.status === 415 ? "Only UTF-8 text can be previewed." : "Content may be unavailable or unsupported.";
+      const error = emptyState("Unable to load snapshot", reason);
       error.setAttribute("role", "alert");
-      error.append(btn("Retry", () => load(panel, render)));
+      if (back) error.append(btn("Back", back));
+      error.append(btn("Retry", () => load(panel, render, back)));
       panel.replaceChildren(error);
+      if (panel.hasAttribute("tabindex")) panel.focus();
     }
   }
 
@@ -124,14 +127,18 @@ export async function renderAzforge(root, ctx) {
       for (const b of branches) options.set(`Branch · ${b.name}`, b.sha);
       for (const t of tags) options.set(`Tag · ${t.name}`, t.sha);
       if (!options.size) return [emptyState("No branches or tags", "Push a commit and refresh.")];
+      const fullRef = el("div", undefined, "small muted");
       function choose(key) {
         refKey = key;
+        // Native selects clip long names, especially on narrow screens.
+        fullRef.hidden = key.length <= 30;
+        fullRef.textContent = key;
         history(snapshot, path, options.get(key));
       }
       const preferred = `Branch · ${repo.defaultBranch}`;
       if (!options.has(refKey)) refKey = options.has(preferred) ? preferred : options.keys().next().value;
       choose(refKey);
-      return [picker("Branch or tag", [...options.keys()], refKey, choose)];
+      return [picker("Branch or tag", [...options.keys()], refKey, choose), fullRef];
     });
   }
 
@@ -140,7 +147,9 @@ export async function renderAzforge(root, ctx) {
       const { commits } = await read(`${path}/commits`, { sha });
       if (!commits.length) return [emptyState("No commits", "Choose another branch or tag.")];
       const { split, left, right } = splitView();
+      left.classList.add("forge-history");
       left.append(el("h3", "Commit history"));
+      if (commits.length === 50) left.append(el("span", "Showing up to 50 recent commits", "small muted"));
       for (const commit of commits) {
         const row = btn(commit.subject, () => {
           for (const item of left.querySelectorAll("button")) item.setAttribute("aria-pressed", String(item === row));
@@ -163,6 +172,7 @@ export async function renderAzforge(root, ctx) {
 
     function preview(kind, file) {
       content.tabIndex = -1;
+      const back = file ? () => tree(parent(file)) : null;
       load(content, async () => {
         const data = await read(`${path}/${kind}`, file ? { sha, path: file } : { sha });
         const source = el("pre", (file ? data.text : data.diff) || (file ? "Empty file" : "No changes"));
@@ -174,9 +184,9 @@ export async function renderAzforge(root, ctx) {
           }
         }
         source.tabIndex = 0;
-        const title = file ? toolbar(btn("Back", () => tree(parent(file))), el("strong", file)) : el("h3", "Commit diff");
+        const title = file ? toolbar(btn("Back", back), el("strong", file)) : el("h3", "Commit diff");
         return [title, source];
-      });
+      }, back);
     }
 
     function parent(file) {

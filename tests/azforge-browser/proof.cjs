@@ -240,6 +240,49 @@ print(git("rev-parse", "HEAD^").decode().strip())
         check(await source.evaluate(node => node.clientWidth >= innerWidth / 2));
       }
     }
+    stage = "large repository push";
+    execFileSync(process.env.UV_EXE || "uv", ["run", "--offline", "--no-project", "python",
+      "-", new URL(product.git).port], { env, cwd: work, timeout: 90000, stdio: ["pipe", "ignore", "ignore"],
+      input: fs.readFileSync(path.join(__dirname, "scale.py")) });
+    stage = "large ref picker";
+    await repo.selectOption({ label: results[0].label });
+    await branch.selectOption({ label: "Tag · test-59" });
+    await button("large.txt").waitFor();
+    check(await branch.locator("option").count() === 124);
+    const longRef = `Branch · ${"x".repeat(120)}`;
+    await branch.selectOption({ label: longRef });
+    check(await panel.locator("div.small").filter({ hasText: longRef }).isVisible());
+    await button("large.txt").waitFor();
+    await shot("scale-history");
+    stage = "bounded history";
+    const history = panel.locator(".panel-box").first();
+    check(await history.locator("button").count() === 50);
+    check(await history.evaluate(node => node.clientHeight <= innerHeight && node.scrollHeight > node.clientHeight));
+    check((await history.innerText()).includes("Showing up to 50 recent commits"));
+    stage = "large diff";
+    await button("Diff").click();
+    const diff = await source.textContent();
+    check(diff.length > 65536 && diff.includes("+end"));
+    await shot("scale-diff");
+    await button("Files").click();
+    stage = "deep tree";
+    for (const dir of "abcd") await button(`${dir}/`).click();
+    await button("299.txt").waitFor();
+    check(await panel.locator(".forge-row.mono").count() === 301);
+    await button("z".repeat(120)).click();
+    check(await source.textContent() === "last file");
+    await shot("scale-file");
+    await button("Back").click();
+    for (const [file, reason] of [["binary.bin", "Only UTF-8 text can be previewed."],
+      ["oversize.txt", "Content exceeds the preview limit."]]) {
+      stage = file;
+      await button("Files").click();
+      await button(file).click();
+      await panel.getByRole("alert").getByText(reason, { exact: true }).waitFor();
+      await shot(file);
+      await button("Back").click();
+      await button(file).waitFor();
+    }
     const report = JSON.stringify({ browser: browser.version(), results, evidence });
     fs.writeFileSync(path.join(evidence, "results.json"), report);
     console.log(report);
