@@ -11,7 +11,9 @@ SPDX SBOM, and signed build-provenance conventions.
    Release. The workflow runs the docs, file-size, package, script, and
    packaging unit tests, the full 3-OS
    [reusable Rust gate](../.github/workflows/rust.yml), and the 6-target native
-   host binary matrix first.
+   host binary matrix first. The shared gate uses an Intel Mac; the
+   `aarch64-apple-darwin` job runs the full Rust tests on Apple silicon before
+   it packages that archive.
 2. **Check the version:** Confirm `[workspace.package].version` in
    [Cargo.toml](../Cargo.toml), internal `azuniverse-*` path dependency pins
    across all 15 crates, [Cargo.lock](../Cargo.lock), and
