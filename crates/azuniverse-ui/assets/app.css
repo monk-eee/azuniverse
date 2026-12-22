@@ -842,10 +842,64 @@ dialog::backdrop {
   border-color: var(--ok);
 }
 
+.forge {
+  overflow-wrap: anywhere;
+}
+
+.forge .toolbar > *, .forge select {
+  max-width: 100%;
+}
+
+.forge .panel-box {
+  min-width: 0;
+}
+
+.forge h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.forge-row {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-left: 3px solid transparent;
+  background: transparent;
+  text-align: left;
+  padding: 8px;
+}
+
+.forge-row span {
+  display: block;
+  margin-top: 4px;
+}
+
+.forge-row:hover {
+  background: var(--surface-hover);
+}
+
+.forge-row[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.forge pre {
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--bg);
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  font: 13px/1.6 var(--font-mono);
+}
+
+.forge .added { background: var(--ok-bg); }
+.forge .removed { background: var(--err-bg); }
+
 @media (max-width: 900px) {
   .shell {
     grid-template-columns: 0 minmax(0, 1fr);
   }
+
   .shell:not(.rail-collapsed) {
     grid-template-columns: 210px minmax(0, 1fr);
   }
@@ -855,5 +909,18 @@ dialog::backdrop {
   .clock-bar {
     display: none;
   }
+}
+
+@media (max-width: 660px) {
+  .shell:not(.rail-collapsed) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rail-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .rail-heading { grid-column: 1 / -1; }
+  .rail-footer, .rail-sub, .status-pill, .kbd-btn kbd { display: none; }
+  .workspace { padding: 16px; }
 }
 

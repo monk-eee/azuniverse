@@ -81,6 +81,13 @@ const FAMILY_CATALOG: &[CatalogSpec] = &[
         launch_command: "azcrate serve",
         default_ports: "10060 / admin 10061",
     },
+    CatalogSpec {
+        service: "azforge",
+        title: "Git repositories",
+        role: "Local GitHub and Azure Repos",
+        launch_command: "azforge serve",
+        default_ports: "10070 / admin 10071",
+    },
 ];
 
 type Host = State<Arc<HostState>>;
@@ -594,11 +601,16 @@ const LOCAL_DEFAULT_SPECS: &[LocalDefaultSpec] = &[
         admin_port: 10061,
         endpoints: &[("registry", "https://127.0.0.1:10060", 10060)],
     },
+    LocalDefaultSpec {
+        service: "azforge",
+        admin_port: 10071,
+        endpoints: &[("git", "http://127.0.0.1:10070", 10070)],
+    },
 ];
 
 /// Opt-in loopback discovery (`POST /ui/api/fleet/discover`, requires `x-azuniverse-ui: 1`).
 ///
-/// Probes only the five well-known loopback admin ports for unregistered `az*` emulators
+/// Probes only the well-known loopback admin ports for unregistered `az*` emulators
 /// and registers any live service into the host discovery registry.
 async fn discover_local_fleet(State(host): Host) -> Response {
     let existing: Vec<String> = host

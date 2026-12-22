@@ -8,6 +8,7 @@ import { renderKeyVault } from "./views/keyvault.js";
 import { renderServiceBus } from "./views/servicebus.js";
 import { renderEntra } from "./views/entra.js";
 import { renderRegistry } from "./views/registry.js";
+import { renderAzforge } from "./views/azforge.js";
 
 const THEME_KEY = "azuniverse.theme";
 
@@ -21,6 +22,7 @@ const VIEWS = {
   servicebus: { label: "Service Bus Explorer (azbus)", group: "Explorers", render: renderServiceBus },
   entra: { label: "Entra ID Explorer (azguard)", group: "Explorers", render: renderEntra },
   registry: { label: "Registry Explorer (azcrate)", group: "Explorers", render: renderRegistry },
+  azforge: { label: "Git Explorer (azforge)", group: "Explorers", render: renderAzforge },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -64,7 +66,7 @@ function syncNavBadges() {
   const cpEl = $("nav-count-checkpoints");
   if (cpEl && ctx.fleet?.checkpoints) cpEl.textContent = String(ctx.fleet.checkpoints.count ?? 0);
 
-  for (const name of ["azuifer", "azcipher", "azbus", "azguard", "azcrate"]) {
+  for (const name of ["azuifer", "azcipher", "azbus", "azguard", "azcrate", "azforge"]) {
     const dot = $(`dot-${name}`);
     if (!dot) continue;
     const svc = services.find((s) => String(s.name || "").toLowerCase() === name);

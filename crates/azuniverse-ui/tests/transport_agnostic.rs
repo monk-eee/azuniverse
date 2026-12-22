@@ -11,7 +11,7 @@ use azuniverse_ui::{
 
 #[test]
 fn embedded_assets_and_security_headers_are_available_without_axum() {
-    assert_eq!(ASSETS.len(), 11);
+    assert_eq!(ASSETS.len(), 12);
     for (path, content_type, marker) in [
         (
             "/ui",
@@ -58,6 +58,11 @@ fn embedded_assets_and_security_headers_are_available_without_axum() {
             "/ui/views/registry.js",
             "text/javascript; charset=utf-8",
             "renderRegistry",
+        ),
+        (
+            "/ui/views/azforge.js",
+            "text/javascript; charset=utf-8",
+            "renderAzforge",
         ),
         ("/ui/app.css", "text/css; charset=utf-8", "--border"),
     ] {

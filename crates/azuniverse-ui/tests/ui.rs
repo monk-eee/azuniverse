@@ -111,6 +111,7 @@ async fn ui_and_assets_are_served_with_security_headers() -> TestResult {
         ),
         ("/ui/views/entra.js", "text/javascript", "renderEntra"),
         ("/ui/views/registry.js", "text/javascript", "renderRegistry"),
+        ("/ui/views/azforge.js", "text/javascript", "renderAzforge"),
         ("/ui/app.css", "text/css", "--border"),
     ] {
         let reply = request(addr, "GET", path, &host).await?;
