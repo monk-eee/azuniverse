@@ -145,6 +145,8 @@ fn send_raw(
 #[test]
 fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> TestResult {
     let stub = StubServer::start(|method, path, body| {
+        static LONG: std::sync::LazyLock<String> =
+            std::sync::LazyLock::new(|| format!("X-Long: {}\r\n", "x".repeat(16 * 1024)));
         match path {
         "/readyz" | "/healthz" => (200, "Content-Type: application/json\r\n", b"{\"ok\":true}".to_vec()),
         "/status" => (
@@ -168,6 +170,7 @@ fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> T
             "Content-Type: application/octet-stream\r\n",
             vec![b'x'; 1024 * 1024 + 64],
         ),
+        "/oversize-head" => (200, LONG.as_str(), Vec::new()),
         "/secrets/db-pass?api-version=7.4" => (
             200,
             "Content-Type: application/json\r\nX-Ms-Request-Id: req-42\r\n",
@@ -293,6 +296,14 @@ fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> T
     )?;
     assert_eq!(status, 200);
     assert_eq!(large.len(), 1024 * 1024 + 64);
+    let (status, _, _) = send_raw(
+        &host.admin,
+        "GET",
+        "/ui/api/explore/azcipher/oversize-head",
+        &[],
+        &[],
+    )?;
+    assert_eq!(status, 502, "streaming must not relax the header limit");
 
     // 7. Valid GET with query string & __endpoint selector preserves safe headers and does NOT log secrets.
     let (status, head, body) = send_raw(

@@ -92,3 +92,11 @@ kills any product still running.
 
 `ui` (default) embeds the admin UI. Build with `--no-default-features` to
 leave the UI out.
+
+To compare direct and proxied transfers, manually run **Repository checks**
+or run `uv run tests/explorer-transfers.py target/release/azuniverse` from
+the workspace root after a release build. The loopback fixture alternates
+direct and proxied requests for six pairs per direction, with one 1 GiB
+transfer or four concurrent 256 MiB transfers per trial. Linux also reports
+system CPU use and the host's peak resident memory. This is a diagnostic,
+not a throughput threshold.

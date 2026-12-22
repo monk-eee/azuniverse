@@ -68,7 +68,9 @@ async fn transfer<T: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
         timer: Box::pin(sleep(IDLE)),
     });
     let (mut sender, connection) = http1::Builder::new()
-        .max_buf_size(client::MAX_HEAD_BYTES)
+        // Let body reads grow independently of the untrusted response head.
+        .max_buf_size(128 * 1024)
+        .max_header_size(client::MAX_HEAD_BYTES)
         .handshake(io)
         .await
         .map_err(|_| ClientError::Malformed)?;
@@ -120,6 +122,19 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for IdleIo<T> {
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
         let result = Pin::new(&mut self.socket).poll_write(cx, buf);
+        self.progress(cx, result)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.socket.is_write_vectored()
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let result = Pin::new(&mut self.socket).poll_write_vectored(cx, bufs);
         self.progress(cx, result)
     }
 
