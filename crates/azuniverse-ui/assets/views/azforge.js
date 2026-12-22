@@ -115,11 +115,15 @@ export async function renderAzforge(root, ctx) {
     const pending = el("p", "Loading…", "muted");
     pending.setAttribute("role", "status");
     panel.replaceChildren(pending);
+    const focus = document.activeElement;
+    function restoreFocus() {
+      if (panel.hasAttribute("tabindex") && document.activeElement === focus) panel.focus();
+    }
     try {
       const nodes = await render();
       if (pending.isConnected) {
         panel.replaceChildren(...nodes);
-        if (panel.hasAttribute("tabindex")) panel.focus();
+        restoreFocus();
       }
     } catch (err) {
       if (!pending.isConnected) return;
@@ -133,12 +137,13 @@ export async function renderAzforge(root, ctx) {
       if (back) error.append(btn("Back", back));
       error.append(btn("Retry", () => load(panel, render, back)));
       panel.replaceChildren(error);
-      if (panel.hasAttribute("tabindex")) panel.focus();
+      restoreFocus();
     }
   }
 
   async function connect() {
     refresh.disabled = true;
+    body.replaceChildren();
     await ctx.refreshFleet();
     refresh.disabled = false;
     if (!active) return;
@@ -272,8 +277,8 @@ export async function renderAzforge(root, ctx) {
       return file.split("/").slice(0, -1).join("/");
     }
 
-    function tree(dir) {
-      if (content.isConnected) content.tabIndex = -1;
+    function tree(dir, focus = true) {
+      if (focus) content.tabIndex = -1;
       load(content, async () => {
         const params = { sha, path: dir };
         const first = await read(`${path}/tree`, params);
@@ -290,7 +295,7 @@ export async function renderAzforge(root, ctx) {
         return [list, rows, more("entries", first, `${path}/tree`, params, append)];
       });
     }
-    tree("");
+    tree("", false);
   }
 
   const timer = setInterval(async () => {

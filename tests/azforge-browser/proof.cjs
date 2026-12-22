@@ -194,9 +194,22 @@ print(git("rev-parse", "HEAD^").decode().strip())
       stage = `${provider} refresh`;
       await button("Refresh").press("Enter");
       await panel.getByText(commit, { exact: true }).waitFor();
+      await button("README.md").waitFor();
+      // Complete the tree load between focusing Diff and pressing Enter.
+      const tree = Promise.withResolvers();
+      await page.route(url => url.origin === host.admin && url.pathname.endsWith("/tree"),
+        route => tree.resolve(route), { times: 1 });
       await panel.getByRole("button", { name: new RegExp(commit.slice(0, 8)) }).press("Enter");
+      stage = `${provider} diff keyboard focus`;
+      const diff = button("Diff");
+      await diff.focus();
+      const route = await Promise.race([tree.promise, delay(20000, null, { ref: false })]);
+      check(route);
+      await route.continue();
+      await button("README.md").waitFor();
+      check(await diff.evaluate(node => node === document.activeElement));
       stage = `${provider} diff`;
-      await button("Diff").press("Enter");
+      await page.keyboard.press("Enter");
       const lines = (await visibleSource()).split("\n");
       check(lines.includes("-# Azforge") && lines.includes(`+# ${marker}`));
       await shot(`${provider}-diff`);
