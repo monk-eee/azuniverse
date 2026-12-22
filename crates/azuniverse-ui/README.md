@@ -6,7 +6,8 @@ and JavaScript embedded with `include_str!`. It needs no Node runtime and loads
 nothing from another origin.
 
 `azuniverse_ui::router(admin_bind, options)` returns routes for `/ui`, `/ui/`,
-`/ui/app.js` and `/ui/app.css`. Merge them into the admin router, for example
+`/ui/app.js`, `/ui/app.css`, `/ui/logo.png` and the embedded `/ui/views/`
+modules. Merge them into the admin router, for example
 with `azuniverse-runtime`'s `AdminServer::with_routes`. The crate serves only
 those assets. It doesn't implement any admin API.
 
@@ -24,6 +25,7 @@ script can do too. The host implements these routes, which are listed in
 | Faults | `GET /faults`, `POST /faults` with a JSON rule, `DELETE /faults/{id}` |
 | Checkpoints | `GET /checkpoints`, `POST /checkpoints` with `{"name": ...}`, `POST /checkpoints/{name}/restore` |
 | Services | `GET /discovery/services`, the `azuniverse-discovery` public snapshot |
+| Git Explorer | `GET /ui/api/fleet` and `GET /ui/api/explore/azforge/explorer/repos…?__endpoint=admin` |
 
 Not every route exists on every server. `azuniverse-runtime` serves `/status`,
 and the remaining routes are served by the optional `azuniverse` host (or by
@@ -31,6 +33,34 @@ products that opt into them). When a route returns `404`, `405` or `501`, its
 panel says the admin server doesn't provide it.
 
 The Services panel shows connection-string variable names, never their values.
+
+### Azforge implementation requirement
+
+[ADR-0014, track D](../../docs/adr.d/0014-azforge.md#integration) requires
+optional, read-only browsing of the same local repositories that Git clients
+use. This is a development integration, not a published Azforge version or
+a provider compatibility claim.
+
+1. With `azforge` on `PATH`, run `azuniverse up --with azforge --in-memory`.
+   For separate processes, start `azuniverse serve --in-memory`. Set `AZUNIVERSE_ADMIN_URL` in the
+   Azforge process environment to the host's printed loopback admin URL,
+   then run `azforge serve`. Alternatively, use **Discover Local** in Fleet
+   Overview for standalone defaults (Git 10070, admin 10071).
+2. Open `/ui/#azforge` on the host. Select a GitHub owner/repository or
+   Azure Repos organization/project/repository and a branch or tag. Select
+   a commit to inspect **Files** or its first-parent **Diff**. **Refresh**
+   re-reads the selected ref after a push. The visible view checks fleet
+   health every ten seconds and reconnects after re-registration.
+3. Use **Copy clone URL** only for the credential-free loopback Git address.
+   The explorer uses the separate admin endpoint for all reads. Permission
+   labels describe synthetic fixtures, not grants. No login or token is
+   required by the view. Use only synthetic repositories: source and diffs
+   are displayed as plain text, not scanned for secrets.
+
+The host registry replaces announcements by service name. Readiness and
+version use `/readyz` and `/status`; graceful deregistration removes the
+live card. Git execution, authorization, fixture data and provider APIs
+stay in Azforge.
 
 Every mutating request carries the `x-azuniverse-ui` header (`MUTATION_HEADER`)
 and a JSON body. A cross-site form post can't send either without a CORS
@@ -58,8 +88,8 @@ disable the `axum` feature (`default-features = false, features = ["ui"]`) and
 serve the same assets and security invariants directly:
 
 - `asset(path: &str) -> Option<Asset>` and `ASSETS: &[Asset]` expose each
-  embedded `{ path, content_type, body }` for `/ui`, `/ui/`, `/ui/app.js`, and
-  `/ui/app.css`.
+  embedded `{ path, content_type, body }` for `/ui`, `/ui/`, `/ui/app.js`,
+  `/ui/app.css` and the view modules.
 - `SECURITY_HEADERS: &[(&str, &str)]` and `CONTENT_SECURITY_POLICY` supply the
   exact security headers required on every UI and `403` response.
 - `validate_bind(admin_bind, options)` enforces loopback-by-default bind

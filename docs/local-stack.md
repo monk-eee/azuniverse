@@ -104,6 +104,7 @@ them in **one command**, use the [end-to-end order example](../examples/local-st
 - `python3 examples/local-stack/up.py --mode azguard --run-example` adds **Azguard** so Azcipher,
   Azuifer, and Azbus all auto-refresh Azguard's live JWKS URL and enforce RS256 Entra ID tokens and RBAC roles.
 - Append `--with-ui` to either command to also start `azuniverse serve --in-memory --no-identity` and register the running emulators into the [Workbench UI](http://127.0.0.1:10010/ui).
+- Append `--with-azforge` with a local Azforge development build on `PATH` to start disposable Git fixtures (Git `10070`, admin `10071`). Combine with `--with-ui` to use the [Git Explorer](../crates/azuniverse-ui/README.md#azforge-implementation-requirement). This does not change the order flow or configure an upstream provider.
 - Append `--with-azcrate` (with `--azcrate-registry <origin>`, default `http://127.0.0.1:5000`) to include **Azcrate** (`v0.1.2+`, wired to Azguard's live `--jwks-url` in `azguard` mode and registered into the Workbench UI Registry Explorer when combined with `--with-ui`).
 
 The Event Grid emulator is still planned.

@@ -10,7 +10,8 @@ Examples:
   python3 up.py --mode light --run-example
   python3 up.py --mode azguard --run-example
   python3 up.py --mode azguard --with-ui        # adds Workbench UI at http://127.0.0.1:10010/ui
-  python3 up.py --mode azguard --with-ui --with-azcrate  # boots all 5 emulators + Workbench UI
+  python3 up.py --mode azguard --with-ui --with-azcrate  # adds Container Registry
+  python3 up.py --mode light --with-ui --with-azforge    # adds Git Explorer
   python3 up.py --mode azguard                  # stays running until Ctrl-C
 
 Standard library only; works identically on Linux, macOS, and Windows.
@@ -49,6 +50,7 @@ ADMIN_PORTS = {
     "azcipher": 10021,
     "azbus": 10042,
     "azcrate": 10061,
+    "azforge": 10071,
 }
 
 SERVICE_ENDPOINTS: dict[str, list[dict[str, Any]]] = {
@@ -71,6 +73,9 @@ SERVICE_ENDPOINTS: dict[str, list[dict[str, Any]]] = {
     ],
     "azcrate": [
         {"name": "registry", "url": "https://127.0.0.1:10060", "port": 10060},
+    ],
+    "azforge": [
+        {"name": "git", "url": "http://127.0.0.1:10070", "port": 10070},
     ],
 }
 
@@ -151,6 +156,7 @@ def build_commands(
     *,
     with_ui: bool = False,
     with_azcrate: bool = False,
+    with_azforge: bool = False,
     azcrate_registry: str = DEFAULT_AZCRATE_REGISTRY,
     azcrate_allow_insecure_http: bool = False,
 ) -> list[tuple[str, list[str], int]]:
@@ -175,6 +181,14 @@ def build_commands(
                 crate_dir,
                 azcrate_registry,
                 azcrate_allow_insecure_http,
+            )
+        )
+    if with_azforge:
+        suffix.append(
+            (
+                "azforge",
+                [str(binaries["azforge"]), "serve", "--in-memory", "--shutdown-on-stdin-eof"],
+                ADMIN_PORTS["azforge"],
             )
         )
 
@@ -306,6 +320,7 @@ def build_registrations(
     mode: str,
     *,
     with_azcrate: bool = False,
+    with_azforge: bool = False,
     azcrate_allow_insecure_http: bool = False,
 ) -> list[dict[str, Any]]:
     """Builds /discovery/register payloads for every emulator started in `mode`."""
@@ -314,6 +329,8 @@ def build_registrations(
         names = ["azguard", *names]
     if with_azcrate:
         names.append("azcrate")
+    if with_azforge:
+        names.append("azforge")
     registrations: list[dict[str, Any]] = []
     for name in names:
         if name == "azcrate":
@@ -376,10 +393,16 @@ def wait_ready(name: str, port: int, proc: subprocess.Popen[str], timeout_s: flo
 
 
 def stop_all(procs: list[tuple[str, subprocess.Popen[str]]]) -> None:
+    # Match the host's ten-second grace for products that clean up on stdin EOF.
+    grace = 5.0
     for _, proc in reversed(procs):
         if proc.poll() is None:
-            proc.terminate()
-    deadline = time.monotonic() + 5.0
+            if proc.stdin is not None:
+                proc.stdin.close()
+                grace = 10.0
+            else:
+                proc.terminate()
+    deadline = time.monotonic() + grace
     for _, proc in reversed(procs):
         remaining = max(0.0, deadline - time.monotonic())
         if proc.poll() is None:
@@ -404,6 +427,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--with-ui",
         action="store_true",
         help="Also start the optional `azuniverse` host and register the stack for the /ui Workbench.",
+    )
+    parser.add_argument(
+        "--with-azforge",
+        action="store_true",
+        help="Also start a local azforge development build (disposable Git repositories on 10070, admin 10071).",
     )
     parser.add_argument(
         "--with-azcrate",
@@ -454,6 +482,8 @@ def main(argv: list[str] | None = None) -> int:
         needed = ["azguard", *needed]
     if args.with_azcrate:
         needed.append("azcrate")
+    if args.with_azforge:
+        needed.append("azforge")
     if args.with_ui:
         needed = ["azuniverse", *needed]
 
@@ -468,6 +498,7 @@ def main(argv: list[str] | None = None) -> int:
         HERE / "azguard.toml",
         with_ui=args.with_ui,
         with_azcrate=args.with_azcrate,
+        with_azforge=args.with_azforge,
         azcrate_registry=args.azcrate_registry,
         azcrate_allow_insecure_http=args.azcrate_allow_insecure_http,
     )
@@ -488,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
         for name, cmd, admin_port in specs:
             proc = subprocess.Popen(
                 cmd,
+                stdin=subprocess.PIPE if "--shutdown-on-stdin-eof" in cmd else None,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
@@ -501,6 +533,7 @@ def main(argv: list[str] | None = None) -> int:
             for reg in build_registrations(
                 args.mode,
                 with_azcrate=args.with_azcrate,
+                with_azforge=args.with_azforge,
                 azcrate_allow_insecure_http=args.azcrate_allow_insecure_http,
             ):
                 register_service(host_url, reg)

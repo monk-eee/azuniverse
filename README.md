@@ -70,12 +70,12 @@ The optional `azuniverse` host binary embeds a fast, zero-build web workbench
 at `http://127.0.0.1:10010/ui` ([ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md)):
 
 <p align="center">
-  <img src="assets/ui_workbench.png" alt="Azuniverse Workbench UI showing Fleet Overview, live health probes, persistent TestClock bar, Command Palette, and all five product explorers" width="960">
+  <img src="assets/ui_workbench.png" alt="Azuniverse Workbench UI showing Fleet Overview, live health probes, persistent TestClock bar, Command Palette, and product navigation" width="960">
 </p>
 
-- **Zero Node/npm, tiny footprint:** Pure vanilla ES modules + embedded `96×96` PNG logo (`115.1 KiB` total uncompressed payload, tested against a hard `150 KiB` budget).
+- **Zero Node/npm, tiny footprint:** Pure vanilla ES modules and a `60×60` PNG logo for a 30-pixel display slot. The uncompressed asset budget is `150 KiB`.
 - **Control plane in one view:** Fleet health overview with live `/readyz`/`/status` probes and one-line launch commands for stopped emulators, persistent top-bar `TestClock` (`-1h`, `+5m`, `+1h`, `+1d`, Freeze/Resume, Set), `Ctrl/Cmd+K` command palette, dark/light themes, Fault Studio (`RuleSpec` presets + builder), Checkpoints (snapshot/restore), and a merged redacted Unified Trace Stream.
-- **Five built-in protocol explorers:** Browse **Storage** (`azuifer`: blobs/queues/tables), **Key Vault** (`azcipher`: masked click-to-reveal secrets, keys, certs), **Service Bus** (`azbus`: queues, topics, subscriptions, send/peek/DLQ requeue), **Entra ID** (`azguard`: OIDC/JWKS, RS256 token mint, in-memory JWT decoder, key rotation, CAE revocation), and **Container Registry** (`azcrate`: OCI v2 catalog, tags, manifests, layers) through the host's loopback-only `/ui/api/explore/{service}/{*path}` proxy.
+- **Built-in protocol explorers:** Browse **Storage** (`azuifer`: blobs/queues/tables), **Key Vault** (`azcipher`: masked click-to-reveal secrets, keys, certs), **Service Bus** (`azbus`: queues, topics, subscriptions, send/peek/DLQ requeue), **Entra ID** (`azguard`: OIDC/JWKS, RS256 token mint, in-memory JWT decoder, key rotation, CAE revocation), and **Container Registry** (`azcrate`: OCI v2 catalog, tags, manifests, layers) through the host's loopback-only `/ui/api/explore/{service}/{*path}` proxy. With a local Azforge development build, [Git Explorer](crates/azuniverse-ui/README.md#azforge-implementation-requirement) also browses GitHub and Azure Repos snapshots.
 - **Security by construction:** Strict CSP (`default-src 'none'; script-src 'self'; connect-src 'self'`), `textContent`-only DOM rendering, loopback-only target enforcement (SSRF & redirect blocking, `1 MiB` preview cap), `x-azuniverse-ui: 1` mutation header, and zero secret persistence in browser storage.
 
 ## Interoperability

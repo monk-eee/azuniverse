@@ -30,6 +30,7 @@ const SERVICE_TO_VIEW = {
   azbus: "servicebus",
   azguard: "entra",
   azcrate: "registry",
+  azforge: "azforge",
 };
 
 const FAULT_PRESETS = [

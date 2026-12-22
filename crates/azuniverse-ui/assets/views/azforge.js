@@ -1,0 +1,215 @@
+// Read-only Git snapshots. The Git endpoint is for copying, never for fetch.
+import { btn, copyText, el, emptyState, exploreCall, pill, sel, splitView, toolbar, viewHead } from "./api.js";
+
+function repositoryName(repo) {
+  return repo.provider === "github"
+    ? `GitHub · ${repo.owner}/${repo.name}`
+    : `Azure Repos · ${repo.organization}/${repo.project}/${repo.name}`;
+}
+
+function localClone(repo, endpoint) {
+  try {
+    const url = new URL(repo.cloneUrl);
+    if (["http:", "https:"].includes(url.protocol)
+        && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
+        && !url.username && !url.password && !url.search && !url.hash
+        && url.origin === new URL(endpoint).origin) return url.href;
+  } catch {
+    // Missing or malformed registrations never become clipboard actions.
+  }
+  return null;
+}
+
+function picker(label, options, value, change) {
+  const input = sel(options, value);
+  input.setAttribute("aria-label", label);
+  input.addEventListener("change", () => change(input.value));
+  const field = el("label", label, "field");
+  field.append(input);
+  return field;
+}
+
+async function read(path = "", params = {}) {
+  const result = await exploreCall("azforge", `explorer/repos${path}?${new URLSearchParams(params)}`, {
+    endpoint: "admin",
+  });
+  if (!result.json) throw new Error("Expected JSON");
+  return result.json;
+}
+
+export async function renderAzforge(root, ctx) {
+  const body = el("section", undefined, "forge");
+  const health = pill("Connecting");
+  const refresh = btn("Refresh", connect);
+  root.replaceChildren(viewHead("Git Explorer", "Browse local snapshots · Read only", [health, refresh]), body);
+  let repoId, refKey, connectedTo, active = true;
+  const service = () => ctx.fleet?.services.find((s) => s.name === "azforge" && s.ready);
+
+  function offline() {
+    connectedTo = null;
+    health.className = "pill warn";
+    health.textContent = "azforge offline";
+    body.replaceChildren(emptyState("Azforge is offline",
+      "Use azuniverse up --with azforge --in-memory, or start Azforge separately and use Discover Local in Fleet Overview for default ports.",
+      "azforge serve"));
+  }
+
+  // Replacing a parent detaches all outstanding child loads, even on fast ref switches.
+  async function load(panel, render) {
+    const pending = el("p", "Loading…", "muted");
+    pending.setAttribute("role", "status");
+    panel.replaceChildren(pending);
+    try {
+      const nodes = await render();
+      if (pending.isConnected) {
+        panel.replaceChildren(...nodes);
+        if (panel.hasAttribute("tabindex")) panel.focus();
+      }
+    } catch (err) {
+      if (!pending.isConnected) return;
+      await ctx.refreshFleet();
+      if (!pending.isConnected) return;
+      if (!service()) return offline();
+      const error = emptyState("Unable to load snapshot",
+        err.status === 413 ? "Content exceeds the preview limit." : "Content may be unavailable or unsupported.");
+      error.setAttribute("role", "alert");
+      error.append(btn("Retry", () => load(panel, render)));
+      panel.replaceChildren(error);
+    }
+  }
+
+  async function connect() {
+    refresh.disabled = true;
+    await ctx.refreshFleet();
+    refresh.disabled = false;
+    if (!active) return;
+    const svc = service();
+    if (!svc) return offline();
+    connectedTo = svc.admin_url;
+    health.className = "pill ok";
+    health.textContent = "azforge online";
+    await load(body, async () => {
+      const { repos } = await read();
+      if (!repos.length) return [emptyState("No repositories", "Load a local fixture and refresh.")];
+      const detail = el("div");
+      const refs = el("div");
+      function select(id) {
+        if (id !== repoId) refKey = null;
+        repoId = id;
+        const repo = repos.find((r) => r.id === id);
+        const clone = localClone(repo, svc.endpoints.find((ep) => ep.name === "git")?.url);
+        const meta = toolbar(el("strong", repositoryName(repo)));
+        const safe = ["Contents: read", "Contents: write", "Read", "Contribute", "No access"];
+        const permissions = repo.permissions.filter((p) => safe.includes(p));
+        meta.append(el("span", `Permissions · ${permissions.join(", ") || "Not reported"}`, "muted small"));
+        const link = clone
+          ? toolbar(el("code", clone), btn("Copy clone URL", () => copyText(clone, "clone URL"), "btn-secondary btn-sm"))
+          : el("p", "Local clone URL unavailable", "muted");
+        const snapshot = el("div");
+        detail.replaceChildren(meta, link, snapshot);
+        showRefs(repo, refs, snapshot);
+      }
+      select(repos.find((r) => r.id === repoId)?.id ?? repos[0].id);
+      const choices = repos.map((r) => [r.id, repositoryName(r)]);
+      return [toolbar(picker("Repository", choices, repoId, select), refs), detail];
+    });
+  }
+
+  function showRefs(repo, refs, snapshot) {
+    load(refs, async () => {
+      const path = `/${encodeURIComponent(repo.id)}`;
+      const { branches, tags } = await read(`${path}/refs`);
+      if (!snapshot.isConnected) return [];
+      const options = new Map();
+      for (const b of branches) options.set(`Branch · ${b.name}`, b.sha);
+      for (const t of tags) options.set(`Tag · ${t.name}`, t.sha);
+      if (!options.size) return [emptyState("No branches or tags", "Push a commit and refresh.")];
+      function choose(key) {
+        refKey = key;
+        history(snapshot, path, options.get(key));
+      }
+      const preferred = `Branch · ${repo.defaultBranch}`;
+      if (!options.has(refKey)) refKey = options.has(preferred) ? preferred : options.keys().next().value;
+      choose(refKey);
+      return [picker("Branch or tag", [...options.keys()], refKey, choose)];
+    });
+  }
+
+  function history(panel, path, sha) {
+    load(panel, async () => {
+      const { commits } = await read(`${path}/commits`, { sha });
+      if (!commits.length) return [emptyState("No commits", "Choose another branch or tag.")];
+      const { split, left, right } = splitView();
+      left.append(el("h3", "Commit history"));
+      for (const commit of commits) {
+        const row = btn(commit.subject, () => {
+          for (const item of left.querySelectorAll("button")) item.setAttribute("aria-pressed", String(item === row));
+          browse(right, path, commit.sha);
+        }, "forge-row");
+        row.append(el("span", `${commit.sha.slice(0, 8)} · ${commit.author} · ${commit.date}`, "small muted"));
+        row.setAttribute("aria-pressed", String(commit.sha === sha));
+        left.append(row);
+      }
+      browse(right, path, sha);
+      return [split];
+    });
+  }
+
+  function browse(panel, path, sha) {
+    const content = el("div");
+    const diff = btn("Diff", () => preview("diff"));
+    const files = btn("Files", () => tree(""));
+    panel.replaceChildren(toolbar(files, diff, el("code", sha)), content);
+
+    function preview(kind, file) {
+      content.tabIndex = -1;
+      load(content, async () => {
+        const data = await read(`${path}/${kind}`, file ? { sha, path: file } : { sha });
+        const source = el("pre", (file ? data.text : data.diff) || (file ? "Empty file" : "No changes"));
+        if (!file && data.diff && data.diff.length < 64000) {
+          source.replaceChildren();
+          for (const line of data.diff.split("\n")) {
+            const tone = line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : "";
+            source.append(el("span", `${line}\n`, tone));
+          }
+        }
+        source.tabIndex = 0;
+        const title = file ? toolbar(btn("Back", () => tree(parent(file))), el("strong", file)) : el("h3", "Commit diff");
+        return [title, source];
+      });
+    }
+
+    function parent(file) {
+      return file.split("/").slice(0, -1).join("/");
+    }
+
+    function tree(dir) {
+      if (content.isConnected) content.tabIndex = -1;
+      load(content, async () => {
+        const { entries } = await read(`${path}/tree`, { sha, path: dir });
+        const list = toolbar(el("strong", dir || "Repository root"));
+        if (dir) list.prepend(btn("Up", () => tree(parent(dir))));
+        const rows = entries.map((item) => item.kind === "dir"
+          ? btn(`${item.name}/`, () => tree(item.path), "forge-row mono")
+          : btn(item.name, () => preview("file", item.path), "forge-row mono"));
+        if (!rows.length) rows.push(el("p", "Empty directory", "muted"));
+        return [list, ...rows];
+      });
+    }
+    tree("");
+  }
+
+  const timer = setInterval(async () => {
+    if (document.hidden || refresh.disabled) return;
+    await ctx.refreshFleet();
+    if (!active || refresh.disabled) return;
+    if (!service()) {
+      if (connectedTo) offline();
+    } else if (service().admin_url !== connectedTo) await connect();
+  }, 10000);
+  ctx.onLeave(() => {
+    active = false;
+    clearInterval(timer);
+  });
+  await connect();
+}

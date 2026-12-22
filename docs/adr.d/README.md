@@ -32,3 +32,4 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0011: Harden 0.2.0 platform contracts for Azuifer and Azcipher adoption](0011-v020-downstream-adoption-contracts.md) | Accepted |
 | [ADR-0012: Lightweight Modern Azuniverse UI — Full-Family Resource Explorers & Control Plane](0012-modern-lightweight-azuniverse-ui.md) | Accepted |
 | [ADR-0013: Live Authenticated Storage Explorer, Queue Visibility & Universal Host Registration](0013-live-storage-explorer-and-queue-visibility.md) | Accepted |
+| [ADR-0014: Run GitHub and Azure Repos locally with Azforge](0014-azforge.md) | Accepted |

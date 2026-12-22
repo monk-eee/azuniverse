@@ -314,7 +314,7 @@ fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> T
     assert!(!req_text.contains("SUPER-SECRET-SHOULD-NOT-LOG"));
     assert!(!req_text.contains("SHOULD-NEVER-LOG"));
 
-    // 10. /ui/api/fleet returns live health for azcipher + 5-product family catalog.
+    // 10. /ui/api/fleet returns live health for azcipher and the family catalog.
     let (status, _, fleet_body) = send_raw(&host.admin, "GET", "/ui/api/fleet", &[], &[])?;
     assert_eq!(status, 200);
     let fleet: Value = serde_json::from_slice(&fleet_body)?;
@@ -326,7 +326,11 @@ fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> T
     assert_eq!(azcipher["state"], "healthy");
     assert_eq!(azcipher["ready"], true);
     assert_eq!(azcipher["status"]["version"], "0.1.1");
-    assert_eq!(fleet["catalog"].as_array().map(Vec::len), Some(5));
+    let catalog = fleet["catalog"].as_array().ok_or("missing catalog")?;
+    assert_eq!(catalog.len(), 6);
+    assert!(catalog.iter().any(|item| item["service"] == "azforge"
+        && item["launch_command"] == "azforge serve"
+        && item["registered"] == false));
 
     // 11. /ui/api/traces merges and filters product request logs.
     let (status, _, traces_body) = send_raw(
@@ -345,6 +349,85 @@ fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> T
 
     let exit = host.stop()?;
     assert!(exit.success());
+    Ok(())
+}
+
+#[test]
+fn azforge_reconnects_once_and_reads_snapshots_from_admin_not_git() -> TestResult {
+    let host = Host::start(
+        &[
+            "serve",
+            "--in-memory",
+            "--admin-port",
+            "0",
+            "--identity-port",
+            "0",
+            "--shutdown-on-stdin-eof",
+        ],
+        &[],
+    )?;
+    let git = StubServer::start(|_, _, _| (403, "", vec![]))?;
+    let start_admin = || {
+        StubServer::start(|method, path, _| match (method, path) {
+            ("GET", "/readyz") => (200, "", vec![]),
+            ("GET", "/explorer/repos/docs/file?sha=abc&path=a%2Fb") => (
+                200,
+                "Content-Type: application/json\r\n",
+                br#"{"text":"fixture"}"#.to_vec(),
+            ),
+            _ => (404, "", vec![]),
+        })
+    };
+    let announce = |admin: &StubServer| -> TestResult<Value> {
+        let registration = json!({
+            "name": "azforge",
+            "admin_url": admin.base_url,
+            "endpoints": [{"name": "git", "url": git.base_url, "port": git.port}]
+        });
+        common::post(
+            &host.admin,
+            "/discovery/register",
+            &registration.to_string(),
+        )?
+        .json()
+    };
+    let fleet_entry = || -> TestResult<Value> {
+        let fleet = common::get(&host.admin, "/ui/api/fleet")?.json()?;
+        let mut entries = fleet["services"]
+            .as_array()
+            .ok_or("no services")?
+            .iter()
+            .filter(|service| service["name"] == "azforge");
+        let entry = entries.next().ok_or("azforge missing")?;
+        assert!(entries.next().is_none());
+        Ok(entry.clone())
+    };
+
+    let first = start_admin()?;
+    assert_eq!(announce(&first)?["replaced"], false);
+    assert_eq!(fleet_entry()?["state"], "healthy");
+    drop(first);
+    assert_eq!(fleet_entry()?["state"], "unreachable");
+    let second = start_admin()?;
+    assert_eq!(announce(&second)?["replaced"], true);
+    assert_eq!(announce(&second)?["replaced"], true);
+    let live = fleet_entry()?;
+    assert_eq!(live["admin_url"], second.base_url);
+    assert_eq!(live["endpoints"][0]["url"], git.base_url);
+    assert_eq!(live["ready"], true);
+    let file =
+        "/ui/api/explore/azforge/explorer/repos/docs/file?sha=abc&path=a%2Fb&__endpoint=admin";
+    assert_eq!(common::get(&host.admin, file)?.json()?["text"], "fixture");
+    let gone = common::http(
+        &host.admin,
+        "DELETE",
+        "/discovery/register/azforge",
+        &[UI],
+        "",
+    )?;
+    assert_eq!(gone.status, 204);
+    assert_eq!(common::get(&host.admin, file)?.status, 404);
+    assert!(host.stop()?.success());
     Ok(())
 }
 

@@ -20,6 +20,7 @@ pub(crate) const VIEW_KEYVAULT: &str = include_str!("../assets/views/keyvault.js
 pub(crate) const VIEW_SERVICEBUS: &str = include_str!("../assets/views/servicebus.js");
 pub(crate) const VIEW_ENTRA: &str = include_str!("../assets/views/entra.js");
 pub(crate) const VIEW_REGISTRY: &str = include_str!("../assets/views/registry.js");
+pub(crate) const VIEW_AZFORGE: &str = include_str!("../assets/views/azforge.js");
 pub(crate) const LOGO_PNG: &[u8] = include_bytes!("../assets/logo.png");
 
 const HTML: &str = "text/html; charset=utf-8";
@@ -115,6 +116,11 @@ pub const ASSETS: &[Asset] = &[
         path: "/ui/views/registry.js",
         content_type: JAVASCRIPT,
         body: VIEW_REGISTRY,
+    },
+    Asset {
+        path: "/ui/views/azforge.js",
+        content_type: JAVASCRIPT,
+        body: VIEW_AZFORGE,
     },
 ];
 
@@ -221,6 +227,7 @@ mod tests {
             "/ui/views/servicebus.js",
             "/ui/views/entra.js",
             "/ui/views/registry.js",
+            "/ui/views/azforge.js",
         ] {
             let found = asset(path);
             assert!(found.is_some(), "missing {path}");

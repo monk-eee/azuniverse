@@ -64,7 +64,12 @@ managed-identity endpoint is experimental and runs only with
 the `AZUNIVERSE_ADMIN_URL` and `AZUNIVERSE_IDENTITY_URL` environment
 variables. It never downloads binaries.
 
-Azbus registers with the host. Azuifer, Azcipher, Azguard, and Azcrate do not
+Azbus registers with the host. A local Azforge development build also supports
+`azuniverse up --with azforge --in-memory` or `--location <directory>` and
+registers its Git endpoint. Omit `--test-clock` and `--fault-injection`:
+Azforge does not implement those optional modes.
+
+Azuifer, Azcipher, Azguard, and Azcrate do not
 register; launch them independently for the [local stack](../../docs/local-stack.md).
 Launching a product doesn't automatically switch its clients to the host issuer
 or enroll it in clock fan-out.

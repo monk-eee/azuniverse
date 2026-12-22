@@ -5,6 +5,7 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -107,6 +108,49 @@ class LocalStackLauncherTests(unittest.TestCase):
         self.assertEqual(header_val, "1")
         self.assertEqual(body["name"], "azuifer")
         self.assertEqual(body["admin_url"], "http://127.0.0.1:10005")
+
+    def test_disposable_azforge_registers_git_separately_from_admin(self) -> None:
+        args = up.parse_args(["--mode", "light", "--with-ui", "--with-azforge"])
+        bins = {
+            name: Path("bin") / name
+            for name in ("azuniverse", "azuifer", "azcipher", "azbus", "azforge")
+        }
+        specs = up.build_commands(
+            args.mode,
+            bins,
+            Path("state"),
+            Path("azguard.toml"),
+            with_ui=args.with_ui,
+            with_azforge=args.with_azforge,
+        )
+        self.assertEqual(
+            specs[-1],
+            (
+                "azforge",
+                [str(bins["azforge"]), "serve", "--in-memory", "--shutdown-on-stdin-eof"],
+                10071,
+            ),
+        )
+        registrations = up.build_registrations(args.mode, with_azforge=args.with_azforge)
+        self.assertEqual(
+            [reg for reg in registrations if reg["name"] == "azforge"],
+            [
+                {
+                    "name": "azforge",
+                    "admin_url": "http://127.0.0.1:10071",
+                    "endpoints": [{"name": "git", "url": "http://127.0.0.1:10070", "port": 10070}],
+                }
+            ],
+        )
+
+    def test_supervised_product_exits_cleanly_on_stdin_eof(self) -> None:
+        with subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.read()"],
+            stdin=subprocess.PIPE,
+            text=True,
+        ) as child:
+            up.stop_all([("azforge", child)])
+            self.assertEqual(child.returncode, 0)
 
     def test_with_azcrate_light_mode_uses_auth_off_and_https_by_default(self) -> None:
         bins = {n: Path(f"/fake/{n}") for n in ("azuifer", "azcipher", "azbus", "azcrate")}
