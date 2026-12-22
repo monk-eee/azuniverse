@@ -177,9 +177,9 @@ azuniverse ca export --format pem > azuniverse-ca.pem
 ```
 
 `azuniverse up` finds compatible product binaries on `PATH` and supervises
-them. It doesn't download or embed them. Azbus and Azforge support discovery registration;
-Azuifer, Azcipher, Azguard, and Azcrate run independently without host
-registration. The host's local issuer is separate from the Azguard Entra ID
+them. It doesn't download or embed them. Azuifer, Azcipher, Azbus, Azguard,
+Azcrate and Azforge support opt-in discovery through `AZUNIVERSE_ADMIN_URL`
+and shutdown on stdin EOF. The host's local issuer is separate from the Azguard Entra ID
 emulator.
 
 ---

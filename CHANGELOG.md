@@ -5,7 +5,19 @@ a patch release never does.
 
 ## Unreleased
 
-## [0.3.3] - 2026-12-22
+## [0.3.3] - 2026-12-23
+
+**Upgrading from 0.3.2:** Stop the host, replace the `azuniverse` binary and
+restart it with the same options. Existing products need no changes.
+Git Explorer requires [Azforge v0.1.0](https://github.com/monk-eee/azforge/releases/tag/v0.1.0).
+
+Azuniverse now refuses admin requests from other websites. Upgrade if you
+use v0.3.2 or earlier. If a product container registers with a host outside
+the container, allow the exact name it uses, for example
+`azuniverse serve --allow-admin-host host.docker.internal`. Repeat the flag
+for additional names. Omit the port from the flag, but use the host's
+actual admin port in `AZUNIVERSE_ADMIN_URL`, `Host` and `Origin`.
+Loopback needs no extra flag.
 
 Run `azuniverse up --with azforge --in-memory` with Git and `azforge` on your `PATH`.
 In [Git Explorer](http://127.0.0.1:10010/ui/#azforge), type part of a GitHub or Azure Repos path to find a local repository, then browse branches, commits, files and diffs.
@@ -13,9 +25,18 @@ In [Git Explorer](http://127.0.0.1:10010/ui/#azforge), type part of a GitHub or 
 Storage Explorer streams files of any size the service supports.
 Failed uploads leave the original intact in Blob Storage, Data Lake and Azure Files.
 Data Lake replacements keep the file's owner and permissions.
+If the browser is killed during an upload, a `.upload-*` file can remain
+in the destination folder. Delete it once the upload has stopped.
 
 On Linux, products started with `azuniverse up` could use only one CPU core in every release from v0.1.0 through v0.3.2.
 They can now use all the cores available to the host.
+
+Use `--request-capacity` and `--checkpoint-capacity` to change the defaults
+of 1,000 request records and 32 checkpoints. `GET /checkpoints` now returns
+32 names per page by default. Use `offset` and `limit` to read up to `total`.
+
+`azuniverse-ui` deprecates `MAX_ASSET_BUDGET_BYTES`. If your build treats
+warnings as errors, use `ASSETS` and `BINARY_ASSETS` to measure the payload.
 
 ## [0.3.2] - 2026-12-20
 
