@@ -12,6 +12,10 @@ In [Git Explorer](http://127.0.0.1:10010/ui/#azforge), type part of a GitHub or 
 
 Storage Explorer streams files of any size the service supports.
 Failed uploads leave the original intact in Blob Storage, Data Lake and Azure Files.
+Data Lake replacements keep the file's owner and permissions.
+
+On Linux, products started with `azuniverse up` could use only one CPU core in every release from v0.1.0 through v0.3.2.
+They can now use all the cores available to the host.
 
 ## [0.3.2] - 2026-12-20
 
