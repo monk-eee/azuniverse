@@ -68,15 +68,15 @@ an OCI layer without loading it into the page.
 
 ### Storage uploads
 
-Azure Files uploads write a temporary sibling, then rename it over the
-destination. The host watches the browser connection and checks the file's
-identity under a lease before removing an abandoned upload. If the host or
-storage service stops, manual cleanup may still be needed.
+Data Lake and Azure Files write a temporary file in the destination folder
+and rename it only after all writes succeed. Cancel, failure and closing
+the page trigger cleanup. If the browser is killed or power is lost, use
+**Delete** on the leftover `.upload-*` file after checking the upload has stopped.
 
-Data Lake uploads require Azuifer's Blob and DFS endpoints. They commit in
-place to preserve the existing owner, group and ACL. This is specific to
-Azuifer 0.5.3: [Azure's known issues](https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-known-issues#blob-storage-apis)
-rule out block-list overwrites of files created through DFS.
+New Data Lake files inherit the folder's default access rules. Replacements
+keep the file's owner, group, ACL, content type and metadata. Data Lake
+checks the destination ETag at rename. Azure Files supports a check only
+before rename, so avoid simultaneous edits to the same file there.
 
 Blob uploads above 256 MiB stage blocks in parallel and commit the block list
 only when all writes succeed. Azuifer's configured assembled-size limit still

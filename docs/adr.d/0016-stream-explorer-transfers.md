@@ -12,7 +12,7 @@ would still require memory proportional to each transfer.
 
 The same decision caps the embedded UI at 150 KiB. Adding repository
 search, paging and keyboard fixes to the streaming host increased the
-payload from 158,819 to 161,693 bytes. A byte count tells
+payload from 161,047 to 163,921 bytes. A byte count tells
 us what changed, not when someone can start using the page.
 
 ## Decision
@@ -34,15 +34,15 @@ decision without measuring the effect on users.
 ## Startup evidence
 
 Seven alternating pairs per profile compared local Windows debug builds
-against `16d90d7` in Chromium 151.0.7922.34. Each navigation used a new
+against `2f1f8c5` in Chromium 158.0.8127.18. Each navigation used a new
 context with caching off. Time ends at the frame after the Fleet cards and
 enabled Refresh control appear. The test also opens Trace Stream by keyboard.
 
 | Profile | Previous median (range), ms | With picker median (range), ms | System CPU |
 | --- | ---: | ---: | ---: |
-| Loopback | 678 (361–985) | 651 (400–1,412) | 99% |
-| Loopback, 4× CPU slowdown | 4,434 (2,937–9,732) | 4,061 (2,161–7,920) | 95% |
-| Simulated 1 Mbit/s down, 0.5 up, 150 ms latency | 2,808 (2,554–3,232) | 2,709 (2,518–3,404) | 98% |
+| Loopback | 1,031 (734–3,160) | 887 (564–1,795) | 100% |
+| Loopback, 4× CPU slowdown | 5,355 (3,463–7,734) | 5,244 (4,456–8,141) | 97% |
+| Simulated 1 Mbit/s down, 0.5 up, 150 ms latency | 2,598 (2,398–3,228) | 2,643 (2,535–4,000) | 98% |
 
 These are diagnostics from a busy machine, not evidence of a speedup or
 of zero cost. The ranges overlap in all three profiles.
