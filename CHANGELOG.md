@@ -5,6 +5,14 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.3.3] - 2026-12-22
+
+Git Explorer lets you browse the GitHub and Azure Repos sample repositories that Azforge runs on your machine.
+
+Put Git and `azforge` on your `PATH`, then run `azuniverse up --with azforge --in-memory`.
+Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge), pick a branch or tag and select a commit to see what changed.
+The explorer shows up to 50 recent commits. It's read-only, so push changes with Git and click **Refresh** to see them.
+
 ## [0.3.2] - 2026-12-20
 
 - **4-tab Entra ID Workbench & full Data Lake (DFS) + Azure Files Storage Explorer (`#78`):**
