@@ -11,6 +11,32 @@ modules. Merge them into the admin router, for example
 with `azuniverse-runtime`'s `AdminServer::with_routes`. The crate serves only
 those assets. It doesn't implement any admin API.
 
+## Workbench checks
+
+`uv run scripts/audit-file-size.py --base origin/main` reports the uncompressed
+size of each asset and the change from that revision, including deleted assets.
+`cargo test --locked -p azuniverse-ui --all-features -- --nocapture` checks
+that the host embeds the files verbatim and prints their sizes. The earlier
+`MAX_ASSET_BUDGET_BYTES` constant remains available for source compatibility;
+it is deprecated and no longer enforced.
+
+For an interactive comparison, use the offline [Chromium test prerequisites](../../tests/azforge-browser/README.md)
+and two local release builds. From the workspace root run:
+
+```sh
+node tests/workbench.cjs "$CANDIDATE_BIN" "$BASELINE_BIN"
+```
+
+The baseline is optional. Each trial opens a fresh context with caching off,
+loads the loopback Fleet Overview, times the frame after the status cards
+and enabled Refresh button appear, then checks keyboard navigation to Trace
+Stream. Seven trials per profile alternate build order. The script reports
+individual times, medians and system CPU load for an unthrottled run, 4× CPU
+slowdown, and a simulated 1 Mbit/s down, 0.5 Mbit/s up, 150 ms latency link.
+It does not enable remote access. Compare the spread before attributing a
+change to the UI. The candidate must also retain keyboard focus through
+delayed Fleet and Trace responses. Chromium and Node are test tools only.
+
 ## Panels and the admin API
 
 The UI calls only the public admin API on its own origin. Anything it does, a

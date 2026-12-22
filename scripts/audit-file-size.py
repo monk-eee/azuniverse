@@ -68,6 +68,30 @@ def baseline_counts(root: Path, base: str, paths: list[Path]) -> dict[str, int]:
     return counts
 
 
+def ui_sizes(root: Path, base: str | None) -> list[str]:
+    folder = "crates/azuniverse-ui/assets"
+    current = {
+        path.relative_to(root).as_posix(): path.stat().st_size
+        for path in (root / folder).rglob("*") if path.is_file()
+    }
+    previous = {}
+    if base:
+        for entry in git(root, "ls-tree", "-rlz", base, "--", folder).split(b"\0"):
+            if entry:
+                info, name = entry.split(b"\t", 1)
+                previous[name.decode()] = int(info.split()[-1])
+    notes = []
+    for path in sorted(current.keys() | previous.keys()):
+        size = current.get(path, 0)
+        delta = f" ({size - previous.get(path, 0):+d})" if base else ""
+        notes.append(f"UI: {path}: {size} bytes{delta}")
+    if notes:
+        total = sum(current.values())
+        delta = f" ({total - sum(previous.values()):+d})" if base else ""
+        notes.append(f"UI: total uncompressed: {total} bytes{delta}")
+    return notes
+
+
 def audit(root: Path, base: str | None = None) -> tuple[list[str], list[str]]:
     root = root.resolve()
     if not root.is_dir():
@@ -78,7 +102,7 @@ def audit(root: Path, base: str | None = None) -> tuple[list[str], list[str]]:
         if (count := len(path.read_bytes().splitlines())) >= WATCH_LINES
     }
     baseline = baseline_counts(root, base, list(large)) if base else None
-    notes: list[str] = []
+    notes = ui_sizes(root, base)
     errors: list[str] = []
     for path, count in large.items():
         label = path.relative_to(root).as_posix()

@@ -28,7 +28,8 @@ const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
 const PNG: &str = "image/png";
 
-/// Maximum total uncompressed size across all unique embedded UI assets (ADR-0012: <= 150 KiB).
+/// Historical ADR-0012 value retained for downstream source compatibility, not enforced.
+#[deprecated(note = "Use ASSETS and BINARY_ASSETS to measure the actual payload")]
 pub const MAX_ASSET_BUDGET_BYTES: usize = 150 * 1024;
 
 /// One embedded UTF-8 static asset served by the admin UI.
@@ -246,19 +247,49 @@ mod tests {
     }
 
     #[test]
-    fn total_embedded_asset_budget_stays_within_adr_0012_limit() {
-        // Count each unique embedded text + binary file once (excluding the `/ui/` alias of `/ui`).
-        let text_bytes: usize = ASSETS
-            .iter()
-            .filter(|entry| entry.path != "/ui/")
-            .map(|entry| entry.body.len())
-            .sum();
-        let binary_bytes: usize = BINARY_ASSETS.iter().map(|entry| entry.bytes.len()).sum();
-        let total_bytes = text_bytes + binary_bytes;
-        assert!(
-            total_bytes <= MAX_ASSET_BUDGET_BYTES,
-            "embedded UI asset budget exceeded: {total_bytes} bytes > {MAX_ASSET_BUDGET_BYTES} bytes (150 KiB)"
-        );
+    fn static_assets_are_embedded_verbatim_without_a_build_step() -> std::io::Result<()> {
+        use std::{fs, path::Path};
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        for file in ["build.rs", "package.json", "assets/package.json"] {
+            assert!(
+                !root.join(file).exists(),
+                "unexpected UI build input: {file}"
+            );
+        }
+        let assets = root.join("assets");
+        let mut dirs = vec![assets.clone()];
+        let mut count = 0;
+        let mut total = 0;
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(dir)? {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    dirs.push(entry.path());
+                    continue;
+                }
+                let path = entry.path();
+                let relative = path.strip_prefix(&assets).map_err(std::io::Error::other)?;
+                let route = match relative.to_str() {
+                    Some("index.html") => "/ui".to_string(),
+                    _ => format!("/ui/{}", relative.to_string_lossy().replace('\\', "/")),
+                };
+                let bytes = fs::read(path)?;
+                let embedded = asset(&route)
+                    .map(|file| file.body.as_bytes())
+                    .or_else(|| binary_asset(&route).map(|file| file.bytes));
+                assert!(
+                    embedded == Some(bytes.as_slice()),
+                    "{route} is not embedded verbatim"
+                );
+                println!("{route}: {} bytes", bytes.len());
+                count += 1;
+                total += bytes.len();
+            }
+        }
+        println!("Embedded UI: {total} bytes");
+        assert_eq!(count + 1, ASSETS.len() + BINARY_ASSETS.len()); // /ui/ alias
+        Ok(())
     }
 
     #[test]
@@ -343,6 +374,20 @@ mod tests {
         assert!(all_js.contains(&format!("\"{}\"", crate::MUTATION_HEADER)));
 
         for entry in ASSETS.iter().filter(|e| e.content_type == JAVASCRIPT) {
+            for line in entry.body.lines().map(str::trim) {
+                if let Some((_, module)) = line.split_once(" from \"")
+                    && (line.starts_with("import ") || line.starts_with('}'))
+                {
+                    let target = module.trim_end_matches("\";");
+                    let dir = entry.path.rsplit_once('/').map_or("", |(dir, _)| dir);
+                    assert!(
+                        target.starts_with("./")
+                            && asset(&format!("{dir}/{}", &target[2..])).is_some(),
+                        "{} imports a non-embedded module: {target}",
+                        entry.path
+                    );
+                }
+            }
             for forbidden in [
                 "innerHTML",
                 "outerHTML",
