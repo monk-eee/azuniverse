@@ -84,7 +84,7 @@ export async function renderAzforge(root, ctx) {
   let pinnedCommit;
   const service = () => ctx.fleet?.services.find((s) => s.name === "azforge" && s.ready);
 
-  function more(label, first, path, params, append) {
+  function more(label, first, path, params, append, restart = connect) {
     let cursor = first.nextCursor;
     const button = btn(`Load more ${label}`, async () => {
       button.disabled = true;
@@ -97,7 +97,7 @@ export async function renderAzforge(root, ctx) {
         button.hidden = !cursor;
       } catch (err) {
         if (!button.isConnected) return;
-        if (err.status === 409) return connect();
+        if (err.status === 409) return restart();
         button.textContent = `Couldn't load ${label}. Retry`;
       } finally {
         button.disabled = false;
@@ -246,7 +246,7 @@ export async function renderAzforge(root, ctx) {
     await showPage(pages);
   }
 
-  function showRefs(repo, refs, snapshot) {
+  function showRefs(repo, refs, snapshot, currentTip) {
     load(refs, async () => {
       const path = `/${encodeURIComponent(repo.id)}`;
       const first = await read(`${path}/refs`);
@@ -279,19 +279,28 @@ export async function renderAzforge(root, ctx) {
           break;
         }
       }
-      if (!options.size) return [emptyState("No branches or tags", "Push a commit and refresh.")];
+      if (!options.size) {
+        snapshot.replaceChildren();
+        return [emptyState("No branches or tags", "Push a commit and refresh.")];
+      }
       const fullRef = el("div", undefined, "small muted");
       function choose(key) {
-        if (key !== refKey) pinnedCommit = null;
+        if (key !== refKey) {
+          pinnedCommit = null;
+          currentTip = null;
+        }
         refKey = key;
         // Native selects clip long names, especially on narrow screens.
         fullRef.hidden = key.length <= 30;
         fullRef.textContent = key;
-        history(snapshot, path, options.get(key));
+        const tip = options.get(key);
+        if (tip !== currentTip) history(snapshot, path, tip);
+        currentTip = tip;
       }
       choose(wanted ?? options.keys().next().value);
       field.lastChild.value = refKey;
-      return [field, fullRef, more("branches and tags", first, `${path}/refs`, {}, add)];
+      return [field, fullRef, more("branches and tags", first, `${path}/refs`, {}, add,
+        () => showRefs(repo, refs, snapshot, currentTip))];
     });
   }
 

@@ -10,9 +10,9 @@ previews to 1 MiB. Enforcing that limit in the proxy also rejects a
 download that the browser could write straight to disk. Raising the limit
 would still require memory proportional to each transfer.
 
-The same decision caps the embedded UI at 150 KiB. The previous host
-had six bytes left. Adding repository search, paging and keyboard fixes
-increased the payload from 153,594 to 156,845 bytes. A byte count tells
+The same decision caps the embedded UI at 150 KiB. Adding repository
+search, paging and keyboard fixes to the streaming host increased the
+payload from 158,819 to 161,693 bytes. A byte count tells
 us what changed, not when someone can start using the page.
 
 ## Decision
@@ -33,19 +33,19 @@ decision without measuring the effect on users.
 
 ## Startup evidence
 
-Seven alternating pairs per profile compared local Windows release builds
-against `8e2ed90` in Chromium 153.0.8010.12. Each navigation used a new
+Seven alternating pairs per profile compared local Windows debug builds
+against `16d90d7` in Chromium 151.0.7922.34. Each navigation used a new
 context with caching off. Time ends at the frame after the Fleet cards and
 enabled Refresh control appear. The test also opens Trace Stream by keyboard.
 
 | Profile | Previous median (range), ms | With picker median (range), ms | System CPU |
 | --- | ---: | ---: | ---: |
-| Loopback | 585 (160–1,792) | 412 (261–870) | 95% |
-| Loopback, 4× CPU slowdown | 3,029 (1,296–4,713) | 2,685 (1,372–3,891) | 83% |
-| Simulated 1 Mbit/s down, 0.5 up, 150 ms latency | 2,339 (2,231–2,626) | 2,384 (2,265–2,485) | 79% |
+| Loopback | 678 (361–985) | 651 (400–1,412) | 99% |
+| Loopback, 4× CPU slowdown | 4,434 (2,937–9,732) | 4,061 (2,161–7,920) | 95% |
+| Simulated 1 Mbit/s down, 0.5 up, 150 ms latency | 2,808 (2,554–3,232) | 2,709 (2,518–3,404) | 98% |
 
 These are diagnostics from a busy machine, not evidence of a speedup or
-of zero cost. The slow-link median rose 45 ms, within the observed spread.
+of zero cost. The ranges overlap in all three profiles.
 The old limit would have rejected the change in every profile. Review
 [startup and asset reports](../../crates/azuniverse-ui/README.md#workbench-checks)
 for UI changes. Investigate a repeatable slowdown against the same baseline
