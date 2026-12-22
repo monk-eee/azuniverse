@@ -41,7 +41,8 @@ optional, read-only browsing of the same local repositories that Git clients
 use. This is a development integration, not a published Azforge version or
 a provider compatibility claim.
 
-1. Start `azuniverse serve --in-memory`. Set `AZUNIVERSE_ADMIN_URL` in the
+1. With `azforge` on `PATH`, run `azuniverse up --with azforge --in-memory`.
+   For separate processes, start `azuniverse serve --in-memory`. Set `AZUNIVERSE_ADMIN_URL` in the
    Azforge process environment to the host's printed loopback admin URL,
    then run `azforge serve`. Alternatively, use **Discover Local** in Fleet
    Overview for standalone defaults (Git 10070, admin 10071).

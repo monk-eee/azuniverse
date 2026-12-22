@@ -50,7 +50,7 @@ export async function renderAzforge(root, ctx) {
     health.className = "pill warn";
     health.textContent = "azforge offline";
     body.replaceChildren(emptyState("Azforge is offline",
-      "Start Azforge with host registration enabled, or use Discover Local in Fleet Overview for default ports.",
+      "Use azuniverse up --with azforge --in-memory, or start Azforge separately and use Discover Local in Fleet Overview for default ports.",
       "azforge serve"));
   }
 
