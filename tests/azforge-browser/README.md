@@ -14,6 +14,24 @@ From this directory, pass absolute paths as environment variables:
 node proof.cjs "$AZUNIVERSE_BIN" "$AZFORGE_BIN" "$PROOF_PY" "$EVIDENCE_DIR"
 ```
 
+For a release rehearsal, use the extracted executables directly. This scenario
+needs only Node, Playwright, Chromium and Git (Git for Windows 2.48.1 or newer).
+It takes three arguments, with no client source file:
+
+```sh
+AZFORGE_COMBINED_PROOF=http node proof.cjs "$AZUNIVERSE_BIN" "$AZFORGE_BIN" "$EVIDENCE_DIR"
+AZFORGE_COMBINED_PROOF=https node proof.cjs "$AZUNIVERSE_BIN" "$AZFORGE_BIN" "$EVIDENCE_DIR"
+```
+
+Each run creates a fresh TOML catalog with a GitHub bare import and an Azure
+folder import. It clones the URLs copied from the explorer, pushes `main`
+and `preview`, refreshes, restarts Azforge with the same data and checks
+both new clones and the explorer with the original grants. At 320 pixels
+it navigates branches, files, diffs and exactly 100 commits by keyboard.
+HTTPS requires `--tls-generate` and `--tls-export`; the exported CA is
+trusted only by this run's REST and Git clients. Admin stays on loopback HTTP.
+Neither run needs an installed SDK, global trust changes or a source build.
+
 Optional: `NODE_PATH` points to the directory containing `playwright-core`,
 `BROWSER_EXE` selects an installed Chromium instead of Playwright's default,
 and `UV_EXE` selects uv instead of searching `PATH`. Keep `EVIDENCE_DIR`
