@@ -40,6 +40,15 @@ proof creates a 102-repository fixture, searches across page boundaries,
 switches between provider groups by keyboard, checks the back page and
 empty results, and captures the picker at 320 pixels.
 
-Success exits zero and leaves `browser-<timestamp>/results.json` plus PNGs.
+Set `AZFORGE_IMPORT_PROOF=1` instead to use an empty repository and a
+synthetic bare import. Use an Azforge build with `bare` imports and the
+explorer's `lossy` marker. The proof creates Git objects without a checkout
+so it can exercise a symlink, submodule, Latin-1 and literal U+FFFD names,
+HTML in names and long paths even on Windows. It pages through branches,
+commits, a 450-file directory and its diff, checks a rename and first-parent
+merge diff, and previews binary and unterminated text files by keyboard.
+
+Success exits zero and leaves PNGs under `browser-<timestamp>/`. The default
+scenario also writes `results.json`.
 Failures report the stage and exit nonzero. Normal cleanup stops the processes
 and removes the disposable repositories and browser profile.

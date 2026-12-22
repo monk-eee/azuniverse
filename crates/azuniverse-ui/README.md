@@ -108,7 +108,11 @@ a provider compatibility claim.
    Refs beyond the first page require Azforge's `branch` and `tag` selectors.
    The visible view checks fleet
    health every ten seconds and reconnects after re-registration.
-3. Use **Copy clone URL** only for the credential-free loopback Git address.
+3. A **Symlink** shows the stored target as text. A **Submodule** shows
+   its recorded commit without fetching anything. Names Azforge marks
+   `lossy` contain invalid UTF-8. Use Git to open those paths: the displayed
+   name could identify a different file.
+4. Use **Copy clone URL** only for the credential-free loopback Git address.
    The explorer uses the separate admin endpoint for all reads. Permission
    labels describe synthetic fixtures, not grants. No login or token is
    required by the view. Use only synthetic repositories: source and diffs
