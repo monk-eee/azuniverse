@@ -22,6 +22,11 @@ For product authors: `Admin` applies the new `AdminAccess` policy by default.
 Flatten `AdminAccessArgs` into `serve` and pass the result to
 `Admin::with_access`. Servers that don't use `axum` call `AdminAccess::check`.
 
+- Package the host and explorer as a non-root Linux image for amd64 and
+  arm64. The optional `--workbench-listen` socket keeps registration and
+  environment export on private loopback. [Run the Workbench beside product
+  containers](docs/workbench-container.md); publish only on `127.0.0.1`.
+
 ## [0.3.2] - 2026-12-20
 
 - **4-tab Entra ID Workbench & full Data Lake (DFS) + Azure Files Storage Explorer (`#78`):**

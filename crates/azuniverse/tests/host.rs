@@ -9,6 +9,7 @@ use serde_json::Value;
 #[test]
 fn health_status_ui_and_discovery_are_served_until_stdin_closes() -> TestResult {
     let host = Host::start(SERVE, &[])?;
+    assert!(host.workbench.is_none());
     let health = get(&host.admin, "/healthz")?;
     assert_eq!((health.status, health.body.as_str()), (200, "ok\n"));
     assert_eq!(get(&host.admin, "/readyz")?.status, 200);
@@ -170,6 +171,81 @@ fn explorer_refuses_host_listeners_even_under_discovery_aliases() -> TestResult 
         assert_eq!(post(&host.admin, &path, "{}")?.status, 403, "{path}");
     }
     assert_eq!(get(&host.admin, "/readyz")?.status, 200);
+    Ok(())
+}
+
+#[test]
+fn only_the_browser_listener_accepts_a_remapped_loopback_port() -> TestResult {
+    let mut args = SERVE.to_vec();
+    args.extend([
+        "--no-identity",
+        "--workbench-listen",
+        "127.0.0.1:0",
+        "--allow-admin-host",
+        "host.containers.internal",
+    ]);
+    let host = Host::start(&args, &[])?;
+    let ui = host.workbench.as_deref().ok_or("missing Workbench URL")?;
+    let remapped = [("Host", "localhost:1"), ("Origin", "http://localhost:1")];
+    let port = host.admin.rsplit_once(':').ok_or("missing port")?.1;
+    let alias = format!("host.containers.internal:{port}");
+    for (base, expected, extra) in [(ui, 200, 403), (&host.admin, 403, 200)] {
+        assert_eq!(
+            raw_http(base, "GET", "/status", &remapped, "")?.status,
+            expected
+        );
+        assert_eq!(
+            raw_http(base, "GET", "/status", &[("Host", &alias)], "")?.status,
+            extra
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn workbench_only_exposes_browser_routes_and_cannot_proxy_back_to_admin() -> TestResult {
+    let mut args = SERVE.to_vec();
+    args.extend(["--no-identity", "--workbench-listen", "127.0.0.1:0"]);
+    let host = Host::start(&args, &[])?;
+    let ui = host.workbench.as_deref().ok_or("missing Workbench URL")?;
+    assert!(host.identity.is_none());
+    assert!(get(ui, "/ui/")?.headers.contains("content-security-policy"));
+    assert_eq!(get(ui, "/status")?.json()?["ready"], true);
+    assert_eq!(get(ui, "/readyz")?.status, 404);
+    for path in ["/env", "/discovery/register"] {
+        assert_eq!(post(ui, path, "{}")?.status, 404);
+    }
+    for path in ["/ui/", "/status", "/ui/api/fleet"] {
+        assert_eq!(
+            http(ui, "GET", path, &[("Origin", "http://other.invalid")], "")?.status,
+            403
+        );
+    }
+    assert_eq!(http(ui, "POST", "/checkpoints", &[], "{}")?.status, 403);
+    assert_eq!(
+        http(ui, "GET", "/status", &[("Origin", ui)], "")?.status,
+        200
+    );
+    let registration = serde_json::json!({
+        "name":"sample", "admin_url":host.admin,
+        "endpoints":[{"name":"external","url":"http://example.invalid:81","port":81}]
+    });
+    assert_eq!(
+        post(
+            &host.admin,
+            "/discovery/register",
+            &registration.to_string()
+        )?
+        .status,
+        200
+    );
+    assert!(get(ui, "/discovery/services")?.body.contains("sample"));
+    assert_eq!(get(ui, "/ui/api/explore/sample")?.status, 403);
+    for name in ["azuniverse", "sample"] {
+        let path = format!("/ui/api/explore/{name}/readyz?__endpoint=admin");
+        assert_eq!(get(ui, &path)?.status, 403);
+    }
+    assert!(host.stop()?.success());
     Ok(())
 }
 

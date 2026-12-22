@@ -37,6 +37,8 @@ azuniverse --location ./data ca export --format pem --output ./azuniverse-ca.pem
 ```
 
 To boot the whole `az*` stack (Storage + Key Vault + Service Bus + Entra ID + Container Registry + Workbench UI) in one command, see the [local stack guide](docs/local-stack.md).
+For separate product containers see [Workbench in a container](docs/workbench-container.md).
+Publish the browser port **only on `127.0.0.1`**.
 
 ## Status
 

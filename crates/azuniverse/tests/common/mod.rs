@@ -21,6 +21,7 @@ pub struct Host {
     pub child: Child,
     pub stdin: Option<ChildStdin>,
     pub admin: String,
+    pub workbench: Option<String>,
     pub identity: Option<String>,
 }
 
@@ -36,13 +37,15 @@ impl Host {
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().ok_or("no stdout")?;
         let mut lines = BufReader::new(stdout).lines();
-        let (mut admin, mut identity) = (None, None);
+        let (mut admin, mut identity, mut workbench) = (None, None, None);
         loop {
             let line = lines.next().ok_or("host exited before it was ready")??;
             if let Some(url) = line.strip_prefix("admin: ") {
                 admin = Some(url.to_owned());
             } else if let Some(url) = line.strip_prefix("identity: ") {
                 identity = Some(url.to_owned());
+            } else if let Some(url) = line.strip_prefix("workbench: ") {
+                workbench = Some(url.to_owned());
             } else if line == "ready" {
                 break;
             }
@@ -53,6 +56,7 @@ impl Host {
             child,
             stdin,
             admin: admin.ok_or("no admin URL")?,
+            workbench,
             identity,
         })
     }

@@ -63,6 +63,7 @@ pub struct HostState {
 
 /// The running shared services.
 pub struct Running {
+    pub workbench: Option<SocketAddr>,
     pub admin_url: String,
     pub identity_url: Option<String>,
     pub location: Option<std::path::PathBuf>,
@@ -106,6 +107,13 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
         ));
     }
     let ui_routes = ui_routes(config.admin_addr, args)?;
+    if args.workbench_listen.is_some()
+        && (ui_routes.is_none() || !config.admin_addr.ip().is_loopback())
+    {
+        return Err(ohno::app_err!(
+            "--workbench-listen requires the UI and loopback admin"
+        ));
+    }
     let identity_addr = SocketAddr::new(config.bind, args.identity_port);
     if !args.no_identity && !config.bind.is_loopback() {
         return Err(ohno::app_err!(
@@ -136,6 +144,21 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
     let admin_addr = admin_listener.local_addr()?;
     let admin_url = format!("http://{admin_addr}");
     let mut listener_ports = vec![admin_addr.port()];
+    let workbench = match args.workbench_listen {
+        Some(addr) => Some(
+            TcpListener::bind(addr)
+                .await
+                .into_app_err_with(|| format!("could not bind the Workbench listener {addr}"))?,
+        ),
+        None => None,
+    };
+    let workbench_addr = workbench
+        .as_ref()
+        .map(TcpListener::local_addr)
+        .transpose()?;
+    if let Some(addr) = workbench_addr {
+        listener_ports.push(addr.port());
+    }
     let identity_listener = match key {
         Some(_) => Some(
             TcpListener::bind(identity_addr)
@@ -216,6 +239,14 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
     let health = HealthRegistry::new();
     let readiness = Readiness::new();
     let mut servers = Vec::new();
+    let mut launch = |name, listener, app| {
+        let stop = shutdown.clone();
+        servers.push(exec::spawn(async move {
+            serve_arty(listener, app, stop).await;
+            Ok(())
+        }));
+        health.register_bound(name);
+    };
 
     if let (Some(listener), Some(key), Some(url)) = (identity_listener, key, &identity_url) {
         let issuer = Arc::new(LocalIssuer::new(
@@ -233,12 +264,7 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
             Arc::clone(&state),
             observe::identity,
         ));
-        let stop = shutdown.clone();
-        servers.push(exec::spawn(async move {
-            serve_arty(listener, app, stop).await;
-            Ok(())
-        }));
-        health.register_bound("identity");
+        launch("identity", listener, app);
     }
 
     let mut admin = Admin::new(PRODUCT, env!("CARGO_PKG_VERSION"))
@@ -254,19 +280,24 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
     if let Some(ui) = ui_routes {
         admin = admin.with_routes(ui);
     }
-    let access = AdminAccess::new()
-        .allow_hosts(args.access.allow_admin_host.clone())
-        .require_port(admin_addr.port());
-    let router = admin.with_access(access).into_router(&admin_url);
-    let stop = shutdown.clone();
-    servers.push(exec::spawn(async move {
-        serve_arty(admin_listener, router, stop).await;
-        Ok(())
-    }));
-    health.register_bound("admin");
+    let access = AdminAccess::new().allow_hosts(args.access.allow_admin_host.clone());
+    let native = access.clone().require_port(admin_addr.port());
+    let router = if let Some(listener) = workbench {
+        // Only the browser port is remapped, and it never trusts extra admin names.
+        let router = admin.with_access(access).into_router(&admin_url);
+        let browser = router
+            .clone()
+            .layer(axum::middleware::from_fn(crate::workbench::guard));
+        launch("workbench", listener, AdminAccess::new().protect(browser));
+        native.protect(router)
+    } else {
+        admin.with_access(native).into_router(&admin_url)
+    };
+    launch("admin", admin_listener, router);
     readiness.set_ready(true);
 
     Ok(Running {
+        workbench: workbench_addr,
         admin_url,
         identity_url,
         location: config.location.clone(),
