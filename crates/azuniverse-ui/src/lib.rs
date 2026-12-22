@@ -25,6 +25,7 @@ use std::{error::Error, fmt, net::SocketAddr};
 use axum::Router;
 
 #[cfg(feature = "ui")]
+#[allow(deprecated)] // Keep the historical constant importable for existing consumers.
 pub use assets::{
     ASSETS, Asset, BINARY_ASSETS, BinaryAsset, MAX_ASSET_BUDGET_BYTES, asset, binary_asset,
 };

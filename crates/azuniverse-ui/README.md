@@ -11,6 +11,32 @@ modules. Merge them into the admin router, for example
 with `azuniverse-runtime`'s `AdminServer::with_routes`. The crate serves only
 those assets. It doesn't implement any admin API.
 
+## Workbench checks
+
+`uv run scripts/audit-file-size.py --base origin/main` reports the uncompressed
+size of each asset and the change from that revision, including deleted assets.
+`cargo test --locked -p azuniverse-ui --all-features -- --nocapture` checks
+that the host embeds the files verbatim and prints their sizes. The earlier
+`MAX_ASSET_BUDGET_BYTES` constant remains available for source compatibility;
+it is deprecated and no longer enforced.
+
+For an interactive comparison, use the offline [Chromium test prerequisites](../../tests/azforge-browser/README.md)
+and two local release builds. From the workspace root run:
+
+```sh
+node tests/workbench.cjs "$CANDIDATE_BIN" "$BASELINE_BIN"
+```
+
+The baseline is optional. Each trial opens a fresh context with caching off,
+loads the loopback Fleet Overview, times the frame after the status cards
+and enabled Refresh button appear, then checks keyboard navigation to Trace
+Stream. Seven trials per profile alternate build order. The script reports
+individual times, medians and system CPU load for an unthrottled run, 4× CPU
+slowdown, and a simulated 1 Mbit/s down, 0.5 Mbit/s up, 150 ms latency link.
+It does not enable remote access. Compare the spread before attributing a
+change to the UI. The candidate must also retain keyboard focus through
+delayed Fleet and Trace responses. Chromium and Node are test tools only.
+
 ## Panels and the admin API
 
 The UI calls only the public admin API on its own origin. Anything it does, a
@@ -40,6 +66,17 @@ branch list changes between pages, it refreshes the list. Storage shows
 the first 16 KiB of a file. Choose **Download** to save the whole file or
 an OCI layer without loading it into the page.
 
+### Storage uploads
+
+Data Lake and Azure Files uploads write a temporary sibling, then rename it
+over the destination. A failed write attempts to remove the sibling. Closing
+the page or stopping the host can leave `.upload-…` files for manual cleanup.
+Blob uploads above 256 MiB stage blocks in parallel and commit the block list
+only when all writes succeed. Azuifer's configured assembled-size limit still
+applies. To exercise all three endpoints with synthetic data, use the Chromium
+prerequisites above and run `node tests/storage.cjs "$HOST_BIN" "$AZUIFER_BIN"`
+with Azuifer 0.5.3. The test starts both services in memory on loopback.
+
 ### Azforge implementation requirement
 
 [ADR-0014, track D](../../docs/adr.d/0014-azforge.md#integration) requires
@@ -55,7 +92,9 @@ a provider compatibility claim.
 2. Open `/ui/#azforge` on the host. Select a GitHub owner/repository or
    Azure Repos organization/project/repository and a branch or tag. Select
    a commit to inspect **Files** or its first-parent **Diff**. **Refresh**
-   re-reads the selected ref after a push. The visible view checks fleet
+   re-reads the selected ref after a push and keeps an older selected commit.
+   Refs beyond the first page require Azforge's `branch` and `tag` selectors.
+   The visible view checks fleet
    health every ten seconds and reconnects after re-registration.
 3. Use **Copy clone URL** only for the credential-free loopback Git address.
    The explorer uses the separate admin endpoint for all reads. Permission

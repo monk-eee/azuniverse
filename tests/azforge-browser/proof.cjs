@@ -194,9 +194,22 @@ print(git("rev-parse", "HEAD^").decode().strip())
       stage = `${provider} refresh`;
       await button("Refresh").press("Enter");
       await panel.getByText(commit, { exact: true }).waitFor();
+      await button("README.md").waitFor();
+      // Complete the tree load between focusing Diff and pressing Enter.
+      const tree = Promise.withResolvers();
+      await page.route(url => url.origin === host.admin && url.pathname.endsWith("/tree"),
+        route => tree.resolve(route), { times: 1 });
       await panel.getByRole("button", { name: new RegExp(commit.slice(0, 8)) }).press("Enter");
+      stage = `${provider} diff keyboard focus`;
+      const diff = button("Diff");
+      await diff.focus();
+      const route = await Promise.race([tree.promise, delay(20000, null, { ref: false })]);
+      check(route);
+      await route.continue();
+      await button("README.md").waitFor();
+      check(await diff.evaluate(node => node === document.activeElement));
       stage = `${provider} diff`;
-      await button("Diff").press("Enter");
+      await page.keyboard.press("Enter");
       const lines = (await visibleSource()).split("\n");
       check(lines.includes("-# Azforge") && lines.includes(`+# ${marker}`));
       await shot(`${provider}-diff`);
@@ -257,10 +270,20 @@ print(git("rev-parse", "HEAD^").decode().strip())
     check(first.nextCursor && first.branches.length + first.tags.length === 100);
     stage = `large ref picker (${first.branches.length} branches, ${first.tags.length} tags, cursor: ${!!first.nextCursor})`;
     await repo.selectOption({ label: results[0].label });
+    await button("large.txt").waitFor();
+    check(await branch.inputValue() === "Branch · main");
     await button("Load more branches and tags").press("Enter");
     await button("Load more branches and tags").waitFor({ state: "hidden" });
     await branch.selectOption({ label: "Tag · test-59" });
     await button("large.txt").waitFor();
+    check(await branch.locator("option").count() === 124);
+    const tagLookup = page.waitForResponse(r => new URL(r.url()).searchParams.get("tag") === "test-59");
+    await button("Refresh").click();
+    await tagLookup;
+    await button("large.txt").waitFor();
+    check(await branch.inputValue() === "Tag · test-59");
+    await button("Load more branches and tags").click();
+    await button("Load more branches and tags").waitFor({ state: "hidden" });
     check(await branch.locator("option").count() === 124);
     const longRef = `Branch · ${"x".repeat(120)}`;
     await branch.selectOption({ label: longRef });
@@ -320,7 +343,8 @@ print(git("rev-parse", "HEAD^").decode().strip())
   }
 }
 
-run().catch(error => {
+module.exports = { start, stop };
+if (require.main === module) run().catch(error => {
   // Never print process output, DOM snapshots, or Playwright diagnostics.
   const line = error.stack?.match(/proof\.cjs:(\d+)/)?.[1];
   console.error(`Failed: ${stage} (${error.name}, line ${line})`);

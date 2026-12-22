@@ -35,6 +35,7 @@ import {
 const ACCOUNT = "devstoreaccount1";
 const ODATA_JSON = { Accept: "application/json;odata=nometadata" };
 const ENC = new TextEncoder();
+const MIB = 1024 * 1024;
 const enc = encodeURIComponent;
 const az = (endpoint, path, opts = {}) => exploreCall("azuifer", `${ACCOUNT}${path}`, { ...opts, endpoint });
 
@@ -158,10 +159,92 @@ function uploadControls(placeholder, onUpload) {
   ];
 }
 
+function uploadId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function putBlob(path, bytes, mime) {
+  // Put Blob defaults to 256 MiB on Azuifer. Stage larger uploads in four
+  // parallel 8 MiB blocks, growing blocks only to stay within 50,000 IDs.
+  if (bytes.size <= 256 * MIB) {
+    return az("blob", path, {
+      method: "PUT", headers: { "x-ms-blob-type": "BlockBlob", "content-type": mime }, body: bytes,
+    });
+  }
+  const step = Math.max(8 * MIB, Math.ceil(bytes.size / 50000));
+  const prefix = uploadId();
+  const ids = [];
+  while (ids.length * step < bytes.size) {
+    const batch = [];
+    while (batch.length < 4 && ids.length * step < bytes.size) {
+      const start = ids.length * step;
+      const id = btoa(prefix + String(ids.length).padStart(5, "0"));
+      ids.push(id);
+      batch.push(az("blob", `${path}?comp=block&blockid=${enc(id)}`, {
+        method: "PUT", body: bytes.slice(start, start + step),
+      }));
+    }
+    const failed = (await Promise.allSettled(batch)).find(item => item.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+  const body = `<BlockList>${ids.map(id => `<Uncommitted>${id}</Uncommitted>`).join("")}</BlockList>`;
+  await az("blob", `${path}?comp=blocklist`, {
+    method: "PUT", headers: { "content-type": "application/xml", "x-ms-blob-content-type": mime }, body,
+  });
+}
+
+async function putFile(endpoint, target, bytes, mime) {
+  const dfs = endpoint === "dfs";
+  const temp = `${target.slice(0, target.lastIndexOf("/") + 1)}.upload-${uploadId()}`;
+  const source = `/${ACCOUNT}${temp}`;
+  const create = dfs ? { "if-none-match": "*" } : { "x-ms-type": "file", "x-ms-content-length": String(bytes.size) };
+  await az(endpoint, dfs ? `${temp}?resource=file` : temp, {
+    method: "PUT", headers: create,
+  });
+  try {
+    // DFS Append accepts at most 100 MiB; FileREST Put Range accepts 4 MiB.
+    const step = (dfs ? 100 : 4) * MIB;
+    for (let pos = 0; pos < bytes.size; pos += step) {
+      const body = bytes.slice(pos, pos + step);
+      if (dfs) {
+        await az(endpoint, `${temp}?action=append&position=${pos}`, {
+          method: "PATCH", headers: { "content-type": mime }, body,
+        });
+      } else {
+        await az(endpoint, `${temp}?comp=range`, {
+          method: "PUT", body,
+          headers: { "x-ms-write": "update", "x-ms-range": `bytes=${pos}-${pos + body.size - 1}`, "content-type": "application/octet-stream" },
+        });
+      }
+    }
+    if (dfs) {
+      await az(endpoint, `${temp}?action=flush&position=${bytes.size}`, { method: "PATCH" });
+      await az(endpoint, `${target}?mode=posix`, { method: "PUT", headers: { "x-ms-rename-source": source } });
+    } else {
+      await az(endpoint, `${target}?comp=rename`, {
+        method: "PUT", headers: { "x-ms-file-rename-source": source, "x-ms-file-rename-replace-if-exists": "true" },
+      });
+    }
+  } catch (err) {
+    try {
+      await az(endpoint, temp, { method: "DELETE" });
+    } catch (cleanup) {
+      if (cleanup.status !== 404) throw new Error(`${err.message}. Cleanup failed: ${cleanup.message}`);
+    }
+    throw err;
+  }
+}
+
 async function renderBinaryPreview(preview, title, path, endpoint) {
   preview.replaceChildren(el("p", "Loading preview…", "muted small"));
   try {
-    const b = await exploreCall("azuifer", path, { endpoint, preview: 16384, headers: { Range: "bytes=0-16383" } });
+    const b = await exploreCall("azuifer", path, { endpoint, preview: 16384, headers: { Range: "bytes=0-16383" } })
+      .catch(async error => {
+        if (error.status !== 416) throw error;
+        const { headers } = await exploreCall("azuifer", path, { endpoint, method: "HEAD" });
+        if (headers["content-length"] !== "0") throw error;
+        return { headers, bytes: new Uint8Array() };
+      });
     const size = b.headers["content-range"]?.split("/")[1] ?? b.headers["content-length"];
     const mime = b.headers["content-type"] || "application/octet-stream";
     let bodyText = "";
@@ -175,7 +258,7 @@ async function renderBinaryPreview(preview, title, path, endpoint) {
       el("h4", `Preview: ${title}`),
       kvList([["Content-Type", mime], ["ETag", b.headers.etag || "--"], ["Size", size ? fmtBytes(Number(size)) : "--"]]),
       el("span", b.bytes.length < size || !size ? "Preview only. Download for the full file." : "", "muted"),
-      el("pre", bodyText, "code-block"),
+      el("pre", b.bytes.length ? bodyText : "Empty file", "code-block"),
     );
   } catch (err) {
     preview.replaceChildren(el("p", err.message, "muted small"));
@@ -256,9 +339,7 @@ async function renderBlobs(host) {
       };
 
       const uploads = uploadControls("blob-name.json", async (name, bytes, mime) => {
-        await az("blob", `/${enc(container)}/${encodePath(name)}`, {
-          method: "PUT", headers: { "x-ms-blob-type": "BlockBlob", "content-type": mime }, body: bytes,
-        });
+        await putBlob(`/${enc(container)}/${encodePath(name)}`, bytes, mime);
         await loadItems();
       });
 
@@ -528,9 +609,7 @@ async function renderDfs(host) {
 
       const uploads = uploadControls("dir/file.json", async (name, bytes, mime) => {
         const target = `/${encFs}/${encodePath(name)}`;
-        await az("dfs", `${target}?resource=file`, { method: "PUT" });
-        if (bytes.size) await az("dfs", `${target}?action=append&position=0`, { method: "PATCH", headers: { "content-type": mime }, body: bytes });
-        await az("dfs", `${target}?action=flush&position=${bytes.size}`, { method: "PATCH" });
+        await putFile("dfs", target, bytes, mime);
         await loadPaths();
       });
 
@@ -595,17 +674,7 @@ async function renderFiles(host) {
 
         const uploads = uploadControls("file.txt", async (name, bytes) => {
           const target = `${base}/${encodePath(name)}`;
-          await az("files", target, { method: "PUT", headers: { "x-ms-type": "file", "x-ms-content-length": String(bytes.size) } });
-          // FileREST Put Range accepts up to 4 MiB per update.
-          const step = 4 * 1024 * 1024;
-          for (let pos = 0; pos < bytes.size; pos += step) {
-            const chunk = bytes.slice(pos, pos + step);
-            await az("files", `${target}?comp=range`, {
-              method: "PUT",
-              headers: { "x-ms-write": "update", "x-ms-range": `bytes=${pos}-${pos + chunk.size - 1}`, "content-type": "application/octet-stream" },
-              body: chunk,
-            });
-          }
+          await putFile("files", target, bytes);
           await loadDir(dirPath);
         });
 

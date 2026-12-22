@@ -4,7 +4,7 @@ mod common;
 
 use std::{
     io::{Read as _, Write as _},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -140,6 +140,82 @@ fn send_raw(
         .and_then(|code| code.parse().ok())
         .ok_or("missing status")?;
     Ok((status, head, raw[split + 4..].to_vec()))
+}
+
+#[test]
+fn explorer_cancels_stalled_downloads_and_reports_cut_off_bodies() -> TestResult {
+    let host = Host::start(
+        &[
+            "serve",
+            "--in-memory",
+            "--admin-port",
+            "0",
+            "--no-identity",
+            "--shutdown-on-stdin-eof",
+        ],
+        &[],
+    )?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    let url = format!("http://{address}");
+    let registration = json!({
+        "name": "azcipher", "admin_url": url,
+        "endpoints": [{"name":"vault","url":url,"port":address.port()}]
+    });
+    assert_eq!(
+        send_raw(
+            &host.admin,
+            "POST",
+            "/discovery/register",
+            &[UI, ("content-type", "application/json")],
+            registration.to_string().as_bytes()
+        )?
+        .0,
+        200
+    );
+    let authority = host.admin.trim_start_matches("http://").to_owned();
+    let start = || -> TestResult<(TcpStream, TcpStream)> {
+        let mut browser = TcpStream::connect(&authority)?;
+        browser.set_read_timeout(Some(Duration::from_secs(5)))?;
+        write!(
+            browser,
+            "GET /ui/api/explore/azcipher/slow HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+        )?;
+        let (mut service, _) = listener.accept()?;
+        service.set_read_timeout(Some(Duration::from_secs(5)))?;
+        let mut buf = [0; 4096];
+        assert!(service.read(&mut buf)? > 0);
+        service.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100000000\r\n\r\nprefix")?;
+        let mut seen = Vec::new();
+        while !seen.ends_with(b"prefix") {
+            let n = browser.read(&mut buf)?;
+            assert_ne!(n, 0);
+            seen.extend_from_slice(&buf[..n]);
+        }
+        assert!(seen.starts_with(b"HTTP/1.1 200"));
+        assert!(
+            String::from_utf8_lossy(&seen)
+                .to_lowercase()
+                .contains("content-length: 100000000")
+        );
+        Ok((browser, service))
+    };
+    let (mut browser, service) = start()?;
+    drop(service);
+    let mut tail = Vec::new();
+    match browser.read_to_end(&mut tail) {
+        Ok(n) => assert_eq!(n, 0),
+        Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset),
+    }
+    let (browser, mut service) = start()?;
+    drop(browser);
+    match service.read(&mut [0]) {
+        Ok(n) => assert_eq!(n, 0),
+        Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset),
+    }
+    let (_paused_browser, _service) = start()?;
+    assert!(host.stop()?.success());
+    Ok(())
 }
 
 #[test]
@@ -490,6 +566,12 @@ fn explore_signs_azuifer_shared_key_and_fleet_discover_requires_header() -> Test
                     let path = parts.next().unwrap_or("");
                     let lower_head = req.to_ascii_lowercase();
 
+                    if path == "/devstoreaccount1/test/oversize" {
+                        // Reject from the headers without consuming any body.
+                        let _ = stream.write_all(b"HTTP/1.1 413 Too Large\r\nContent-Length: 19\r\nConnection: close\r\n\r\nRequestBodyTooLarge");
+                        continue;
+                    }
+
                     let (status, extra_headers, body) = if method == "HEAD"
                         && path == "/devstoreaccount1/jobs?comp=metadata"
                     {
@@ -523,6 +605,9 @@ fn explore_signs_azuifer_shared_key_and_fleet_discover_requires_header() -> Test
                             "has_date": has_date,
                             "has_version": has_ver,
                             "rename_source": hdr("x-ms-rename-source:"),
+                            "file_source": hdr("x-ms-file-rename-source:"),
+                            "replace": hdr("x-ms-file-rename-replace-if-exists:"),
+                            "other": hdr("x-ms-file-rename-ignore-readonly:"),
                             "permissions": hdr("x-ms-permissions:"),
                             "acl": hdr("x-ms-acl:"),
                             "umask": hdr("x-ms-umask:"),
@@ -575,6 +660,7 @@ fn explore_signs_azuifer_shared_key_and_fleet_discover_requires_header() -> Test
             { "name": "blob", "url": base_url, "port": port },
             { "name": "queue", "url": base_url, "port": port },
             { "name": "table", "url": base_url, "port": port },
+            { "name": "files", "url": base_url, "port": port },
             { "name": "dfs", "url": base_url, "port": port }
         ]
     })
@@ -606,6 +692,40 @@ fn explore_signs_azuifer_shared_key_and_fleet_discover_requires_header() -> Test
     );
     assert_eq!(blob_seen["has_date"], true);
     assert_eq!(blob_seen["has_version"], true);
+    let (status, _, reason) = send_raw(
+        &host.admin,
+        "PUT",
+        "/ui/api/explore/azuifer/devstoreaccount1/test/oversize?__endpoint=blob",
+        &[UI, ("x-ms-blob-type", "BlockBlob")],
+        &vec![1; 4 * 1024 * 1024],
+    )?;
+    assert_eq!(status, 413);
+    assert_eq!(reason, b"RequestBodyTooLarge");
+
+    let rename = |query: &str, source: &str| {
+        send_raw(
+            &host.admin,
+            "PUT",
+            &format!("/ui/api/explore/azuifer/devstoreaccount1/share/file?{query}"),
+            &[
+                UI,
+                ("x-ms-file-rename-source", source),
+                ("x-ms-file-rename-replace-if-exists", "true"),
+                ("x-ms-file-rename-ignore-readonly", "true"),
+            ],
+            &[],
+        )
+    };
+    let query = "comp=rename&__endpoint=files";
+    let source = "/devstoreaccount1/share/.upload-test";
+    let seen: Value = serde_json::from_slice(&rename(query, source)?.2)?;
+    assert_eq!(seen["file_source"], format!("{base_url}{source}"));
+    assert_eq!(seen["replace"], "true");
+    assert_eq!(seen["other"], "");
+    let unrelated: Value = serde_json::from_slice(&rename("__endpoint=files", source)?.2)?;
+    assert_eq!(unrelated["file_source"], "");
+    assert_eq!(unrelated["replace"], "");
+    assert_eq!(rename(query, "https://example.invalid/file")?.0, 400);
 
     // 2. Table request is automatically signed with SharedKeyLite.
     let (status, _, body) = send_raw(

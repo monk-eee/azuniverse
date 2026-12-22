@@ -45,20 +45,29 @@ const FAULT_PRESETS = [
 
 export async function renderFleet(root, ctx) {
   root.replaceChildren();
+  const content = el("div");
+  async function refresh() {
+    await ctx.refreshFleet();
+    if (content.isConnected && !content.contains(document.activeElement)) {
+      await fleetCards(content, ctx.fleet);
+    }
+  }
   root.append(
     viewHead("Fleet Overview", "Running local Azure emulators, health probes, endpoints, and launch hints.", [
       btn("Discover Local", () => tryRun(async () => {
         const res = await apiCall("POST", PATHS.fleetDiscover, {});
         const found = Array.isArray(res?.discovered) ? res.discovered : [];
         toast(found.length ? `Discovered ${found.join(", ")}` : "No new standalone emulators found on default local ports", found.length ? "ok" : "");
-        await ctx.refreshFleet();
-        await renderFleet(root, ctx);
+        await refresh();
       }), "btn-primary"),
-      btn("Refresh", () => ctx.refreshFleet().then(() => renderFleet(root, ctx))),
+      btn("Refresh", refresh),
     ]),
+    content,
   );
+  await fleetCards(content, ctx.fleet || await ctx.refreshFleet());
+}
 
-  const fleet = ctx.fleet || (await ctx.refreshFleet());
+async function fleetCards(root, fleet) {
   const services = Array.isArray(fleet?.services) ? fleet.services : [];
   const catalog = Array.isArray(fleet?.catalog) ? fleet.catalog : [];
   const healthyCount = services.filter((s) => s.ready).length;
@@ -74,7 +83,6 @@ export async function renderFleet(root, ctx) {
     k.append(el("div", label, "kpi-label"), el("div", value, "kpi-val mono"));
     kpis.append(k);
   }
-  root.append(kpis);
 
   const grid = el("div", undefined, "card-grid");
   for (const svc of services) {
@@ -131,7 +139,7 @@ export async function renderFleet(root, ctx) {
       grid.append(emptyState("No services registered yet", "Start the family with `azuniverse up` or run a standalone emulator."));
     }
   }
-  root.append(grid);
+  root.replaceChildren(kpis, grid);
 }
 
 // ── Unified Trace Stream ─────────────────────────────────────────────────────
@@ -219,6 +227,8 @@ export async function renderTraces(root, ctx) {
       catch (err) { return toast(err.message, "err"); }
     }
 
+    // Don't discard a keyboard user's row between focus and Enter.
+    if (!offset && tbody.contains(document.activeElement)) return;
     const navCount = document.getElementById("nav-count-traces");
     if (navCount) navCount.textContent = String(offset + entries.length);
     if (!offset) tbody.replaceChildren();
