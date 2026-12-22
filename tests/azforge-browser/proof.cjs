@@ -15,8 +15,9 @@ function check(ok) {
   if (!ok) throw Error(stage);
 }
 
-function local(url) {
-  check(/^http:\/\/127\.0\.0\.1:[1-9]\d*\/?$/.test(url));
+function local(url, tls = false) {
+  check(/^https?:\/\/127\.0\.0\.1:[1-9]\d*\/?$/.test(url));
+  check(new URL(url).protocol === (tls ? "https:" : "http:"));
   return new URL(url).origin;
 }
 
@@ -33,7 +34,7 @@ async function start(binary, args, env, cwd) {
       if (line === "ready" && admin) return { child, exited, admin };
       if (line.startsWith("{") && env.AZUNIVERSE_ADMIN_URL) {
         const info = JSON.parse(line);
-        return { child, exited, admin: local(info.admin), git: local(info.git) };
+        return { child, exited, admin: local(info.admin), git: local(info.git, args.includes("--tls-generate")) };
       }
     }
     throw Error(stage);
@@ -67,15 +68,20 @@ async function registered(host, product) {
     const service = (await response.json()).services.find(s => s.name === "azforge");
     if (!product && !service) return;
     if (product && service && local(service.admin_url) === product.admin &&
-        service.endpoints.some(e => e.name === "git" && local(e.url) === product.git)) return;
+        service.endpoints.some(e => e.name === "git" && local(e.url, product.git.startsWith("https:")) === product.git)) return;
     await delay(200);
   } while (Date.now() < deadline);
   throw Error(stage);
 }
 
 async function run() {
-  const [hostPath, forgePath, clientPath, output] = process.argv.slice(2).map(p => path.resolve(p));
-  for (const file of [hostPath, forgePath, clientPath]) check(fs.statSync(file).isFile());
+  const combined = process.env.AZFORGE_COMBINED_PROOF;
+  if (combined) check(["http", "https"].includes(combined));
+  const files = process.argv.slice(2).map(p => path.resolve(p));
+  const output = files.pop();
+  check(files.length === (combined ? 2 : 3));
+  const [hostPath, forgePath, clientPath] = files;
+  for (const file of files) check(fs.statSync(file).isFile());
   const evidence = path.join(output, `browser-${Date.now()}`);
   const work = path.join(evidence, "work");
   fs.mkdirSync(path.join(work, "scripts"), { recursive: true, mode: 0o700 });
@@ -93,12 +99,16 @@ async function run() {
     const client = path.join(work, "scripts", "proof.py");
     fs.copyFileSync(hostPath, hostBin);
     fs.copyFileSync(forgePath, forgeBin);
-    fs.copyFileSync(clientPath, client);
+    if (clientPath) fs.copyFileSync(clientPath, client);
     stage = "host startup";
     host = await start(hostBin, ["--identity-port", "0", "--in-memory"], env, work);
     const config = [];
     let imported;
-    if (process.env.AZFORGE_IMPORT_PROOF) {
+    if (combined) {
+      stage = "combined repository fixture";
+      imported = require("./combined.cjs").prepare(work, env, combined);
+      config.push(...imported.args);
+    } else if (process.env.AZFORGE_IMPORT_PROOF) {
       stage = "bare repository fixture";
       imported = require("./import.cjs").prepare(work, env);
       config.push("--config", imported.catalog);
@@ -157,8 +167,23 @@ repositories=[{name="guide-0"}]
     await page.getByText("Git Explorer", { exact: true }).first().waitFor();
     await repo.waitFor();
     if (imported) {
-      await imported.exercise({ page, panel, branch, repo, button, visibleSource, shot,
+      const restart = async () => {
+        await stop(product);
+        product = null;
+        await registered(host, null);
+        await page.getByText("Azforge is offline", { exact: true }).waitFor();
+        await launch();
+        await repo.waitFor();
+        return product.git;
+      };
+      const results = await imported.exercise({ page, panel, branch, repo, button, visibleSource, shot,
+        origin: product.git, restart,
         step: name => { stage = name; console.log(name); } });
+      if (combined) {
+        const report = JSON.stringify({ browser: browser.version(), protocol: combined, results, evidence });
+        fs.writeFileSync(path.join(evidence, "results.json"), report);
+        console.log(report);
+      }
       return;
     }
     if (config.length) {
