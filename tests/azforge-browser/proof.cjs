@@ -107,6 +107,7 @@ async function run() {
     stage = "browser startup";
     browser = await chromium.launch({ executablePath: process.env.BROWSER_EXE, env });
     const page = await browser.newPage({ viewport: { width: 1440, height: 920 }, serviceWorkers: "block" });
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: host.admin });
     page.setDefaultTimeout(20000);
     let invalid = false;
     page.on("pageerror", () => { invalid = true; });
@@ -120,11 +121,11 @@ async function run() {
     const source = panel.locator("pre");
     const repo = page.getByRole("combobox", { name: "Repository" });
     const branch = page.getByRole("combobox", { name: "Branch or tag" });
-    const shot = async name => {
+    const shot = async (name, fullPage = false) => {
       check(!invalid && !/authorization:|bearer |-----BEGIN|azforge-(app|writer|reader)|https?:\/\/[^/\s]+@/i
         .test(await page.locator("body").innerText()));
       check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      await page.screenshot({ path: path.join(evidence, `${name}.png`), animations: "disabled" });
+      await page.screenshot({ path: path.join(evidence, `${name}.png`), fullPage, animations: "disabled" });
     };
     stage = "native explorer";
     await page.goto(`${host.admin}/ui/#azforge`);
@@ -139,11 +140,18 @@ async function run() {
       await repo.selectOption({ label });
       stage = `${provider} clone URL`;
       await panel.getByText(product.git + remote, { exact: true }).waitFor();
+      await button("Copy clone URL").click();
+      await page.waitForFunction(async expected => await navigator.clipboard.readText() === expected,
+        product.git + remote);
       stage = `${provider} preview`;
       await branch.selectOption({ label: "Branch · preview" });
+      await button("README.md").press("Enter");
+      check(await source.textContent() === "# Preview\n");
+      await button("Back").press("Enter");
       await button("docs/").press("Enter");
       await button("index.md").press("Enter");
-      check((await source.textContent()).length > 0);
+      check(await source.textContent() === "# Documentation");
+      await shot(`${provider}-nested`);
       await branch.selectOption({ label: "Branch · main" });
       await button("README.md").press("Enter");
       check(await source.textContent() === "# Azforge\n");
@@ -153,13 +161,31 @@ async function run() {
       await button("README.md").waitFor();
       await shot(`${provider}-seed`);
       stage = `${provider} client push`;
-      const receipt = JSON.parse(execFileSync(process.env.UV_EXE || "uv",
-        ["run", "--offline", "--no-project", "python", client, "push",
-          "--port", new URL(product.git).port, "--provider", provider],
-        { env, cwd: work, timeout: 90000, stdio: ["ignore", "pipe", "ignore"] }));
+      const python = (...args) => execFileSync(process.env.UV_EXE || "uv",
+        ["run", "--offline", "--no-project", "python", ...args],
+        { env, cwd: work, timeout: 90000, stdio: ["ignore", "pipe", "ignore"] });
+      const receipt = JSON.parse(python(client, "push", "--port", new URL(product.git).port,
+        "--provider", provider));
       const { commit, marker } = receipt;
       check(receipt.provider === provider && /^[a-f0-9]{40}$/.test(commit) &&
         new RegExp(`^Azforge ${provider} [a-f0-9]{32}$`).test(marker));
+      stage = `${provider} tag push`;
+      // The fixture has no tags. Use the same client's scoped Git transport to tag the seed.
+      const seed = python("-c", `
+from pathlib import Path
+import sys
+from scripts.proof import credentials, git_client, isolated_env
+base, provider = sys.argv[1:]
+root = Path.cwd()
+env = isolated_env(root)
+remote, token = credentials(env, base, provider)
+checkout = root / provider
+git = git_client(env, token, checkout)
+git("clone", "--branch", "main", remote, str(checkout), cwd=root)
+git("push", "origin", "HEAD^:refs/tags/browser-seed")
+print(git("rev-parse", "HEAD^").decode().strip())
+`, product.git, provider).toString().trim();
+      check(/^[a-f0-9]{40}$/.test(seed) && seed !== commit);
       stage = `${provider} refresh`;
       await button("Refresh").press("Enter");
       await panel.getByText(commit, { exact: true }).waitFor();
@@ -174,7 +200,15 @@ async function run() {
       await button("README.md").press("Enter");
       check(await source.textContent() === `# ${marker}\n`);
       await shot(`${provider}-file`);
-      results.push({ provider, label, commit, marker });
+      stage = `${provider} tag selection`;
+      await branch.selectOption({ label: "Tag · browser-seed" });
+      await panel.getByText(seed, { exact: true }).waitFor();
+      await button("README.md").press("Enter");
+      check(await source.textContent() === "# Azforge\n");
+      await shot(`${provider}-tag`);
+      await branch.selectOption({ label: "Branch · main" });
+      await panel.getByText(commit, { exact: true }).waitFor();
+      results.push({ provider, label, commit, marker, seed });
     }
     stage = "deregistration and offline";
     await stop(product);
@@ -186,6 +220,7 @@ async function run() {
     await launch();
     stage = "automatic reconnect";
     await repo.waitFor();
+    await button("Toggle navigation").click();
     for (const { provider, label, commit, marker } of results) {
       stage = `${provider} restart persistence`;
       await repo.selectOption({ label });
@@ -195,8 +230,13 @@ async function run() {
       for (const width of [390, 320]) {
         stage = `${provider} mobile ${width}`;
         await page.setViewportSize({ width, height: 844 });
-        await source.scrollIntoViewIfNeeded();
-        await shot(`${provider}-restart-${width}`);
+        await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+        const title = page.getByText("Git Explorer", { exact: true }).first();
+        check(await title.evaluate(node => {
+          const { x, y, height } = node.getBoundingClientRect();
+          return scrollY === 0 && node.contains(document.elementFromPoint(x + 2, y + height / 2));
+        }));
+        await shot(`${provider}-restart-${width}`, true);
         check(await source.evaluate(node => node.clientWidth >= innerWidth / 2));
       }
     }
