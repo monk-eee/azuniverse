@@ -97,8 +97,12 @@ a provider compatibility claim.
    Azforge process environment to the host's printed loopback admin URL,
    then run `azforge serve`. Alternatively, use **Discover Local** in Fleet
    Overview for standalone defaults (Git 10070, admin 10071).
-2. Open `/ui/#azforge` on the host. Select a GitHub owner/repository or
-   Azure Repos organization/project/repository and a branch or tag. Select
+2. Open `/ui/#azforge` on the host. **Find repositories** searches part
+   of a GitHub `owner/repository` or Azure Repos `organization/project/repository`
+   path when you press Enter or choose **Search**. Clear the field and submit
+   to see all groups again. **Next repositories** and **Previous repositories**
+   page through matches. This needs Azforge's `q` filter and `nextCursor` support.
+   Select a repository and a branch or tag. Select
    a commit to inspect **Files** or its first-parent **Diff**. **Refresh**
    re-reads the selected ref after a push and keeps an older selected commit.
    Refs beyond the first page require Azforge's `branch` and `tag` selectors.

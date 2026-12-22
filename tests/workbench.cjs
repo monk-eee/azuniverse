@@ -131,12 +131,15 @@ async function refs(page, origin) {
   await page.locator('[title="older"]').click();
   await page.getByText(old, { exact: true }).waitFor();
   expired = true;
+  const search = page.getByRole("searchbox");
   for (const action of [page.getByRole("button", { name: "Refresh", exact: true }), next]) {
     const request = page.waitForResponse(r => new URL(r.url()).searchParams.get("tag") === "release");
+    if (action === next) await search.fill("partial");
     await action.click();
     await request;
     await page.getByText(old, { exact: true }).waitFor();
     assert.equal(await ref.inputValue(), "Tag · release");
+    if (action === next) assert.equal(await search.inputValue(), "partial");
   }
   assert.equal(lookups, 2);
   expired = false;
