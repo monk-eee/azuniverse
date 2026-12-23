@@ -10,17 +10,62 @@ requests from other websites, as the `azuniverse` host does from v0.3.3.
 A product gets this when it updates to this version. Upgrade the products
 you run as they release.
 
-**Scripts and containers that use another name need a flag.** The admin
-listener answers `localhost`, `127.0.0.1` and `[::1]` on any published port.
-A request to a name such as `http://azguard:10051` gets 403 until you start
-that product with `--allow-admin-host azguard`. Repeat the flag for each
-name, without a port. `/healthz` and `/readyz` still answer any name, so
-container health checks don't change. That now includes the `azuniverse`
-host, whose v0.3.3 health checks needed an allowed name.
+**Most scripts and containers need no change.** What the admin listener
+answers depends on where it listens:
 
-For product authors: `Admin` applies the new `AdminAccess` policy by default.
+- On loopback, the default: `localhost`, `127.0.0.1` and `[::1]`.
+- On any other address, as in a container: those, plus IP addresses,
+  single-label names such as `http://azguard:10051`, and names ending in
+  `.localhost`, `.internal`, `.local` or `.invalid`.
+
+Any published port works. For another name, start that product with
+`--allow-admin-host NAME`, without a port, and repeat the flag for each name.
+You need it, for example, when a container calls a product running outside
+containers as `host.docker.internal`. Refusals are 403 with a JSON body that
+names the flag. `/healthz` and `/readyz` answer any name.
+
+The `azuniverse` host follows the same rules but still requires its own port.
+
+For product authors: `serve_admin` applies the new `AdminAccess` policy.
 Flatten `AdminAccessArgs` into `serve` and pass the result to
-`Admin::with_access`. Servers that don't use `axum` call `AdminAccess::check`.
+`Admin::with_access`. If you call `Admin::into_router` yourself, use
+`AdminAccess::for_listener`. Servers that don't use `axum` call
+`AdminAccess::check`.
+
+## [0.3.3] - 2026-12-23
+
+**Upgrading from 0.3.2:** Stop the host, replace the `azuniverse` binary and
+restart it with the admin options below. Existing products need no changes.
+Git Explorer requires [Azforge v0.1.0](https://github.com/monk-eee/azforge/releases/tag/v0.1.0).
+
+The admin API now refuses requests from other websites. Upgrade if you
+use v0.3.2 or earlier. If you use `--ui-allow-remote` or your product
+containers register with a host outside the container under another name,
+add `--allow-admin-host NAME` for each name, for example
+`azuniverse serve --allow-admin-host host.docker.internal`.
+Omit the port from the flag, but use the host's
+actual admin port in `AZUNIVERSE_ADMIN_URL`, `Host` and `Origin`.
+This version refuses requests through a proxy or port mapping that changes
+the admin port. Loopback needs no extra flag.
+
+Run `azuniverse up --with azforge --in-memory` with Git and `azforge` on your `PATH`.
+In [Git Explorer](http://127.0.0.1:10010/ui/#azforge), type part of a GitHub or Azure Repos path to find a local repository, then browse branches, commits, files and diffs.
+
+Storage Explorer streams files of any size the service supports.
+Failed uploads leave the original intact in Blob Storage, Data Lake and Azure Files.
+Data Lake replacements keep the file's owner and permissions.
+If the browser is killed during an upload, a `.upload-*` file can remain
+in the destination folder. Delete it once the upload has stopped.
+
+On Linux, products started with `azuniverse up` could use only one CPU core in every release from v0.1.0 through v0.3.2.
+They can now use all the cores available to the host.
+
+Use `--request-capacity` and `--checkpoint-capacity` to change the defaults
+of 1,000 request records and 32 checkpoints. `GET /checkpoints` now returns
+32 names per page by default. Use `offset` and `limit` to read up to `total`.
+
+`azuniverse-ui` deprecates `MAX_ASSET_BUDGET_BYTES`. If your build treats
+warnings as errors, use `ASSETS` and `BINARY_ASSETS` to measure the payload.
 
 ## [0.3.2] - 2026-12-20
 

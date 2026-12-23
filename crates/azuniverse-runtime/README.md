@@ -8,9 +8,11 @@ and graceful shutdown. The Oxidizer runtime bootstrap uses `arty` and
 ## Who can call the admin listener
 
 `Admin` answers requests addressed to `localhost`, `127.0.0.1` or `[::1]`, on
-any port, and refuses requests that another website sends. `/healthz` and
-`/readyz` also answer other names, for container probes. Everything else gets
-403. This isn't authentication: any local program can call the admin API.
+any port, and refuses requests that another website sends. If the listener
+isn't bound to loopback, it also answers IP addresses, single-label names such
+as Compose services, and private suffixes. `/healthz` and `/readyz` answer any
+name, for container probes. Everything else gets 403. This isn't
+authentication: any local program can call the admin API.
 
 To let operators add names, flatten the shared flag and pass it on:
 
@@ -26,7 +28,9 @@ let admin = Admin::new("myproduct", "1.0.0")
     .with_access(serve.access.resolve(names.as_deref())?);
 ```
 
-Servers that don't use `axum` call `AdminAccess::check` before routing.
+`serve_admin` fits the policy to the bound address. If you call `into_router`
+yourself, use `AdminAccess::for_listener`. Servers that don't use `axum` call
+`AdminAccess::check` before routing.
 
 ## CPU affinity on Linux
 

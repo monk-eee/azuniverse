@@ -194,17 +194,20 @@ pub async fn bind_admin(addr: SocketAddr) -> io::Result<TcpListener> {
 }
 
 /// Serves `admin` on `listener` across `arty` workers until `shutdown` is
-/// triggered, then finishes in-flight requests and returns.
+/// triggered, then finishes in-flight requests and returns. The access policy
+/// is fitted to the address with [`AdminAccess::for_listener`].
 ///
 /// # Errors
 ///
 /// Returns the I/O error if the listener address cannot be read.
 pub async fn serve_admin(
     listener: TcpListener,
-    admin: Admin,
+    mut admin: Admin,
     shutdown: Shutdown,
 ) -> io::Result<()> {
-    let admin_url = format!("http://{}", listener.local_addr()?);
+    let address = listener.local_addr()?;
+    admin.access = admin.access.for_listener(address);
+    let admin_url = format!("http://{address}");
     crate::serve_arty::serve_arty(listener, admin.into_router(admin_url), shutdown).await;
     Ok(())
 }

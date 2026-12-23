@@ -256,7 +256,8 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
     }
     let access = AdminAccess::new()
         .allow_hosts(args.access.allow_admin_host.clone())
-        .require_port(admin_addr.port());
+        .require_port(admin_addr.port())
+        .for_listener(admin_addr);
     let router = admin.with_access(access).into_router(&admin_url);
     let stop = shutdown.clone();
     servers.push(exec::spawn(async move {

@@ -29,8 +29,12 @@ struct Running {
 
 impl Running {
     async fn start(admin: Admin) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let listener = bind_admin(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).await?;
-        let url = format!("http://{}", listener.local_addr()?);
+        Self::start_on(Ipv4Addr::LOCALHOST, admin).await
+    }
+
+    async fn start_on(ip: Ipv4Addr, admin: Admin) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        let listener = bind_admin(SocketAddr::from((ip, 0))).await?;
+        let url = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
         let shutdown = Shutdown::new();
         let server = tokio::spawn(serve_admin(listener, admin, shutdown.clone()));
         Ok(Self {
@@ -384,6 +388,9 @@ async fn other_hosts_and_origins_are_refused_on_every_route_before_it_runs() -> 
             let (status, reply) = server.raw(line, headers).await?;
             assert_eq!(status, 403, "{line} {headers:?}");
             assert!(reply.contains("127.0.0.1"), "{reply}");
+            let body = reply.split("\r\n\r\n").nth(1).ok_or("no body")?;
+            let body: Value = serde_json::from_str(body)?;
+            assert_eq!(body.get("error"), Some(&json!("forbidden")));
         }
     }
     assert_eq!(calls.load(Ordering::SeqCst), 0, "a refused request ran");
@@ -423,5 +430,22 @@ async fn container_probes_may_use_any_host_name() -> TestResult {
         let page = [("Host", "demo:10051"), ("Origin", "https://other.example")];
         assert_eq!(server.raw(&line, &page).await?.0, 403, "{path}");
     }
+    server.stop().await
+}
+
+#[tokio::test]
+async fn containers_reach_a_non_loopback_listener_by_service_name() -> TestResult {
+    let (admin, calls) = counting_admin();
+    let server = Running::start_on(Ipv4Addr::UNSPECIFIED, admin).await?;
+    let line = "POST /change HTTP/1.1";
+    let peer = [("Host", "demo:10051")];
+    assert_eq!(server.raw(line, &peer).await?.0, 200);
+    for headers in [
+        vec![("Host", "other.example:10051")],
+        vec![("Host", "demo:10051"), ("Origin", "https://other.example")],
+    ] {
+        assert_eq!(server.raw(line, &headers).await?.0, 403, "{headers:?}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
     server.stop().await
 }

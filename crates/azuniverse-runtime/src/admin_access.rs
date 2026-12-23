@@ -6,7 +6,7 @@
 //! not authentication: any local program can still call the admin API.
 
 use std::fmt;
-use std::net::{Ipv4Addr, Ipv6Addr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::str::FromStr;
 
 use clap::Args;
@@ -14,6 +14,8 @@ use hyper::Uri;
 use hyper::header::{HOST, HeaderMap, ORIGIN};
 
 const HTTP_PORT: u16 = 80;
+/// Last labels that public DNS never serves.
+const PRIVATE_SUFFIXES: [&str; 4] = ["localhost", "internal", "local", "invalid"];
 
 /// An exact extra name a listener answers to, without a scheme,
 /// wildcard, port or path.
@@ -84,7 +86,9 @@ impl AdminAccessArgs {
 /// Decides whether an admin request is addressed to this machine and was not
 /// sent by another website.
 ///
-/// `Host` must be `localhost`, a loopback address or an allowed extra name.
+/// `Host` must be `localhost`, a loopback address or an allowed extra name. A
+/// listener that isn't on loopback is there for other containers or machines,
+/// so it also answers private names: see [`Self::for_listener`].
 /// Its port may differ from the bound one, because containers publish
 /// listeners on other ports, unless [`Self::require_port`] is set. `Origin`,
 /// when present, must be `http://` followed by the same name and port.
@@ -96,6 +100,7 @@ impl AdminAccessArgs {
 pub struct AdminAccess {
     hosts: Vec<AllowedHost>,
     port: Option<u16>,
+    private_names: bool,
 }
 
 impl AdminAccess {
@@ -111,6 +116,17 @@ impl AdminAccess {
         self
     }
 
+    /// Fits the policy to the address the listener is bound to. Unless that is
+    /// loopback, IP addresses, single-label names such as Compose services, and
+    /// names under `.localhost`, `.internal`, `.local` or `.invalid` are
+    /// accepted too. An internet site can't point those at this machine.
+    /// [`crate::serve_admin`] does this itself.
+    #[must_use]
+    pub fn for_listener(mut self, address: SocketAddr) -> Self {
+        self.private_names = !address.ip().is_loopback();
+        self
+    }
+
     /// Requires `Host` to name this port, for a listener that is never
     /// published on another one.
     #[must_use]
@@ -120,7 +136,7 @@ impl AdminAccess {
     }
 
     /// Checks a request before it is routed. Listeners that don't use `axum`
-    /// call this and answer 403 with the refusal as text.
+    /// call this and answer 403 with [`AdminRefusal::to_json`].
     ///
     /// # Errors
     ///
@@ -132,9 +148,10 @@ impl AdminAccess {
             return Ok(());
         }
         let (name, port) = target(uri, headers).ok_or(AdminRefusal::Host)?;
-        if !(is_loopback(name) || self.hosts.iter().any(|h| h.0.eq_ignore_ascii_case(name)))
-            || self.port.is_some_and(|required| required != port)
-        {
+        let known = is_loopback(name)
+            || self.private_names && is_private(name)
+            || self.hosts.iter().any(|h| h.0.eq_ignore_ascii_case(name));
+        if !known || self.port.is_some_and(|required| required != port) {
             return Err(AdminRefusal::Host);
         }
         let Some(origin) = origin else {
@@ -170,14 +187,22 @@ async fn guard(
     axum::extract::State(access): axum::extract::State<std::sync::Arc<AdminAccess>>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
-) -> Result<axum::response::Response, (axum::http::StatusCode, String)> {
-    access
-        .check(request.uri(), request.headers())
-        .map_err(|refusal| (axum::http::StatusCode::FORBIDDEN, refusal.to_string()))?;
-    Ok(next.run(request).await)
+) -> axum::response::Response {
+    use axum::http::{StatusCode, header};
+    use axum::response::IntoResponse as _;
+
+    match access.check(request.uri(), request.headers()) {
+        Ok(()) => next.run(request).await,
+        Err(refusal) => (
+            StatusCode::FORBIDDEN,
+            [(header::CONTENT_TYPE, "application/json")],
+            refusal.to_json(),
+        )
+            .into_response(),
+    }
 }
 
-/// Why an admin request was refused. Its text is the response body.
+/// Why an admin request was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AdminRefusal {
@@ -187,16 +212,25 @@ pub enum AdminRefusal {
     Origin,
 }
 
+impl AdminRefusal {
+    /// The response body: `error` is `forbidden`, `error_description` is this
+    /// refusal's text.
+    pub fn to_json(self) -> String {
+        serde_json::json!({ "error": "forbidden", "error_description": self.to_string() })
+            .to_string()
+    }
+}
+
 impl fmt::Display for AdminRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Host => {
                 "This admin API only answers to 127.0.0.1, localhost or [::1] with its own port. \
-                 To use another name you trust, start the server with --allow-admin-host NAME.\n"
+                 To use another name you trust, start the server with --allow-admin-host NAME."
             }
             Self::Origin => {
                 "This admin API refuses requests from other websites. \
-                 Open it directly, for example at http://127.0.0.1 with its own port.\n"
+                 Open it directly, for example at http://127.0.0.1 with its own port."
             }
         })
     }
@@ -252,6 +286,22 @@ fn is_loopback(name: &str) -> bool {
     }
     name.eq_ignore_ascii_case("localhost")
         || name.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether `name` is an IP address, a single label or under a private suffix.
+fn is_private(name: &str) -> bool {
+    if let Some(rest) = name.strip_prefix('[') {
+        return rest
+            .strip_suffix(']')
+            .is_some_and(|ip| ip.parse::<Ipv6Addr>().is_ok());
+    }
+    let last = name.rsplit('.').next().unwrap_or(name);
+    name.parse::<Ipv4Addr>().is_ok()
+        || name.parse::<AllowedHost>().is_ok()
+            && (last == name
+                || PRIVATE_SUFFIXES
+                    .iter()
+                    .any(|s| last.eq_ignore_ascii_case(s)))
 }
 
 #[cfg(test)]
