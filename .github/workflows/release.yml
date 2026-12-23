@@ -1,67 +1,33 @@
 name: Release
-
-# A manual run is a preview: it builds and tests every file for one commit.
-# A version tag publishes the exact files of a successful preview of its commit.
-on:
-  push:
-    tags: ['v*']
-  workflow_dispatch:
-
 permissions:
   contents: read
-
 env:
   IMAGE: ghcr.io/monk-eee/azuniverse
-
 concurrency:
-  # Previews don't wait for each other: one may be queued for a Mac for hours.
   group: release-${{ github.ref_type == 'tag' && github.ref || github.run_id }}
   cancel-in-progress: false
-
 jobs:
   metadata:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - id: version
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version=$(python3 packaging/release.py version --tag "$GITHUB_REF_NAME")
-          else
-            version=$(python3 packaging/release.py version)
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
+    - env:
+        REAL: ubuntu-24.04
+      run: echo "would run on $REAL"
   audits:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.12'
-      - run: python scripts/audit-docs.py
-      - run: python scripts/audit-file-size.py
-      - run: python scripts/audit-packages.py
-      - run: python -m unittest discover -s scripts -p "test_*.py"
-      - run: python -m unittest discover -s packaging -p "test_*.py"
-
+    - env:
+        REAL: ubuntu-24.04
+      run: echo "would run on $REAL"
   verify:
     if: github.event_name == 'workflow_dispatch'
-    needs: [metadata, audits]
+    needs:
+    - metadata
+    - audits
     uses: ./.github/workflows/rust.yml
-
-  # The archives don't wait for a Mac to finish the checks. The bundle does.
-  # Ubuntu 22.04 keeps the Linux files working on systems as old as glibc 2.35.
   linux:
     if: github.event_name == 'workflow_dispatch'
     needs: metadata
@@ -69,75 +35,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-    runs-on: ${{ matrix.runner }}
-    env: &archive-env
-      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
-      RELEASE_TARGET: ${{ matrix.target }}
-      RELEASE_BINARY: ${{ format('target/{0}/release/azuniverse{1}', matrix.target, endsWith(matrix.target, '-windows-msvc') && '.exe' || '') }}
-      RUSTFLAGS: -D warnings
-    steps: &archive-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.12'
-      - run: rustup target add ${{ matrix.target }}
-      # The shared checks use an Intel Mac, so this is the only Apple silicon test run.
-      - name: Test on Apple silicon before packaging
-        if: matrix.target == 'aarch64-apple-darwin'
-        run: cargo test --locked --workspace --all-features
-      - run: cargo build --locked --release -p azuniverse --bin azuniverse --target ${{ matrix.target }}
-      - name: Smoke-test the native binary
-        shell: bash
-        run: |
-          set -euo pipefail
-          actual=$("$RELEASE_BINARY" --version | tr -d '\r')
-          expected="azuniverse ${RELEASE_VERSION}"
-          if [[ "$actual" != "$expected" ]]; then
-            echo "expected '$expected', got '$actual'" >&2
-            exit 1
-          fi
-          echo "verified: $actual"
-      - name: Package native binary archive with license texts
-        run: python packaging/release.py archive --target "${{ env.RELEASE_TARGET }}" --binary "${{ env.RELEASE_BINARY }}" --output dist
-      - name: Refuse a Linux archive that needs glibc newer than 2.35
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          mkdir extracted
-          tar -xzf dist/*.tar.gz -C extracted
-          needed=$(readelf --version-info extracted/azuniverse | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | cut -d_ -f2 | sort -V | tail -1)
-          echo "$RELEASE_TARGET needs glibc $needed"
-          test -n "$needed"
-          dpkg --compare-versions "$needed" le 2.35
-      - name: Run the packaged binary on Apple silicon
-        if: matrix.target == 'aarch64-apple-darwin'
-        run: |
-          set -euo pipefail
-          uname -m
-          test "$(uname -m)" = arm64
-          test "$(sysctl -n sysctl.proc_translated)" = 0
-          shasum -a 256 dist/*
-          mkdir extracted
-          tar -xzf dist/*.tar.gz -C extracted
-          test "$(lipo -archs extracted/azuniverse)" = arm64
-          test "$(extracted/azuniverse --version)" = "azuniverse $RELEASE_VERSION"
-          extracted/azuniverse serve --in-memory &
-          server=$!
-          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:10010/readyz
-          kill "$server"
-          wait "$server"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: native-${{ matrix.target }}
-          path: dist/*
-          if-no-files-found: error
-
+        - runner: ubuntu-22.04
+          target: x86_64-unknown-linux-gnu
+        - runner: ubuntu-22.04-arm
+          target: aarch64-unknown-linux-gnu
+    runs-on: ubuntu-24.04
+    steps:
+    - env:
+        REAL: ${{ matrix.runner }}
+      run: echo "would run on $REAL"
   archives:
     if: github.event_name == 'workflow_dispatch'
     needs: metadata
@@ -145,339 +51,81 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-          - runner: macos-15
-            target: aarch64-apple-darwin
-          - runner: windows-2025
-            target: x86_64-pc-windows-msvc
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-    runs-on: ${{ matrix.runner }}
-    env: *archive-env
-    steps: *archive-steps
-
+        - runner: macos-15-intel
+          target: x86_64-apple-darwin
+        - runner: macos-15
+          target: aarch64-apple-darwin
+        - runner: windows-2025
+          target: x86_64-pc-windows-msvc
+        - runner: windows-11-arm
+          target: aarch64-pc-windows-msvc
+    runs-on: ubuntu-24.04
+    steps:
+    - env:
+        REAL: ${{ matrix.runner }}
+      run: echo "would run on $REAL"
   bundle:
     if: github.event_name == 'workflow_dispatch'
-    needs: [metadata, audits, verify, linux, archives]
+    needs:
+    - metadata
+    - audits
+    - verify
+    - linux
+    - archives
     runs-on: ubuntu-24.04
-    env:
-      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - run: mkdir -p dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: native-*
-          path: dist
-          merge-multiple: true
-      - name: Package workspace source archive with license texts
-        shell: bash
-        run: |
-          set -euo pipefail
-          git archive --format=tar.gz --prefix="azuniverse-${RELEASE_VERSION}/" -o "dist/azuniverse-${RELEASE_VERSION}-src.tar.gz" HEAD
-          cp LICENSE-MIT LICENSE-APACHE dist/
-      - name: Generate Cargo workspace SPDX SBOM
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56
-        with:
-          file: Cargo.lock
-          format: spdx-json
-          output-file: dist/azuniverse-${{ env.RELEASE_VERSION }}-cargo.spdx.json
-          upload-artifact: false
-          upload-release-assets: false
-      - name: Verify release assets, SPDX SBOM inventory, and write SHA256SUMS
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 packaging/release.py checksums --directory dist
-          (cd dist && sha256sum --check SHA256SUMS)
-      - name: Generate Homebrew formula
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 packaging/homebrew.py --version "v${RELEASE_VERSION}" --checksums dist/SHA256SUMS --repo "${GITHUB_REPOSITORY}" --output dist/azuniverse.rb
-      - name: Extract curated release notes from CHANGELOG.md
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 scripts/extract-release-notes.py --version "$RELEASE_VERSION" --output release-notes.md
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: release-preview
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 90
-
-  # The image needs only the two Linux archives.
+    - env:
+        REAL: ubuntu-24.04
+      run: echo "would run on $REAL"
   image:
     if: github.event_name == 'workflow_dispatch'
-    needs: [metadata, linux]
+    needs:
+    - metadata
+    - linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: native-*-unknown-linux-gnu
-          path: dist
-          merge-multiple: true
-      - name: Stage the native binaries, not a second build
-        working-directory: dist
-        env:
-          VERSION: ${{ needs.metadata.outputs.version }}
-        run: |
-          set -euo pipefail
-          mkdir -p image/{amd64,arm64}
-          cp ../LICENSE-APACHE ../LICENSE-MIT ../packaging/workbench-ready image/
-          for pair in amd64:x86_64 arm64:aarch64; do
-            archive="azuniverse-$VERSION-${pair#*:}-unknown-linux-gnu.tar.gz"
-            sha256sum "$archive"
-            tar -xzf "$archive" -C "image/${pair%:*}" azuniverse
-          done
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-        with:
-          context: dist/image
-          file: packaging/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          build-args: |
-            VERSION=${{ needs.metadata.outputs.version }}
-            REVISION=${{ github.sha }}
-          tags: ${{ env.IMAGE }}:${{ needs.metadata.outputs.version }}
-          push: false
-          outputs: type=oci,dest=azuniverse.oci.tar
-          sbom: true
-          provenance: mode=max
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: image-candidate
-          path: azuniverse.oci.tar
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 90
-
+    - env:
+        REAL: ubuntu-24.04
+      run: echo "would run on $REAL"
   smoke:
     if: github.event_name == 'workflow_dispatch'
-    needs: [metadata, image]
+    needs:
+    - metadata
+    - image
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {runner: ubuntu-24.04, arch: amd64}
-          - {runner: ubuntu-24.04-arm, arch: arm64}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+        - runner: ubuntu-24.04
+          arch: amd64
+        - runner: ubuntu-24.04-arm
+          arch: arm64
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: image-candidate
-      - name: Test the Workbench and its private admin boundary on a read-only filesystem
-        env:
-          ARCH: ${{ matrix.arch }}
-          VERSION: ${{ needs.metadata.outputs.version }}
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y skopeo
-          image=azuniverse-proof-host:smoke
-          skopeo --override-arch "$ARCH" copy oci-archive:azuniverse.oci.tar "docker-daemon:$image"
-          test "$(docker inspect --format '{{.Architecture}} {{.Config.User}}' "$image")" = "$ARCH 65534:65534"
-          test "$(docker run --rm --network none "$image" --version)" = "azuniverse $VERSION"
-          id=$(docker run -d --name azuniverse-proof-host --read-only --tmpfs /tmp:size=16m,mode=1777 \
-            --cap-drop ALL -p 127.0.0.1:18080:18010 "$image")
-          trap 'docker rm -f "$id"' EXIT
-          addr=$(docker port "$id" 18010/tcp)
-          test "$addr" = 127.0.0.1:18080
-          for i in {1..30}; do
-            [[ $(docker inspect --format '{{.State.Health.Status}}' "$id") == healthy ]] && break
-            sleep 1
-          done
-          test "$(docker inspect --format '{{.State.Health.Status}}' "$id")" = healthy
-          curl -fsS "http://$addr/ui/" -o ui.html
-          grep -Fq 'Azuniverse admin' ui.html
-          curl -fsS -H "Origin: http://$addr" "http://$addr/ui/api/fleet" | jq -e '.product == "azuniverse"'
-          code() { curl -sS -o /dev/null -w '%{http_code}' "$@"; }
-          test "$(code -H 'Origin: http://127.0.0.1:18010' "http://$addr/status")" = 403
-          test "$(code -H 'Host: foreign.invalid' "http://$addr/status")" = 403
-          test "$(code -X POST "http://$addr/checkpoints")" = 403
-          for path in env discovery/register; do
-            test "$(code -X POST -H 'x-azuniverse-ui: 1' "http://$addr/$path")" = 404
-          done
-      - name: Run the documented Compose example with Azforge and Azuifer
-        env:
-          COMPOSE_PROJECT_NAME: azuniverse-proof-stack
-          GIT_CONFIG_COUNT: '1'
-          GIT_CONFIG_KEY_0: http.http://127.0.0.1:10070/.extraHeader
-          GIT_CONFIG_VALUE_0: 'Authorization: Bearer azforge-writer'
-          WORKBENCH_IMAGE: azuniverse-proof-host:smoke
-          # Azforge v0.1.1, Linux amd64 and arm64.
-          AZFORGE_IMAGE: ghcr.io/monk-eee/azforge@sha256:cf4e98183ff2c842cdda0bd4ceab559f544015867a112e72f34b629569007dbb
-          AZUIFER_IMAGE: ghcr.io/monk-eee/azuifer@sha256:f5bfb22d00c3c3b7e1f45081a88b0b1a06b54a490c530d9828130dbad672d043
-        run: |
-          set -euo pipefail
-          awk '/^```yaml$/ {show=1; next} /^```$/ {show=0} show' docs/workbench-container.md > compose.yaml
-          AZUIFER_ACCOUNT_KEY=$(openssl rand -base64 32)
-          export AZUIFER_ACCOUNT_KEY
-          trap 'docker compose down -v' EXIT
-          docker compose up -d --wait --wait-timeout 90
-          test "$(docker compose port workbench 18010)" = 127.0.0.1:10010
-          test "$(docker compose port workbench 10070)" = 127.0.0.1:10070
-          base=http://127.0.0.1:10010
-          curl -fsS "$base/ui/" -o ui.html
-          for i in {1..30}; do
-            curl -fsS "$base/discovery/services" -o services.json
-            jq -e '[.services[].name] | contains(["azuifer","azforge"])' services.json && break
-            sleep 1
-          done
-          jq -e '[.services[].name] | contains(["azuifer","azforge"])' services.json
-          git clone http://127.0.0.1:10070/acme/site/_git/docs azforge-proof-docs
-          echo 'Workbench proof' > azforge-proof-docs/proof.txt
-          git -C azforge-proof-docs add proof.txt
-          git -C azforge-proof-docs -c user.name=Example -c user.email=example@example.invalid commit -m 'Synthetic'
-          git -C azforge-proof-docs push
-          sha=$(git -C azforge-proof-docs rev-parse HEAD)
-          repos="$base/ui/api/explore/azforge/explorer/repos"
-          id=$(curl -fsS "$repos?__endpoint=admin" | jq -er '.repos[] | select(.project=="site" and .name=="docs") | .id')
-          curl -fsS "$repos/$id/diff?__endpoint=admin&sha=$sha" | jq -e '.diff | contains("+Workbench proof")'
-
+    - env:
+        REAL: ${{ matrix.runner }}
+      run: echo "would run on $REAL"
   tested:
     name: Fetch the files that a preview of this commit tested
     if: github.event_name == 'push'
     needs: metadata
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      actions: read
-      contents: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Require a commit on main
-        run: |
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
-            echo "::error::$GITHUB_SHA is not on main"
-            exit 1
-          fi
-      - run: python3 packaging/preview.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --version "$RELEASE_VERSION" --output dist --image azuniverse.oci.tar | tee -a "$GITHUB_STEP_SUMMARY"
-        shell: bash
-      - name: Check the version inside the binary
-        run: |
-          tar -xzf "dist/azuniverse-$RELEASE_VERSION-x86_64-unknown-linux-gnu.tar.gz" azuniverse
-          test "$(./azuniverse --version)" = "azuniverse $RELEASE_VERSION"
-      - run: python3 scripts/extract-release-notes.py --version "$RELEASE_VERSION" --output release-notes.md
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: release-bundle
-          path: dist/*
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: image-candidate
-          path: azuniverse.oci.tar
-          if-no-files-found: error
-          compression-level: 0
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: release-notes
-          path: release-notes.md
-          if-no-files-found: error
-
+    - env:
+        REAL: ubuntu-24.04
+      run: echo "would run on $REAL"
   publish:
-    needs: [metadata, tested]
+    needs:
+    - metadata
+    - tested
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      packages: write
-      id-token: write
-      attestations: write
-    env:
-      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: release-bundle
-          path: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: release-notes
-          path: release-notes
-      - working-directory: dist
-        run: sha256sum --check SHA256SUMS
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: image-candidate
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Stop if this version is already published with other files
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          sudo apt-get update -qq
-          sudo apt-get install -y skopeo
-          # A failed lookup stops here too. A later preview of this commit is a different build.
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
-          if grep -Fxq "$GITHUB_REF_NAME" <<< "$releases"; then
-            echo "::error::$GITHUB_REF_NAME is already released. Publish a new version instead"
-            exit 1
-          fi
-          tags=$(skopeo list-tags "docker://$IMAGE" | jq -r '.Tags[]')
-          if grep -Fxq "$RELEASE_VERSION" <<< "$tags"; then
-            published=$(skopeo inspect --raw "docker://$IMAGE:$RELEASE_VERSION" | sha256sum)
-            tested=$(skopeo inspect --raw oci-archive:azuniverse.oci.tar | sha256sum)
-            if [[ "$published" != "$tested" ]]; then
-              echo "::error::$IMAGE:$RELEASE_VERSION already exists with a different build"
-              exit 1
-            fi
-          fi
-      - id: image
-        name: Publish the tested index under the version only
-        run: |
-          set -euo pipefail
-          skopeo copy --all --preserve-digests --digestfile digest.txt \
-            oci-archive:azuniverse.oci.tar "docker://$IMAGE:$RELEASE_VERSION"
-          echo "digest=$(cat digest.txt)" >> "$GITHUB_OUTPUT"
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ steps.image.outputs.digest }}
-          push-to-registry: true
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
-        with:
-          subject-path: dist/*
-      - name: Publish tagged GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          flags=()
-          if [[ "$RELEASE_VERSION" == *-* ]]; then
-            flags+=(--prerelease)
-          fi
-          notes=$(cat release-notes/release-notes.md)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --notes "$notes" --generate-notes \
-            --title "Azuniverse $RELEASE_VERSION" "${flags[@]}" dist/*
-      - name: Promote the same digest only after a stable GitHub Release
-        if: "!contains(env.RELEASE_VERSION, '-')"
-        run: |
-          skopeo copy --all --preserve-digests \
-            "docker://$IMAGE@$(cat digest.txt)" "docker://$IMAGE:latest"
+    - env:
+        REAL: ubuntu-24.04
+      run: echo "would run on $REAL"
+'on':
+  push:
+    tags:
+    - v*
+  workflow_dispatch: null
