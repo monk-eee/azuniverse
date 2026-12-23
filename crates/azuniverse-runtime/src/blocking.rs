@@ -102,7 +102,7 @@ impl<J: Send + 'static> Pool<J> {
         let mut state = self.0.state();
         state.waiting.push_back((job, now));
         if !state.someone_is_quick(now) {
-            self.0.add_thread(state);
+            self.0.add_threads(state, 1);
         } else if !state.watching {
             self.0.watch(state);
         }
@@ -126,22 +126,32 @@ impl<J> State<J> {
 }
 
 impl<J: Send + 'static> Shared<J> {
-    /// Wakes an idle thread, or starts one within the limit.
-    fn add_thread(self: &Arc<Self>, mut state: MutexGuard<'_, State<J>>) {
-        if let Some(idle) = state.idle.pop() {
-            state.set_busy(idle.id, Instant::now());
-            drop(state);
-            idle.thread.unpark();
-            return;
+    /// Wakes idle threads, or starts new ones within the limit.
+    fn add_threads(self: &Arc<Self>, mut state: MutexGuard<'_, State<J>>, wanted: usize) {
+        let now = Instant::now();
+        let woken = wanted.min(state.idle.len());
+        let keep = state.idle.len() - woken;
+        let woken_threads = state.idle.split_off(keep);
+        for idle in &woken_threads {
+            state.set_busy(idle.id, now);
         }
-        if state.threads >= self.limit {
-            return;
+        let new = (wanted - woken).min(self.limit.saturating_sub(state.threads));
+        let first = state.started;
+        state.started += new;
+        state.threads += new;
+        for id in first..first + new {
+            state.set_busy(id, now);
         }
-        let id = state.started;
-        state.started += 1;
-        state.threads += 1;
-        state.set_busy(id, Instant::now());
         drop(state);
+        for idle in woken_threads.iter().rev() {
+            idle.thread.unpark();
+        }
+        for id in first..first + new {
+            self.start_thread(id);
+        }
+    }
+
+    fn start_thread(self: &Arc<Self>, id: usize) {
         let shared = Arc::clone(self);
         let thread = thread::Builder::new().name(format!("{}-{id}", self.name));
         if thread.spawn(move || shared.work(id)).is_err() {
@@ -210,7 +220,7 @@ impl<J: Send + 'static> Shared<J> {
             Ok(watcher) => state.watcher = Some(watcher.thread().clone()),
             Err(_) => {
                 state.watching = false;
-                self.add_thread(state);
+                self.add_threads(state, 1);
             }
         }
     }
@@ -224,10 +234,17 @@ impl<J: Send + 'static> Shared<J> {
                 break;
             }
             let now = Instant::now();
+            // One for each that has waited too long, because all of them may be slow.
             if let Some((_, since)) = state.waiting.front() {
                 last = now;
                 if now.saturating_duration_since(*since) >= PATIENCE {
-                    self.add_thread(state);
+                    let late = state
+                        .waiting
+                        .iter()
+                        .take(self.limit)
+                        .take_while(|(_, since)| now.saturating_duration_since(*since) >= PATIENCE)
+                        .count();
+                    self.add_threads(state, late);
                 }
             } else if now.saturating_duration_since(last) >= WATCH {
                 state.watching = false;
@@ -324,6 +341,30 @@ mod tests {
     }
 
     #[test]
+    fn many_slow_jobs_at_once_start_together() -> Result<(), Box<dyn std::error::Error>> {
+        let pool = pool(512, KEEP);
+        let everyone = Arc::new(std::sync::Barrier::new(500));
+        let submitted = Instant::now();
+        let jobs: Vec<_> = (0..500)
+            .map(|_| {
+                let everyone = Arc::clone(&everyone);
+                submit(&pool, move || {
+                    let waited = submitted.elapsed();
+                    everyone.wait();
+                    waited
+                })
+            })
+            .collect();
+        let mut longest = Duration::ZERO;
+        for job in jobs {
+            longest = longest.max(job.recv_timeout(SOON)?);
+        }
+        // One thread per look of the watcher would take over 125 ms.
+        assert!(longest < Duration::from_millis(100), "{longest:?}");
+        Ok(())
+    }
+
+    #[test]
     fn a_panic_leaves_the_thread_working_and_idle_ones_end()
     -> Result<(), Box<dyn std::error::Error>> {
         let pool = pool(1, Duration::from_millis(50));
@@ -359,5 +400,40 @@ mod tests {
             assert!(started.elapsed() < SOON, "a thread is left");
             thread::yield_now();
         }
+    }
+
+    /// Set `STRESS_SECONDS` for a long run.
+    #[test]
+    fn no_job_is_ever_left_behind() -> Result<(), Box<dyn std::error::Error>> {
+        let seconds = std::env::var("STRESS_SECONDS")
+            .ok()
+            .and_then(|s| s.parse().ok());
+        let end = Instant::now() + Duration::from_secs(seconds.unwrap_or(1));
+        let mut seed = 1_u64;
+        let mut random = move |below: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % below
+        };
+        let mut jobs = 0_u64;
+        while Instant::now() < end {
+            let limit = usize::try_from(random(8))? + 1;
+            let pool = pool(limit, Duration::from_micros(random(2000)));
+            for _ in 0..random(300) {
+                let mut waiting = Vec::new();
+                for _ in 0..random(20) {
+                    let length = Duration::from_micros(
+                        [0, 0, 0, 20, 300, 2000][usize::try_from(random(6))?],
+                    );
+                    waiting.push(submit(&pool, move || thread::sleep(length)));
+                    jobs += 1;
+                }
+                for job in waiting {
+                    job.recv_timeout(SOON)?;
+                }
+                thread::sleep(Duration::from_micros(random(3) * random(1500)));
+            }
+        }
+        println!("{jobs} jobs");
+        Ok(())
     }
 }
