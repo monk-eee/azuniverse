@@ -27,7 +27,14 @@ const GATHER: Duration = Duration::from_millis(20);
 /// How long a stopping process waits for the last lines to be written.
 const DRAIN_LIMIT: Duration = Duration::from_secs(1);
 
-/// Lines that were not written because nobody read the log fast enough.
+/// What Rust says when a panic can't unwind any further. There is no stable way
+/// to ask; `tests/fatal_panics.rs` notices if the words change.
+const ABORTING: [&str; 2] = [
+    "panic in a destructor during cleanup",
+    "panic in a function that cannot unwind",
+];
+
+/// Lines that are missing from the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DroppedLines {
@@ -35,9 +42,24 @@ pub struct DroppedLines {
     pub since: String,
     /// How many, including the errors.
     pub lines: u64,
-    /// How many of them were errors. Errors have room of their own, so this
-    /// stays at 0 until that is full too.
+    /// How many of them were errors.
     pub errors: u64,
+    /// Why writing failed, such as a full disk. Without it, nobody read the log
+    /// fast enough. Errors have room of their own then, so they are dropped last.
+    pub failure: Option<String>,
+}
+
+impl DroppedLines {
+    fn new(lines: u64, errors: u64, failure: Option<String>) -> Self {
+        let mut since = String::new();
+        let _ = SystemTime.format_time(&mut Writer::new(&mut since));
+        Self {
+            since,
+            lines,
+            errors,
+            failure,
+        }
+    }
 }
 
 impl fmt::Display for DroppedLines {
@@ -46,12 +68,18 @@ impl fmt::Display for DroppedLines {
         if self.errors > 0 {
             write!(f, ", {} of them errors,", self.errors)?;
         }
-        f.write_str(" because the log was not read or written fast enough")
+        match &self.failure {
+            Some(failure) => write!(f, " because writing failed: {failure}"),
+            None => f.write_str(" because the log was not read or written fast enough"),
+        }
     }
 }
 
 enum Entry {
-    Line(Vec<u8>),
+    Line {
+        text: Vec<u8>,
+        error: bool,
+    },
     /// Stands where the dropped lines would have been.
     Dropped(DroppedLines),
 }
@@ -59,7 +87,7 @@ enum Entry {
 impl Entry {
     fn cost(&self) -> usize {
         let text = match self {
-            Self::Line(line) => line.len(),
+            Self::Line { text, .. } => text.len(),
             Self::Dropped(dropped) => dropped.since.len(),
         };
         text + size_of::<Self>()
@@ -100,7 +128,10 @@ impl Queue {
     }
 
     fn add(&mut self, line: &[u8], error: bool, limit: usize) {
-        let entry = Entry::Line(line.to_vec());
+        let entry = Entry::Line {
+            text: line.to_vec(),
+            error,
+        };
         let after = self.bytes + entry.cost();
         self.dropping =
             !self.waiting.is_empty() && (after > limit || self.dropping && self.bytes > limit / 2);
@@ -111,13 +142,7 @@ impl Queue {
             dropped.lines += 1;
             dropped.errors += u64::from(error);
         } else {
-            let mut since = String::new();
-            let _ = SystemTime.format_time(&mut Writer::new(&mut since));
-            self.push(Entry::Dropped(DroppedLines {
-                since,
-                lines: 1,
-                errors: u64::from(error),
-            }));
+            self.push(Entry::Dropped(DroppedLines::new(1, u64::from(error), None)));
         }
     }
 }
@@ -140,7 +165,7 @@ impl Shared {
         self.changed.notify_all();
     }
 
-    fn write_entries(&self, mut output: impl Write, notice: impl Fn(&DroppedLines) -> String) {
+    fn write_entries(&self, mut log: Log<impl Write, impl Fn(&DroppedLines) -> String>) {
         let mut queue = self.lock();
         loop {
             if queue.waiting.is_empty() {
@@ -156,13 +181,7 @@ impl Shared {
             while let Some(entry) = queue.waiting.pop_front() {
                 queue.bytes -= entry.cost();
                 drop(queue);
-                let text = match entry {
-                    Entry::Line(line) => line,
-                    Entry::Dropped(dropped) => notice(&dropped).into_bytes(),
-                };
-                // Nothing useful can be done about a failed write: this is
-                // where errors are reported.
-                let _ = output.write_all(&text).and_then(|()| output.flush());
+                log.write(entry);
                 queue = self.lock();
                 queue.written += 1;
                 if queue.draining > 0 {
@@ -183,6 +202,92 @@ impl Shared {
     }
 }
 
+/// What happened to the output, for whoever can still be told.
+enum Report<'a> {
+    Failing(&'a io::Error),
+    /// Lines are written again, and this many are missing.
+    Works(u64),
+}
+
+/// The log as its thread sees it.
+struct Log<W, N> {
+    output: W,
+    notice: N,
+    report: fn(Report<'_>),
+    /// Lines that could not be written and are not mentioned in the log yet.
+    failed: Option<DroppedLines>,
+    /// Lines lost since writing started to fail, if it still does.
+    failing: Option<u64>,
+    /// The last write stopped in the middle of a line.
+    cut: bool,
+}
+
+impl<W: Write, N: Fn(&DroppedLines) -> String> Log<W, N> {
+    fn write(&mut self, entry: Entry) {
+        let (text, lines, errors) = match entry {
+            Entry::Line { text, error } => (text, 1, u64::from(error)),
+            Entry::Dropped(dropped) => (
+                (self.notice)(&dropped).into_bytes(),
+                dropped.lines,
+                dropped.errors,
+            ),
+        };
+        let written = self.mention_failed().and_then(|()| self.put(&text));
+        match written {
+            Ok(()) => {
+                if let Some(missing) = self.failing.take() {
+                    (self.report)(Report::Works(missing));
+                }
+            }
+            Err(error) => {
+                if self.failing.is_none() {
+                    (self.report)(Report::Failing(&error));
+                }
+                *self.failing.get_or_insert_default() += lines;
+                let failure = Some(error.to_string());
+                match &mut self.failed {
+                    Some(failed) => {
+                        failed.lines += lines;
+                        failed.errors += errors;
+                        failed.failure = failure;
+                    }
+                    None => self.failed = Some(DroppedLines::new(lines, errors, failure)),
+                }
+            }
+        }
+    }
+
+    fn mention_failed(&mut self) -> io::Result<()> {
+        if let Some(failed) = &self.failed {
+            let notice = (self.notice)(failed);
+            self.put(notice.as_bytes())?;
+            self.failed = None;
+        }
+        Ok(())
+    }
+
+    /// Like `write_all`, but ends a line that an earlier failure cut short.
+    fn put(&mut self, text: &[u8]) -> io::Result<()> {
+        if self.cut {
+            self.output.write_all(b"\n")?;
+            self.cut = false;
+        }
+        let mut rest = text;
+        while !rest.is_empty() {
+            match self.output.write(rest) {
+                Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+                Ok(written) => {
+                    rest = &rest[written..];
+                    self.cut = !rest.is_empty();
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.output.flush()
+    }
+}
+
 /// Ends the thread once nobody can log any more.
 struct Handle(Arc<Shared>);
 
@@ -197,8 +302,8 @@ impl Drop for Handle {
 /// Takes log lines without ever waiting for whoever reads the log.
 ///
 /// A thread of its own writes them, at most 20 ms later. At most 1 MiB waits,
-/// and another 256 KiB of errors. What doesn't fit is dropped and counted, and
-/// a notice stands where the lines would have been.
+/// and another 256 KiB of errors. What doesn't fit or can't be written is
+/// dropped and counted, and a notice stands where the lines would have been.
 ///
 /// Each call to [`write`](Write::write) must hand over whole lines, so format
 /// them first: `writeln!` writes in pieces. Clones share the queue.
@@ -227,12 +332,34 @@ impl LogWriter {
         output: impl Write + Send + 'static,
         notice: impl Fn(&DroppedLines) -> String + Send + 'static,
     ) -> io::Result<Self> {
-        Self::with(output, notice, WAITING_BYTES, GATHER)
+        Self::with(output, notice, |_| {}, WAITING_BYTES, GATHER)
+    }
+
+    /// Like [`Self::start`], for a log that isn't standard error. It says there
+    /// once that writing fails, and again when it works.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error if the thread can't be started.
+    pub fn start_file(
+        file: std::fs::File,
+        notice: impl Fn(&DroppedLines) -> String + Send + 'static,
+    ) -> io::Result<Self> {
+        let report = |report: Report<'_>| match report {
+            Report::Failing(error) => crate::print_error(format_args!(
+                "could not write to the log file: {error}. Log lines are missing until this works again."
+            )),
+            Report::Works(missing) => crate::print_error(format_args!(
+                "the log file can be written again; {missing} lines are missing"
+            )),
+        };
+        Self::with(file, notice, report, WAITING_BYTES, GATHER)
     }
 
     fn with(
         output: impl Write + Send + 'static,
         notice: impl Fn(&DroppedLines) -> String + Send + 'static,
+        report: fn(Report<'_>),
         limit: usize,
         gather: Duration,
     ) -> io::Result<Self> {
@@ -243,10 +370,18 @@ impl LogWriter {
             gather,
         });
         let handle = Handle(Arc::clone(&shared));
+        let log = Log {
+            output,
+            notice,
+            report,
+            failed: None,
+            failing: None,
+            cut: false,
+        };
         // Not part of the runtime, because it may block for ever.
         std::thread::Builder::new()
             .name("log".into())
-            .spawn(move || shared.write_entries(output, notice))?;
+            .spawn(move || shared.write_entries(log))?;
         Ok(Self {
             handle: Arc::new(handle),
             error: false,
@@ -282,6 +417,10 @@ impl LogWriter {
 
     /// Reports panics here instead of straight to standard error, where a panic
     /// would wait for the reader too. This replaces the process's panic hook.
+    ///
+    /// A panicking thread waits until its message is written, for up to a
+    /// second: a second panic during cleanup, for example, ends the process at
+    /// once on any thread.
     pub fn catch_panics(&self) {
         let log = self.for_errors();
         std::panic::set_hook(Box::new(move |panic| {
@@ -294,9 +433,15 @@ impl LogWriter {
                 format!("\nthread '{name}' {panic}\n")
             };
             let _ = log.clone().write_all(text.as_bytes());
-            // These end the process without returning to `main`.
-            if name == "main" || cfg!(panic = "abort") {
-                log.drain();
+            log.drain();
+            // After these, Rust writes one more line straight to standard error
+            // before it aborts, and that could wait for ever.
+            if panic
+                .payload()
+                .downcast_ref::<&str>()
+                .is_some_and(|message| ABORTING.contains(message))
+            {
+                std::process::abort();
             }
         }));
     }

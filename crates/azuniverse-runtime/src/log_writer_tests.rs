@@ -33,7 +33,8 @@ fn start(
         wait,
         written: Arc::clone(&written),
     };
-    let log = LogWriter::with(output, |dropped| format!("{dropped}\n"), limit, gather)?;
+    let notice = |dropped: &DroppedLines| format!("{dropped}\n");
+    let log = LogWriter::with(output, notice, |_| {}, limit, gather)?;
     Ok((log, move || {
         String::from_utf8_lossy(&written.lock().unwrap_or_else(PoisonError::into_inner))
             .into_owned()
@@ -52,7 +53,11 @@ fn line(number: usize) -> String {
 
 /// Room for `count` lines of this size.
 fn room_for(count: usize) -> usize {
-    count * Entry::Line(line(0).into_bytes()).cost()
+    let line = Entry::Line {
+        text: line(0).into_bytes(),
+        error: false,
+    };
+    count * line.cost()
 }
 
 fn soon(condition: impl Fn() -> bool) {
@@ -234,5 +239,83 @@ fn gathered_lines_are_written_without_another_line_or_a_drain() -> io::Result<()
         log.write_all(line(number).as_bytes())?;
         soon(|| read().ends_with(&line(number)));
     }
+    Ok(())
+}
+
+/// Takes `room` more bytes and then fails, like a full disk.
+struct Disk {
+    room: Arc<Mutex<usize>>,
+    written: Arc<Mutex<Vec<u8>>>,
+}
+
+impl Write for Disk {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        let mut room = self.room.lock().unwrap_or_else(PoisonError::into_inner);
+        let fits = data.len().min(*room);
+        if fits == 0 {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        *room -= fits;
+        self.written
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend_from_slice(&data[..fits]);
+        Ok(fits)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn failed_writes_are_counted_and_reported_once_until_they_work_again() -> io::Result<()> {
+    static REPORTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let report = |report: Report<'_>| {
+        let text = match report {
+            Report::Failing(error) => format!("failing: {:?}", error.kind()),
+            Report::Works(missing) => format!("works, {missing} missing"),
+        };
+        REPORTS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(text);
+    };
+    let (room, written) = (Arc::new(Mutex::new(14)), Arc::default());
+    let disk = Disk {
+        room: Arc::clone(&room),
+        written: Arc::clone(&written),
+    };
+    let notice = |dropped: &DroppedLines| format!("{dropped}\n");
+    let mut log = LogWriter::with(disk, notice, report, WAITING_BYTES, GATHER)?;
+    let more_room = |bytes: usize| {
+        *room.lock().unwrap_or_else(PoisonError::into_inner) = bytes;
+    };
+
+    for number in 0..5 {
+        log.write_all(line(number).as_bytes())?;
+    }
+    log.for_errors().write_all(b"an error\n")?;
+    log.drain();
+    // Enough for the notice, but not for the line after it.
+    let failure = io::Error::from(io::ErrorKind::StorageFull);
+    let first =
+        format!("dropped 5 log lines, 1 of them errors, because writing failed: {failure}\n");
+    more_room(1 + first.len());
+    log.write_all(line(5).as_bytes())?;
+    log.drain();
+    more_room(usize::MAX);
+    log.write_all(line(6).as_bytes())?;
+    log.write_all(line(7).as_bytes())?;
+    log.drain();
+
+    let text = String::from_utf8_lossy(&written.lock().unwrap_or_else(PoisonError::into_inner))
+        .into_owned();
+    // The disk was full in the middle of the second line.
+    let second = format!("dropped 1 log lines because writing failed: {failure}\n");
+    let expected = [&line(0), "line\n", &first, &second, &line(6), &line(7)].concat();
+    assert_eq!(text, expected);
+    let reports = REPORTS.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(*reports, ["failing: StorageFull", "works, 6 missing"]);
     Ok(())
 }

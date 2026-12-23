@@ -13,9 +13,15 @@ Products get this when they update to this version, without code changes. Lines
 are written up to 20 ms later, so a killed process can lose the last 20 ms;
 errors are written at once.
 
-Products that end with `std::process::exit` should call the new
-`azuniverse_runtime::drain_log` first, and use `print_error` instead of `eprintln!` to
-say why they stop. `LogWriter` does the same without `tracing` (#103).
+**A log file that can't be written** no longer loses lines without a trace, for
+example on a full disk. They are counted in the log, and standard error says once
+that writing fails and once when it works again.
+
+**For product owners:** one change is needed in your code. Replace `eprintln!`
+with the new `azuniverse_runtime::print_error` where you say why a start failed
+or the process ends; `eprintln!` still waits for ever when nobody reads. Azguard,
+Azcrate and Azbus do this after `boot` returns. If you call `std::process::exit`,
+call `drain_log` first. `LogWriter` does all this without `tracing` (#103).
 
 ## [0.3.5] - 2026-12-23
 
