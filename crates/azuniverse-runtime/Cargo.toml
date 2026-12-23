@@ -26,6 +26,10 @@ name = "fatal_panics"
 harness = false
 
 [[test]]
+name = "panics"
+required-features = ["axum"]
+
+[[test]]
 name = "unread_log"
 required-features = ["axum"]
 

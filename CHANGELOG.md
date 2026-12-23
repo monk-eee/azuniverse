@@ -5,6 +5,11 @@ a patch release never does.
 
 ## Unreleased
 
+**For product owners: surviving a panic in one request.** A panic in any task
+still stops the process. `serve_arty_guarded` and `PanicGuard` let a product fail
+only the request or connection that panicked, once its locks and clean-up are
+safe. See [ADR-0019](docs/adr.d/0019-survive-panics-in-single-requests.md).
+
 **A log file that can't be opened now says why**, for example because its folder
 doesn't exist. For product owners: `LoggingError` includes the reason in its text,
 so remove your own `source()` from that message or it appears twice.

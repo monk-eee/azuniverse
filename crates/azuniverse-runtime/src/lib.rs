@@ -15,6 +15,8 @@
 //!   thread-per-core `arty` execution with a 1-thread passive Tokio reactor
 //!   (Azuifer ADR-0082), opt-in Seismograph monitor, `anyspawn` task spawning,
 //!   and component health probes.
+//! - [`PanicGuard`]: keeps the product running after a panic in one request or
+//!   connection. Products opt in once their locks and clean-up are safe.
 //! - Feature `axum` (enabled by default): [`Admin`], [`bind_admin`],
 //!   [`serve_admin`], [`Peer`], and [`serve_arty`] for `arty`-powered
 //!   Hyper/Axum HTTP serving. Non-`axum` emulators can disable default
@@ -45,6 +47,7 @@ pub mod health;
 mod log_writer;
 mod logging;
 mod page_origin;
+mod panics;
 mod refusal;
 #[cfg(feature = "axum")]
 mod serve_arty;
@@ -69,9 +72,10 @@ pub use health::{
 pub use log_writer::{DroppedLines, LogWriter};
 pub use logging::{LogFormat, LogSettings, LoggingError, drain_log, init_logging, print_error};
 pub use page_origin::{InvalidOrigin, PageOrigin, WebOrigin};
+pub use panics::{CaughtPanic, PanicGuard, Panicked, set_request_id};
 pub use refusal::discard_body;
 #[cfg(feature = "axum")]
-pub use serve_arty::{ConnectionDrain, Peer, serve_arty};
+pub use serve_arty::{ConnectionDrain, Peer, serve_arty, serve_arty_guarded};
 pub use shutdown::{Shutdown, shutdown_on_signal};
 #[cfg(feature = "tls")]
 pub use tls_listener::{TlsConnection, TlsListener};
