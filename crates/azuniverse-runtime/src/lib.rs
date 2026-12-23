@@ -40,6 +40,7 @@
 #[cfg(feature = "axum")]
 mod admin;
 mod admin_access;
+mod blocking;
 pub mod boot;
 mod cli;
 mod client;

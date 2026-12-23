@@ -138,9 +138,10 @@ that undoes a finished commit, and no child process that goes on.
 
 ## Blocking work
 
-Database calls and file access go through `exec::spawn_blocking`. A new thread
-starts whenever none is idle, so a slow job holds up no other. The limit is 512
-threads; `BootOptions::with_blocking_threads` changes it.
+Database calls and file access go through `exec::spawn_blocking`. Short jobs share
+a warm thread. As soon as one takes longer than about 0.25 ms, another thread takes
+over the others, so a slow job holds up no other. The limit is 512 threads;
+`BootOptions::with_blocking_threads` changes it.
 
 On Windows, files that are flushed at the same time slow each other down a lot. If
 your product calls `sync_all` from several requests, let them take turns there,

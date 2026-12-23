@@ -1,33 +1,37 @@
-//! The threads of a booted runtime: `arty`'s async workers, and Tokio's pool for
-//! blocking work.
+//! The threads of a booted runtime: `arty`'s async workers, and a pool of our own
+//! for blocking work.
 //!
 //! `arty`'s own blocking pool starts with one thread and adds one only when more
 //! than five jobs per thread are waiting or running. A single slow job, such as
-//! a large file, would then hold up all others. Tokio's pool starts a thread
-//! whenever none is idle, and ends it after ten idle seconds.
+//! a large file, would then hold up all others. See [`crate::blocking`].
 
+use crate::blocking;
 use arty::runtime::ThreadPool;
 use arty::runtime::thread::{BlockingTask, Error, Pool, Registry, RemoteRequest, RemoteTask};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Mutex, PoisonError};
 use tokio::runtime::Handle;
 
+/// Stopping the runtime drops this, and that waits for started work, like `arty`'s
+/// own pool. The reactor ends after that, so the work can use timers and sockets
+/// until then.
 pub(crate) struct Threads {
     workers: ThreadPool,
-    blocking: Handle,
-    /// Each job has a clone, so `finished` disconnects after the last one.
-    running: Option<Sender<()>>,
-    finished: Mutex<Receiver<()>>,
+    blocking: blocking::Pool<BlockingTask>,
 }
 
 impl Threads {
-    pub(crate) fn new(blocking: Handle) -> Self {
-        let (running, finished) = channel();
+    pub(crate) fn new(name: &str, limit: usize, reactor: Handle) -> Self {
+        let run = move |task: BlockingTask| {
+            let _reactor = reactor.enter();
+            task.run();
+        };
         Self {
             workers: ThreadPool::per_processor(),
-            blocking,
-            running: Some(running),
-            finished: Mutex::new(finished),
+            blocking: blocking::Pool::new(
+                format!("{name}-blocking"),
+                limit.max(1),
+                use_every_cpu(),
+                run,
+            ),
         }
     }
 }
@@ -46,21 +50,7 @@ impl Pool for Threads {
     }
 
     fn execute_blocking(&self, task: BlockingTask) {
-        let running = self.running.clone();
-        drop(self.blocking.spawn_blocking(move || {
-            task.run();
-            drop(running);
-        }));
-    }
-}
-
-/// Stopping the runtime waits for started work here, like `arty`'s own pool. The
-/// reactor ends after that, so the work can use timers and sockets until then.
-impl Drop for Threads {
-    fn drop(&mut self) {
-        self.running = None;
-        let finished = self.finished.get_mut();
-        let _ = finished.unwrap_or_else(PoisonError::into_inner).recv();
+        self.blocking.submit(task);
     }
 }
 

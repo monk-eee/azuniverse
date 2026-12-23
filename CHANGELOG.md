@@ -36,6 +36,11 @@ gives a JSON error, like every other bad request there.
 `localhost`, the page now says which options you need. Two are needed on purpose, and the
 README explains why ([#95](https://github.com/monk-eee/azuniverse/issues/95)).
 
+**Many short jobs are fast again on Linux.** With 0.3.7, products with several busy
+clients could get slower there, because each short database call woke another
+thread. Short jobs now share a warm thread, and a slow job still holds up no other.
+Products that start with `boot` get this when they update, without code changes.
+
 ## [0.3.8] - 2026-12-24
 
 **Upgrading from 0.3.7:** Stop the host, replace the `azuniverse` binary and
