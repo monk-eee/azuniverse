@@ -49,7 +49,7 @@ gets `403`, configure the product that receives the request, not just
 Azuniverse. Use only exact names you control, without a scheme or port.
 
 - For [Azguard 0.3.0](https://github.com/monk-eee/azguard/blob/v0.3.0/CHANGELOG.md)
-  sign-in and token requests or the [Azcrate 0.1.4 registry](https://github.com/monk-eee/azcrate/blob/v0.1.4/README.md),
+  sign-in and token requests or the [Azcrate 0.1.5 registry](https://github.com/monk-eee/azcrate/blob/v0.1.5/README.md),
   add `--allow-host NAME` to the product's `serve` command.
 - For the admin port of either product or [Azcipher 0.2.4](https://github.com/monk-eee/azcipher/blob/v0.2.4/CHANGELOG.md),
   use `--allow-admin-host NAME` instead. A container listening on a
@@ -75,7 +75,7 @@ Azguard mode).
   or build with `cargo build --locked --bin azuifer` from its checkout.
 - **Azcipher:** see [the v0.2.4 release and install guide](https://github.com/monk-eee/azcipher/blob/v0.2.4/docs/releases.md)
   or run `cargo build --locked -p azcipher-server --bin azcipher` from its checkout.
-- **Azbus:** build from the [v0.1.5 source](https://github.com/monk-eee/azbus/tree/v0.1.5) with
+- **Azbus:** build from the [v0.2.0 source](https://github.com/monk-eee/azbus/tree/v0.2.0) with
   `cargo build --locked -p azbus --bin azbus` (use a build that includes
   `--jwks-url` / `--jwks-issuer` / `--jwks-audience` for Azguard mode).
 - **Azguard:** build from the [v0.3.0 source](https://github.com/monk-eee/azguard/tree/v0.3.0)
@@ -156,7 +156,7 @@ them in **one command**, use the [end-to-end order example](../examples/local-st
   Azuifer, and Azbus all auto-refresh Azguard's live JWKS URL and enforce RS256 Entra ID tokens and RBAC roles.
 - Append `--with-ui` to either command to also start `azuniverse serve --in-memory --no-identity` and register the running emulators into the [Workbench UI](http://127.0.0.1:10010/ui).
 - Add `--with-azforge --with-ui` to browse [Azforge's sample repositories](#optional-local-git-with-azforge) alongside the order example.
-- Append `--with-azcrate` (with `--azcrate-registry <origin>`, default `http://127.0.0.1:5000`) to include [Azcrate v0.1.4](https://github.com/monk-eee/azcrate/tree/v0.1.4). In `azguard` mode the launcher sets `--jwks-url`; with `--with-ui` it registers Azcrate in the Workbench Registry Explorer.
+- Append `--with-azcrate` (with `--azcrate-registry <origin>`, default `http://127.0.0.1:5000`) to include [Azcrate v0.1.5](https://github.com/monk-eee/azcrate/tree/v0.1.5). In `azguard` mode the launcher sets `--jwks-url`; with `--with-ui` it registers Azcrate in the Workbench Registry Explorer.
 
 The Event Grid emulator is still planned.
 
