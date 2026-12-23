@@ -118,8 +118,9 @@ published.
 - `azuniverse-tls` verifies strict RFC 5280 extensions via `x509-parser` and
   real loopback TLS handshakes with Python 3.13+ `ssl.VERIFY_X509_STRICT`.
 - `azuniverse-runtime` proves root futures, `spawn`, `spawn_balanced`,
-  `spawn_blocking`, and HTTP admin requests execute on `arty` worker threads
-  (`<name>-async-*` / `<name>-blocking-*`), never Tokio workers.
+  `spawn_blocking`, and HTTP admin requests execute on `arty` workers
+  (`<name>-async-*`) or blocking threads (`<name>-blocking-*`), never on the
+  Tokio reactor's thread.
 - `cargo test --locked --workspace` (default features), `--all-features`,
   `cargo clippy -D warnings`, `cargo deny check`, and all repository Python
   audits pass at `0.2.0`.

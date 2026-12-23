@@ -111,6 +111,16 @@ behind: no poisoned lock, no half-done change, no clean-up after an `await` or
 that undoes a finished commit, and no child process that goes on.
 [ADR-0019](../../docs/adr.d/0019-survive-panics-in-single-requests.md) has the list.
 
+## Blocking work
+
+Database calls and file access go through `exec::spawn_blocking`. A new thread
+starts whenever none is idle, so a slow job holds up no other. The limit is 512
+threads; `BootOptions::with_blocking_threads` changes it.
+
+On Windows, files that are flushed at the same time slow each other down a lot. If
+your product calls `sync_all` from several requests, let them take turns there,
+together with its SQLite commits. On Linux, overlapping flushes are faster.
+
 ## CPU affinity on Linux
 
 An `arty` async worker can be pinned to one CPU. `exec::spawn_balanced`
