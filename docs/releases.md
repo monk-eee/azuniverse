@@ -140,8 +140,15 @@ around missing registry versions.
 ### Authenticate and publish
 
 Manual workflow [Publish crates](../.github/workflows/publish-crates.yml) runs
-the repository audits and 3-OS Rust checks first, then executes Stages 1 → 2 → 3
-inside the protected GitHub `release` environment (`dry_run: true` by default).
+the repository audits, then executes Stages 1 → 2 → 3 in the GitHub `release`
+environment (`dry_run: true` by default).
+
+- **To publish, wait for the tag's Release run to finish**, then start the
+  workflow from that tag: `gh workflow run publish-crates.yml --ref vX.Y.Z -f dry_run=false`.
+  It doesn't repeat the Rust checks. It stops unless the tag matches
+  `Cargo.toml`, the commit is on `main`, and a successful Release run was started
+  by pushing that tag at that commit. Previews don't count.
+- **A dry run** can start from any branch and runs the full 3-OS Rust checks.
 
 - **Bootstrap `0.1.0` with the `monk-eee` account (one-time API token).**
   crates.io requires a crate to exist before Trusted Publishing can be
