@@ -193,7 +193,9 @@ Choose the services your tests need and pin each image separately. Distribution
 channels vary by product: for example, [Azforge v0.1.1](https://github.com/monk-eee/azforge/releases/tag/v0.1.1)
 provides native archives but no crates.io package.
 
-Use isolated runners: both examples publish admin ports.
+Use isolated runners: both examples publish admin ports, and Azuifer uses the
+public development account key. Its `env` settings are required, because the
+image otherwise listens only inside its own container.
 
 ### GitHub Actions (multi-service example: Storage + Service Bus + Entra ID)
 
@@ -204,6 +206,11 @@ jobs:
     services:
       azuifer:
         image: ghcr.io/monk-eee/azuifer:0.5.3
+        env:
+          AZUIFER_BIND: 0.0.0.0
+          AZUIFER_IN_MEMORY: "true"
+          AZUIFER_SKIP_API_VERSION_CHECK: "true"
+          AZUIFER_ALLOW_DEV_KEY_ON_BIND: "true"
         ports: [10000:10000, 10001:10001, 10002:10002, 10005:10005]
       azbus:
         image: ghcr.io/monk-eee/azbus:0.1.4
@@ -240,6 +247,11 @@ resources:
   containers:
     - container: azuifer
       image: ghcr.io/monk-eee/azuifer:0.5.3
+      env:
+        AZUIFER_BIND: 0.0.0.0
+        AZUIFER_IN_MEMORY: "true"
+        AZUIFER_SKIP_API_VERSION_CHECK: "true"
+        AZUIFER_ALLOW_DEV_KEY_ON_BIND: "true"
       ports: [10000:10000, 10001:10001, 10002:10002, 10005:10005]
     - container: azbus
       image: ghcr.io/monk-eee/azbus:0.1.4
