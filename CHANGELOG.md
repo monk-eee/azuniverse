@@ -5,6 +5,9 @@ a patch release never does.
 
 ## Unreleased
 
+**Discover Local finds Azbus.** The Workbench noticed a running Azbus but left it out
+of the list. An Azbus that registers itself with `AZUNIVERSE_ADMIN_URL` always worked.
+
 ## [0.3.7] - 2026-12-24
 
 **Upgrading from 0.3.6:** Stop the host, replace the `azuniverse` binary and
