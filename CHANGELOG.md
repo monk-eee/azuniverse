@@ -5,6 +5,12 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.3.4] - 2026-12-23
+
+**Upgrading from 0.3.3:** Stop the host, replace the `azuniverse` binary and
+restart it with the same options. Names you added with `--allow-admin-host`
+still work. Admin refusals are now JSON instead of plain text.
+
 **Security:** Products that serve their admin API with `serve_admin` now
 refuse requests from other websites, as the `azuniverse` host does from
 v0.3.3. Azguard, Azbus and Azcrate get this when they update to this version.
@@ -42,6 +48,16 @@ router that `Admin::into_router` returns are not checked. If you call
 `axum` call `AdminAccess::check`. `DataHosts` offers the same private names,
 plus names you add, for data listeners. Nothing applies it until a product
 calls it.
+
+`azuniverse up` now checks that every product accepts the clock and fault
+options you asked for before it starts anything. If one doesn't, `up` names the
+product and the option and exits. Before, it started the stack and then shut it
+down. It also says what Azcipher and Azcrate need when you name them in
+`--with`; start those two separately.
+
+The host and its browser explorer are also available as a non-root Linux
+container image for amd64 and arm64. Publish its port on `127.0.0.1` only. See
+`docs/workbench-container.md`.
 
 ## [0.3.3] - 2026-12-23
 
