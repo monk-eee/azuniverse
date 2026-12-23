@@ -72,20 +72,23 @@ A token issued at a later time isn't valid yet.
 
 ### Where the code lives
 
-- `azuniverse-clock` gets one function with the whole contract. It takes the
-  method, the path, the raw query and an optional `TestClock`, all as plain text, and
-  returns the status and the JSON text. It says so if the path isn't one of the
-  five. It has no HTTP types and no new dependencies. A product with its own admin
-  server calls it after `AdminAccess::check`. The product can't forget the method or
-  the repeated-parameter rule, because the function checks them.
-- The clock is optional so that a product without `--test-clock` passes none and
-  gets `404`. Azuifer always has a clock internally and must not pass it then.
-- `azuniverse-runtime` gets a function behind the `axum` feature that returns the
-  five routes for the same optional clock. A product passes them to
-  `Admin::with_routes`, so the access rules apply.
+- **`azuniverse-clock`** gets one function with the clock's part of the contract. It
+  takes the method, the path, the raw query and an optional `TestClock` as plain text
+  and returns the status and the JSON text. It checks the method and refuses
+  repeated parameters. It has no HTTP types and no new dependencies.
+- **`azuniverse-runtime`** gets the function that products call. It takes the
+  `--test-clock` setting, the product's clock and its `AdminAccess`. For each request
+  it first refuses other websites with `AdminAccess::check`, then answers `404` if the
+  setting is off, and only then calls the clock function. A product that uses it
+  can't forget one of these steps. Products don't call the clock crate's function
+  directly.
+- The setting is separate from the clock on purpose. Azuifer always has a clock
+  internally, so a clock alone doesn't say that the user asked for one.
+- That function doesn't need `axum`, like `AdminAccess::check` today. Behind the `axum`
+  feature it is also available as five ready-made routes for `Admin::with_routes`.
 - `axum` stops at start-up if a path is added twice. A product that keeps its own
-  handler for one of the five paths, such as Azguard or Azcrate, calls the text
-  function from that handler instead of adding the ready-made routes.
+  handler for one of the five paths, such as Azguard or Azcrate, calls the
+  shared function from that handler instead of adding the ready-made routes.
 - The host uses the same code for its own clock.
 
 ### What changes for each product
@@ -128,7 +131,8 @@ not change these.
   paths that change the clock changes nothing. They need no HTTP server and no
   waiting.
 - Route tests in `azuniverse-runtime`: `404` without a clock, `405` for the wrong
-  method, and `403` for a foreign `Host` or `Origin`, before the clock changes.
+  method, and `403` for a foreign `Host` or `Origin`, before the clock changes. The same
+  cases pass through the function without `axum`.
 - One test in every product that adopts the routes: started without `--test-clock`,
   all five answer `404`.
 - The dependency list of `azuniverse-clock` doesn't change, and its public API names
