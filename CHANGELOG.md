@@ -25,8 +25,8 @@ clock one hour back, whether the clock stands still or runs.
 
 **For product owners: shared test clock routes.** `TestClockRoutes` in
 `azuniverse-runtime` answers the five `/clock` requests that the host sends, so that
-its clock can move your product too. It works with and without `axum`. No product
-follows the host's clock until it uses these routes. See
+its clock can move your product too. It works with and without `axum`. Azbus 0.2.0
+already answers all five; other products follow once they use these routes. See
 [ADR-0020](docs/adr.d/0020-share-one-set-of-test-clock-routes.md).
 
 **Clearer errors from the host's `/clock` routes.** A missing or repeated `at` or `by`
