@@ -5,6 +5,23 @@ a patch release never does.
 
 ## Unreleased
 
+**Security:** Every product built on `azuniverse-runtime` now refuses admin
+requests from other websites, as the `azuniverse` host does from v0.3.3.
+A product gets this when it updates to this version. Upgrade the products
+you run as they release.
+
+**Scripts and containers that use another name need a flag.** The admin
+listener answers `localhost`, `127.0.0.1` and `[::1]` on any published port.
+A request to a name such as `http://azguard:10051` gets 403 until you start
+that product with `--allow-admin-host azguard`. Repeat the flag for each
+name, without a port. `/healthz` and `/readyz` still answer any name, so
+container health checks don't change. That now includes the `azuniverse`
+host, whose v0.3.3 health checks needed an allowed name.
+
+For product authors: `Admin` applies the new `AdminAccess` policy by default.
+Flatten `AdminAccessArgs` into `serve` and pass the result to
+`Admin::with_access`. Servers that don't use `axum` call `AdminAccess::check`.
+
 ## [0.3.2] - 2026-12-20
 
 - **4-tab Entra ID Workbench & full Data Lake (DFS) + Azure Files Storage Explorer (`#78`):**

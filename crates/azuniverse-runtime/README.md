@@ -5,6 +5,29 @@ an admin HTTP listener, health and readiness reporting, structured logging,
 and graceful shutdown. The Oxidizer runtime bootstrap uses `arty` and
 `anyspawn`. Products supply their own routes and service behavior.
 
+## Who can call the admin listener
+
+`Admin` answers requests addressed to `localhost`, `127.0.0.1` or `[::1]`, on
+any port, and refuses requests that another website sends. `/healthz` and
+`/readyz` also answer other names, for container probes. Everything else gets
+403. This isn't authentication: any local program can call the admin API.
+
+To let operators add names, flatten the shared flag and pass it on:
+
+```rust,ignore
+#[derive(clap::Args)]
+struct Serve {
+    #[command(flatten)]
+    access: azuniverse_runtime::AdminAccessArgs, // --allow-admin-host NAME
+}
+
+let names = std::env::var("MYPRODUCT_ALLOW_ADMIN_HOST").ok();
+let admin = Admin::new("myproduct", "1.0.0")
+    .with_access(serve.access.resolve(names.as_deref())?);
+```
+
+Servers that don't use `axum` call `AdminAccess::check` before routing.
+
 ## CPU affinity on Linux
 
 An `arty` async worker can be pinned to one CPU. `exec::spawn_balanced`

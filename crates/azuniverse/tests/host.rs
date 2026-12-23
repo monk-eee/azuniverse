@@ -75,7 +75,7 @@ fn native_listener_checks_host_and_origin_before_routing() -> TestResult {
         vec![valid, ("Origin", "http://other.invalid")],
         vec![valid, ("Origin", "http://127.0.0.1:0")],
     ] {
-        let reply = raw_http(&host.admin, "GET", "/readyz", &fields, "")?;
+        let reply = raw_http(&host.admin, "GET", "/status", &fields, "")?;
         assert_eq!(reply.status, 403, "{fields:?}");
         assert!(reply.body.contains("127.0.0.1"));
     }
@@ -121,7 +121,7 @@ fn extra_admin_names_require_explicit_opt_in_even_without_ui() -> TestResult {
             "unlisted.invalid",
         ] {
             let value = format!("{name}:{port}");
-            let reply = raw_http(&host.admin, "GET", "/readyz", &[("Host", &value)], "")?;
+            let reply = raw_http(&host.admin, "GET", "/status", &[("Host", &value)], "")?;
             assert_eq!(
                 reply.status,
                 if allowed && name != "unlisted.invalid" {

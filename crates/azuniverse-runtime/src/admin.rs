@@ -12,8 +12,8 @@ use azuniverse_clock::Clock;
 use serde_json::{Map, Value};
 use tokio::net::TcpListener;
 
-use crate::Shutdown;
 use crate::health::{HealthRegistry, Readiness};
+use crate::{AdminAccess, Shutdown};
 
 const PROMETHEUS_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -25,7 +25,8 @@ pub type StatusFields = Arc<dyn Fn() -> Map<String, Value> + Send + Sync>;
 pub type MetricsRenderer = Arc<dyn Fn(Duration) -> String + Send + Sync>;
 
 /// Builder for the admin router: `/healthz`, `/readyz`, `/status`, optional
-/// `/metrics`, and product extension routes.
+/// `/metrics`, and product extension routes. Every route is behind
+/// [`AdminAccess`].
 pub struct Admin {
     product: String,
     version: String,
@@ -35,6 +36,7 @@ pub struct Admin {
     clock: Option<Arc<dyn Clock>>,
     health: Option<HealthRegistry>,
     extension: Option<Router>,
+    access: AdminAccess,
 }
 
 impl Admin {
@@ -50,6 +52,7 @@ impl Admin {
             clock: None,
             health: None,
             extension: None,
+            access: AdminAccess::new(),
         }
     }
 
@@ -105,7 +108,15 @@ impl Admin {
         self
     }
 
-    /// Builds the router; `admin_url` is reported by `/status`.
+    /// Replaces the default policy, which answers loopback names only, for
+    /// example to add the names given with `--allow-admin-host`.
+    pub fn with_access(mut self, access: AdminAccess) -> Self {
+        self.access = access;
+        self
+    }
+
+    /// Builds the router; `admin_url` is reported by `/status`. Requests the
+    /// [`AdminAccess`] policy refuses get 403 before routing.
     pub fn into_router(self, admin_url: impl Into<String>) -> Router {
         let state = Arc::new(AdminState {
             product: self.product,
@@ -128,10 +139,11 @@ impl Admin {
             core
         };
         let core = core.with_state(state);
-        match self.extension {
+        let router = match self.extension {
             Some(extension) => core.fallback_service(extension),
             None => core,
-        }
+        };
+        self.access.protect(router)
     }
 }
 

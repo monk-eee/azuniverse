@@ -35,3 +35,4 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0014: Run GitHub and Azure Repos locally with Azforge](0014-azforge.md) | Accepted |
 | ADR-0015: Workbench container image | Reserved |
 | [ADR-0016: Stream explorer transfers, page previews and measure Workbench startup](0016-stream-explorer-transfers.md) | Accepted |
+| [ADR-0017: Check Host and Origin on every admin listener](0017-check-host-and-origin-on-admin-listeners.md) | Proposed |

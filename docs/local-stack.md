@@ -22,7 +22,8 @@ Use `http://127.0.0.1:10010` or the URL printed by `azuniverse serve` or
 explorer route, even with `--no-ui`. Use a loopback address or `localhost`
 and the actual admin port. Browsers must send the same HTTP origin when
 they send an `Origin` header. `curl` and product registrations don't need
-an Origin. The explorer cannot forward requests to the host's own listeners.
+an Origin. `/healthz` and `/readyz` answer any host name when there is no
+Origin, so container health checks work. The explorer cannot forward requests to the host's own listeners.
 
 For a trusted product container that already has a route to the host,
 start the host with `--allow-admin-host host.docker.internal` and set
