@@ -70,6 +70,65 @@ pub fn find_on_path(name: &str, path: Option<OsString>) -> Option<PathBuf> {
     })
 }
 
+fn controls(config: &RuntimeConfig) -> Vec<String> {
+    let mut flags = Vec::new();
+    if let Some(clock) = config.test_clock.to_clock() {
+        flags.push(if clock.is_frozen() {
+            format!("--test-clock={}", rfc3339_millis(clock.now_millis()))
+        } else {
+            "--test-clock".to_owned()
+        });
+    }
+    if config.fault_injection {
+        flags.push("--fault-injection".to_owned());
+    }
+    flags
+}
+
+async fn preflight(programs: &[(String, PathBuf)], flags: &[String]) -> Result<(), AppError> {
+    let mut problems = Vec::new();
+    for (name, program) in programs {
+        // These products require choices that `up` cannot make on the user's behalf.
+        match name.as_str() {
+            "azcipher" => {
+                problems.push("azcipher requires a TLS option or --insecure-http".to_owned());
+                continue;
+            }
+            "azcrate" => {
+                problems.push("azcrate requires --registry <ORIGIN>".to_owned());
+                continue;
+            }
+            _ => {}
+        }
+        for flag in flags {
+            // The released CLIs parse each preceding option before handling --help.
+            let mut command = Command::new(program);
+            command
+                .args(["serve", flag.as_str(), "--help"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true);
+            let status = tokio::time::timeout(Duration::from_secs(5), command.status())
+                .await
+                .map_err(|_| ohno::app_err!("timed out checking `{name}` with `{flag}`"))?
+                .into_app_err_with(|| format!("could not check `{name}` with `{flag}`"))?;
+            if !status.success() {
+                problems.push(format!(
+                    "`{name}` rejected `{flag}` during --help ({status})"
+                ));
+            }
+        }
+    }
+    if !problems.is_empty() {
+        let details = problems.join("; ");
+        return Err(ohno::app_err!(
+            "cannot start stack: {details}. Remove unsupported options or start the affected products separately with AZUNIVERSE_ADMIN_URL"
+        ));
+    }
+    Ok(())
+}
+
 pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
     validate_names(&args.with)?;
     let mut programs = Vec::new();
@@ -79,6 +138,8 @@ pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
         programs.push((name.clone(), program));
     }
 
+    let flags = controls(&config);
+    preflight(&programs, &flags).await?;
     let running = host::start(&config, &args.host).await?;
     crate::announce(&running);
     // The watcher returns on its own once the host shuts down.
@@ -91,7 +152,7 @@ pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
     let mut products = Vec::new();
     let mut failure = None;
     for (name, program) in programs {
-        match launch(&name, &program, &config, &running).await {
+        match launch(&name, &program, &flags, &running).await {
             Ok(mut child) => {
                 let stdin = child.stdin.take();
                 let (kill, killed) = oneshot::channel();
@@ -150,7 +211,7 @@ pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
 async fn launch(
     name: &str,
     program: &Path,
-    config: &RuntimeConfig,
+    flags: &[String],
     running: &host::Running,
 ) -> Result<Child, AppError> {
     let mut command = Command::new(program);
@@ -163,16 +224,7 @@ async fn launch(
             command.arg("--in-memory");
         }
     }
-    if let Some(clock) = running.state.clock.as_ref() {
-        command.arg(if clock.is_frozen() {
-            format!("--test-clock={}", rfc3339_millis(clock.now_millis()))
-        } else {
-            "--test-clock".to_owned()
-        });
-    }
-    if config.fault_injection {
-        command.arg("--fault-injection");
-    }
+    command.args(flags);
     command.env(ADMIN_URL_ENV, &running.admin_url);
     if let Some(identity) = &running.identity_url {
         command.env(IDENTITY_URL_ENV, identity);

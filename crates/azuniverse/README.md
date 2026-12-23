@@ -85,6 +85,15 @@ register; launch them independently for the [local stack](../../docs/local-stack
 Launching a product doesn't automatically switch its clients to the host issuer
 or enroll it in clock fan-out.
 
+Before opening listeners or creating host data, `up` checks each requested
+clock and fault option with `<name> serve <option> --help`. It reports the
+product and rejected option rather than silently dropping the control.
+Azuifer 0.5.3 accepts `--test-clock` and `--fault-injection` but not a
+timestamp. Azforge 0.1.0 accepts neither. To use the controls with Azuifer,
+start Azforge separately with `AZUNIVERSE_ADMIN_URL` set to the host URL.
+`up` also rejects Azcipher and Azcrate because it cannot supply their
+required TLS choice and registry address.
+
 If any product exits, `up` stops the others and fails. On shutdown it closes
 each product's standard input, waits up to `--shutdown-timeout-secs`, then
 kills any product still running.
