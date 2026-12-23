@@ -19,6 +19,8 @@ jobs:
           persist-credentials: false
           path: platform
       - name: Extract published host, storage and Git archives and verify checksums
+        env:
+          HOST_VERSION: '0.3.3'
         run: python platform/tests/soak-setup.py
       - name: Install Chromium driver
         shell: bash

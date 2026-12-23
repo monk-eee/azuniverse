@@ -20,8 +20,9 @@ def extract(name, data):
     subprocess.run([str(path),'--version'], check=True)
 
 pathlib.Path('bin').mkdir()
-base = 'https://github.com/monk-eee/azuniverse/releases/download/v0.3.3/'
-name = 'azuniverse-0.3.3-' + target
+version = os.environ['HOST_VERSION']
+base = f'https://github.com/monk-eee/azuniverse/releases/download/v{version}/'
+name = f'azuniverse-{version}-{target}'
 checksums = urllib.request.urlopen(base+'SHA256SUMS', timeout=90).read().decode('ascii')
 digest, = [line.split()[0] for line in checksums.splitlines() if line.split()[1] == name]
 host = urllib.request.urlopen(base+name, timeout=90).read()
