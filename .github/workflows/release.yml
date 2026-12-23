@@ -500,8 +500,13 @@ jobs:
       - name: Point latest at this image if it's the newest stable release
         run: |
           set -euo pipefail
-          newest=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          stable=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$')
+          if ! grep -Fxq "$GITHUB_REF_NAME" <<< "$stable"; then
+            echo "::error::GitHub doesn't list $GITHUB_REF_NAME yet, rerun this job"
+            exit 1
+          fi
+          newest=$(sort -V <<< "$stable" | tail -1)
           if [[ "$newest" != "$GITHUB_REF_NAME" ]]; then
             echo "::notice::latest stays where it is: $newest is newer than $GITHUB_REF_NAME"
             exit 0
