@@ -236,7 +236,10 @@ impl fmt::Display for TlsError {
             }
             Self::InvalidTime => "time is outside the certificate validity window",
             Self::InvalidSan => "invalid DNS or IP subject alternative name",
-            Self::TooManySans => "too many subject alternative names",
+            Self::TooManySans => {
+                "too many names: the certificate would be larger than the 32 KiB that Windows \
+                 clients accept; a wildcard such as *.example.com covers many"
+            }
             Self::InvalidPfx => "invalid PKCS#12 bundle or password",
             Self::MissingPfxIdentity => "PKCS#12 contains no private key with a certificate chain",
             Self::AmbiguousPfxIdentity => "PKCS#12 contains more than one private-key identity",
