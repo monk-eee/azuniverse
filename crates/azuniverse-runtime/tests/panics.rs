@@ -272,7 +272,8 @@ fn over_http2_the_clean_up_of_a_request_is_guarded_too() -> TestResult {
                     set_request_id("inner");
                     Body::new(BreaksOff(0))
                 };
-                inner.run(answer).await.map_err(|error| error.to_string())
+                let answer = inner.run(inner.run(answer)).await.flatten();
+                answer.map_err(|error| error.to_string())
             }),
         );
     let counted = guard.clone();

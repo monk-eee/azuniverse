@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use azuniverse_runtime::{LogSettings, PanicGuard, init_logging};
 
 const CHILD: &str = "FATAL_PANIC";
+const LOG_FILE: &str = "FATAL_PANIC_LOG";
 
 struct PanicsAgain;
 
@@ -23,7 +24,10 @@ extern "C" fn foreign() {
 }
 
 fn child(kind: &str) -> Result<(), Box<dyn Error>> {
-    init_logging(&LogSettings::default())?;
+    init_logging(&LogSettings {
+        file: std::env::var_os(LOG_FILE).map(Into::into),
+        ..LogSettings::default()
+    })?;
     // More than the pipe and the queue hold together.
     for number in 0..6000 {
         tracing::info!(number, padding = "x".repeat(300), "before");
@@ -96,14 +100,32 @@ fn main() -> Result<(), Box<dyn Error>> {
         assert!(end.contains("the last words"), "{kind}: {end}");
         assert!(end.contains(last), "{kind}: {end}");
     }
+
+    let log = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("fatal_panics.log");
+    for (kind, last) in [
+        ("guarded cleanup", "another during cleanup"),
+        ("guarded foreign", "the last words"),
+    ] {
+        let _ = std::fs::remove_file(&log);
+        let mut child = command(kind)?;
+        let status = child.env(LOG_FILE, &log).stderr(Stdio::null()).status()?;
+        assert!(!status.success(), "{kind}");
+        let text = std::fs::read_to_string(&log)?;
+        assert!(text.contains("the last words"), "{kind}: not in the file");
+        assert!(text.contains(last), "{kind}: not in the file");
+    }
     Ok(())
 }
 
 fn start(kind: &str) -> std::io::Result<Child> {
-    Command::new(std::env::current_exe()?)
+    command(kind)?.stderr(Stdio::piped()).spawn()
+}
+
+fn command(kind: &str) -> std::io::Result<Command> {
+    let mut command = Command::new(std::env::current_exe()?);
+    command
         .env(CHILD, kind)
         .env_remove("RUST_BACKTRACE")
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
+        .stdout(Stdio::null());
+    Ok(command)
 }

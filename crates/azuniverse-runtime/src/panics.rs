@@ -247,8 +247,16 @@ impl PanicGuard {
         HOOK.call_once(|| {
             let previous = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |panic| {
-                if matches!(report_guarded(panic), Reported::No) {
-                    previous(panic);
+                match report_guarded(panic) {
+                    Reported::Guarded => {}
+                    Reported::MaybeLast => crate::drain_log(),
+                    Reported::No => {
+                        if aborts(panic) {
+                            // The report before this one may still be waiting.
+                            crate::drain_log();
+                        }
+                        previous(panic);
+                    }
                 }
             }));
         });
@@ -281,10 +289,10 @@ impl PanicGuard {
         let request = current().filter(|current| current.whole_request);
         Current {
             guard: self.clone(),
+            whole_request: request.is_some(),
             request_id: request
                 .map(|request| request.request_id)
                 .unwrap_or_default(),
-            whole_request: false,
         }
         .run(work)
         .await
@@ -378,13 +386,14 @@ pub(crate) mod http {
         }
 
         fn is_end_stream(&self) -> bool {
-            self.body.as_ref().is_none_or(Body::is_end_stream)
+            let ended = || self.body.as_ref().is_none_or(Body::is_end_stream);
+            // After a panic, the next poll decides what happens to the answer.
+            self.current.enter(ended).unwrap_or(false)
         }
 
         fn size_hint(&self) -> SizeHint {
-            self.body
-                .as_ref()
-                .map_or_else(SizeHint::new, Body::size_hint)
+            let hint = || self.body.as_ref().map(Body::size_hint);
+            self.current.enter(hint).ok().flatten().unwrap_or_default()
         }
     }
 }
