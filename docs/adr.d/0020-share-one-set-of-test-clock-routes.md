@@ -1,6 +1,6 @@
 # ADR-0020: Share one set of test clock routes
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
