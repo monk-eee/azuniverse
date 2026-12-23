@@ -123,7 +123,8 @@ impl AdminAccess {
     /// [`crate::serve_admin`] does this itself.
     #[must_use]
     pub fn for_listener(mut self, address: SocketAddr) -> Self {
-        self.private_names = !address.ip().is_loopback();
+        // `::ffff:127.0.0.1` is loopback too.
+        self.private_names = !address.ip().to_canonical().is_loopback();
         self
     }
 
@@ -172,7 +173,8 @@ impl AdminAccess {
     }
 
     /// Checks every request to `router`, including unknown paths, upgrades
-    /// and streams, before it is routed or its body is read.
+    /// and streams, before it is routed or its body is read. Routes added to
+    /// the result afterwards are not checked.
     #[cfg(feature = "axum")]
     pub fn protect(self, router: axum::Router) -> axum::Router {
         router.layer(axum::middleware::from_fn_with_state(

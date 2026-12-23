@@ -21,8 +21,11 @@ product-specific vulnerabilities to the relevant product maintainers.
 - Bind listeners to loopback (`127.0.0.1`) by default; non-loopback binds,
   faults, remote UI access, outbound integrations, and destructive operations
   require explicit opt-in.
-- Answer admin requests only when they are addressed to a loopback name, or
-  one the operator added, and were not sent by another website.
+- Refuse admin requests that another website sends. On loopback, answer only
+  loopback names and names the operator added. Listeners on other addresses
+  also answer IP addresses, single-label names and private suffixes. This is
+  not authentication: anyone who can reach such a listener can use its whole
+  admin API.
 - Sanitize recordings and logs before writing: never emit raw bearer tokens,
   account keys, SAS signatures, or private keys.
 - Refuse symlinks and path traversal in seed and storage directories.

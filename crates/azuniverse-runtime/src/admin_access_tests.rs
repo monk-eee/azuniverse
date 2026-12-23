@@ -219,6 +219,18 @@ fn private_names_are_answered_only_when_not_on_loopback() -> TestResult {
             "{host}"
         );
     }
+    for (address, answers) in [
+        ("127.0.0.2:10051", false),
+        ("[::1]:10051", false),
+        ("[::ffff:127.0.0.1]:10051", false),
+        ("[::]:10051", true),
+        ("[::ffff:10.0.0.7]:10051", true),
+        ("10.0.0.7:10051", true),
+    ] {
+        let access = AdminAccess::new().for_listener(address.parse()?);
+        let result = check(&access, "/status", &[("Host", "azguard:10051")])?;
+        assert_eq!(result.is_ok(), answers, "{address}");
+    }
     let page = [("Host", "azguard:10051"), ("Origin", "http://azguard:3000")];
     assert_eq!(
         check(&container, "/status", &page)?,
