@@ -74,8 +74,8 @@ async function events(){
 async function launch(){
   stage='launch';
   generation++;
-  bind=generation===3?'::1':'127.0.0.1';
-  origin='http://'+['127.0.0.1','localhost','[::1]'][generation-1]+':10010';
+  bind=generation%3===0?'::1':'127.0.0.1';
+  origin='http://'+['127.0.0.1','localhost','[::1]'][(generation-1)%3]+':10010';
   const env={...process.env,AZFORGE_CONFIG:config,AZUIFER_MEMORY_LIMIT:'1073741824',AZUIFER_HNS_ACCOUNTS:'devstoreaccount1'};
   const key=Object.keys(env).find(k=>k.toUpperCase()==='PATH');
   env[key]=bin+path.delimiter+env[key];
@@ -190,11 +190,11 @@ async function main(){
     }
   },2000);
   try{
-    let restart=start+duration/3;
+    let restart=start+1200000;
     do{
-      if(Date.now()>=restart&&generation<3){
+      if(Date.now()>=restart&&generation<6){
         stage='restart';active=false;await Promise.all([measuring,checking]);await sample();
-        await stop();counts.restarts++;await launch();restart+=duration/3;
+        await stop();counts.restarts++;await launch();await sample();restart+=1200000;
       }
       await loop();
     }while(Date.now()<start+duration);
@@ -202,7 +202,7 @@ async function main(){
     await Promise.all([measuring,checking]);
     if(failure)throw failure;
     assert(counts.traces>duration/5000);
-    assert.equal(generation,3);
+    assert.equal(generation,6);
     await sample();
   }finally{clearInterval(sampler);clearInterval(beat)}
 }

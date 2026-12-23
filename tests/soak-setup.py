@@ -20,6 +20,14 @@ def extract(name, data):
     subprocess.run([str(path),'--version'], check=True)
 
 pathlib.Path('bin').mkdir()
+base = 'https://github.com/monk-eee/azuniverse/releases/download/v0.3.3/'
+name = 'azuniverse-0.3.3-' + target
+checksums = urllib.request.urlopen(base+'SHA256SUMS', timeout=90).read().decode('ascii')
+digest, = [line.split()[0] for line in checksums.splitlines() if line.split()[1] == name]
+host = urllib.request.urlopen(base+name, timeout=90).read()
+assert hashlib.sha256(host).hexdigest() == digest
+print(name, digest)
+extract('azuniverse',host)
 git = urllib.request.urlopen('https://github.com/monk-eee/azforge/releases/download/v0.1.0/azforge-0.1.0-'+target, timeout=90).read()
 assert hashlib.sha256(git).hexdigest()==git_digest
 extract('azforge',git)

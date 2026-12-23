@@ -18,20 +18,18 @@ jobs:
         with:
           persist-credentials: false
           path: platform
-      - name: Extract verified public storage and Git archives
+      - name: Extract published host, storage and Git archives and verify checksums
         run: python platform/tests/soak-setup.py
-      - name: Build merged host and install Chromium driver
+      - name: Install Chromium driver
         shell: bash
         run: |
           git --version
           npm install --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
-          cd platform
-          git rev-parse HEAD
-          cargo build --release --locked -q --bin azuniverse
-          if [[ "$RUNNER_OS" == Windows ]]; then cp target/release/azuniverse.exe ../bin/; else cp target/release/azuniverse ../bin/; fi
-          ../bin/azuniverse --version
       - name: Exercise a single browser session
-        run: node platform/tests/soak.cjs 10
+        run: node platform/tests/soak.cjs 120
+      - name: Compare memory at equal ages within each host lifetime
+        if: always()
+        run: python platform/tests/soak-memory.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
