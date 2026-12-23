@@ -20,7 +20,7 @@ const PRIVATE_SUFFIXES: [&str; 5] = ["localhost", "internal", "local", "invalid"
 /// An exact extra name a listener answers to, without a scheme,
 /// wildcard, port or path.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AllowedHost(String);
+pub struct AllowedHost(pub(crate) String);
 
 impl FromStr for AllowedHost {
     type Err = InvalidHost;
@@ -38,6 +38,23 @@ impl FromStr for AllowedHost {
             return Err(InvalidHost);
         }
         Ok(Self(value.to_owned()))
+    }
+}
+
+impl AllowedHost {
+    /// The comma-separated names in an environment variable. Blank entries
+    /// are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidHost`] for the first entry that is not a plain name.
+    pub fn parse_list(value: &str) -> Result<Vec<Self>, InvalidHost> {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::parse)
+            .collect()
     }
 }
 
@@ -70,13 +87,7 @@ impl AdminAccessArgs {
     ///
     /// Returns [`InvalidHost`] when `env` holds something other than names.
     pub fn resolve(self, env: Option<&str>) -> Result<AdminAccess, InvalidHost> {
-        let from_env = env
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::parse::<AllowedHost>)
-            .collect::<Result<Vec<_>, _>>()?;
+        let from_env = AllowedHost::parse_list(env.unwrap_or_default())?;
         Ok(AdminAccess::new()
             .allow_hosts(self.allow_admin_host)
             .allow_hosts(from_env))
@@ -242,7 +253,7 @@ impl std::error::Error for AdminRefusal {}
 
 /// The single name and port the client addressed. HTTP/2 and absolute-form
 /// requests carry it in the URI; a `Host` header must then agree.
-fn target<'a>(uri: &'a Uri, headers: &'a HeaderMap) -> Option<(&'a str, u16)> {
+pub(crate) fn target<'a>(uri: &'a Uri, headers: &'a HeaderMap) -> Option<(&'a str, u16)> {
     let mut hosts = headers.get_all(HOST).iter();
     let header = match hosts.next() {
         Some(value) => Some(split_authority(value.to_str().ok()?)?),
@@ -291,7 +302,7 @@ fn is_loopback(name: &str) -> bool {
 }
 
 /// Whether `name` is an IP address, a single label or under a private suffix.
-fn is_private(name: &str) -> bool {
+pub(crate) fn is_private(name: &str) -> bool {
     if let Some(rest) = name.strip_prefix('[') {
         return rest
             .strip_suffix(']')

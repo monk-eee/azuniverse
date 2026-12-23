@@ -38,8 +38,10 @@ For product authors: `serve_admin` applies the new `AdminAccess` policy.
 Flatten `AdminAccessArgs` into `serve` and pass the result to
 `Admin::with_access`. Add routes with `Admin::with_routes`: routes added to the
 router that `Admin::into_router` returns are not checked. If you call
-`into_router` yourself, use `AdminAccess::for_listener`. Servers that don't use `axum` call
-`AdminAccess::check`.
+`into_router` yourself, use `AdminAccess::for_listener`. Servers that don't use
+`axum` call `AdminAccess::check`. `DataHosts` offers the same private names,
+plus names you add, for data listeners. Nothing applies it until a product
+calls it.
 
 ## [0.3.3] - 2026-12-23
 
