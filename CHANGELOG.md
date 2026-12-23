@@ -19,9 +19,10 @@ it (#108).
 **Dropped stores close:** a `Store` that was dropped without `close()` kept its
 writer thread, memory and database until the process ended. This mostly affected
 test suites that open many stores. Dropping the last clone now closes it and waits
-up to 5 seconds for queued writes. The directory stays locked until those writes are
-saved. Products get this when they update, without code changes. `close()` is still the
-better choice: it doesn't block the thread, and it reports a failed writer (#109).
+up to 5 seconds for queued writes. Later ones are still saved if the process keeps
+running, and the directory stays locked until they are. Products get this when they
+update, without code changes. `close()` is still the better choice: it doesn't block
+the thread, and it reports a failed writer (#109).
 
 **A log that nobody reads no longer stops a server:** if a script started
 `azuniverse`, or a product that uses `init_logging`, with a pipe for standard error

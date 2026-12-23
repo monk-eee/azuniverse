@@ -88,8 +88,9 @@ type ReaderFactory = Arc<dyn Fn() -> Result<Connection, StoreError> + Send + Syn
 ///
 /// Prefer [`Self::close`], which waits without blocking the thread and reports
 /// a failed writer. Dropping the last clone also closes the store: it blocks
-/// for up to 5 seconds while queued writes finish. If they take longer, they
-/// still finish, and the directory stays locked until they have.
+/// for up to 5 seconds while queued writes finish. Writes that take longer still
+/// finish if the process keeps running, and the directory stays locked until
+/// they have. If the process ends first, they are lost.
 #[derive(Clone)]
 pub struct Store {
     inner: Arc<Inner>,
