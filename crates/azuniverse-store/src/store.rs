@@ -1,6 +1,6 @@
 use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -116,6 +116,9 @@ struct Inner {
     readers: Arc<ReaderPool>,
     open_reader: ReaderFactory,
     lock: Mutex<Option<Arc<DirectoryLock>>>,
+    /// Only in memory, where SQLite locks whole tables. If a read and a write took two of them in
+    /// opposite order, SQLite would fail one. So a write runs alone, on the thread that holds this.
+    tables: Option<Arc<RwLock<()>>>,
     spawner: Spawner,
 }
 
@@ -359,7 +362,8 @@ impl Store {
         self.enqueue_write(move |db| Ok(op(db))).await
     }
 
-    /// Runs `op` in a read transaction on a pooled read-only connection.
+    /// Runs `op` in a read transaction on a pooled read-only connection. In
+    /// memory, it waits for the current write, and writes wait for it.
     ///
     /// # Errors
     ///
@@ -374,10 +378,15 @@ impl Store {
         let mut lease = self.inner.readers.acquire().await?;
         let spawner = self.inner.spawner.clone();
         let request = carry_request();
+        let tables = self.inner.tables.clone();
         spawner
             .spawn_blocking(move || {
                 let db = lease.connection_mut()?;
+                let shared = tables
+                    .as_deref()
+                    .map(|tables| tables.read().unwrap_or_else(PoisonError::into_inner));
                 let result = catch(request, || run_read(db, op));
+                drop(shared);
                 drop(lease);
                 result.unwrap_or(Err(StoreError::Panicked))
             })
@@ -560,8 +569,14 @@ impl Store {
     {
         let (reply, response) = oneshot();
         let request = carry_request();
+        let tables = self.inner.tables.clone();
         let job: Job = Box::new(move |db| {
+            let alone = tables
+                .as_deref()
+                .map(|tables| tables.write().unwrap_or_else(PoisonError::into_inner));
             let result = catch(request, || op(db));
+            // What follows the commit may read again.
+            drop(alone);
             reply.send(result.unwrap_or(Err(StoreError::Panicked)));
         });
         self.inner.queue.send_async(job).await?;
@@ -615,6 +630,7 @@ fn open_blocking(
             )
         }
     };
+    let tables = lock_guard.is_none().then(Arc::default);
     schema.migrate(&mut writer)?;
     let readers = (0..reader_count)
         .map(|_| open_reader())
@@ -642,6 +658,7 @@ fn open_blocking(
             readers: ReaderPool::new(readers),
             open_reader,
             lock: Mutex::new(lock_guard),
+            tables,
             spawner,
         }),
     })

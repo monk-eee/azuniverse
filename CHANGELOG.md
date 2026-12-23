@@ -17,6 +17,12 @@ guard your other listener uses, and both share one count.
 A panic in the work of `azuniverse-store` is now reported with its request and counted
 as well. The store depends on `azuniverse-runtime` for that.
 
+**Requests no longer fail by chance with `--in-memory`.** When a read and a write used
+the same two tables at the same moment, one of them could fail with "database is
+deadlocked" or "database table is locked". In our test with Azbus that was up to 2 of 100
+lookups, and 1 of 100 publishes. A write now waits for the reads that are running, and
+then runs alone. Data on disk was never affected.
+
 **A failing `/metrics` says so.** If the code that writes the metrics panicked, the
 answer was an empty page with status 200. Now it's a 500.
 
