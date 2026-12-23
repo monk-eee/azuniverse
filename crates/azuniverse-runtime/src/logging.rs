@@ -152,8 +152,8 @@ pub enum LoggingError {
 impl fmt::Display for LoggingError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::OpenFile(_) => f.write_str("could not open the log file"),
-            Self::StartWriter(_) => f.write_str("could not start the log writer"),
+            Self::OpenFile(error) => write!(f, "could not open the log file: {error}"),
+            Self::StartWriter(error) => write!(f, "could not start the log writer: {error}"),
             Self::AlreadyInitialized(_) => f.write_str("logging is already initialized"),
         }
     }

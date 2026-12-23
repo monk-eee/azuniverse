@@ -23,8 +23,11 @@ fn json_logs_append_to_a_file_and_reinitialization_is_an_error() -> Result<(), B
         Err(error @ LoggingError::OpenFile(_)) => error,
         other => return Err(format!("expected OpenFile error, got {other:?}").into()),
     };
-    assert_eq!(open_err.to_string(), "could not open the log file");
-    assert!(open_err.source().is_some());
+    let reason = open_err.source().ok_or("the error has no source")?;
+    assert_eq!(
+        open_err.to_string(),
+        format!("could not open the log file: {reason}")
+    );
 
     let path = temp_log();
     let _ = std::fs::remove_file(&path);

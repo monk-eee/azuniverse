@@ -11,6 +11,7 @@ use std::io::{self, Write};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use crate::panics::Reported;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::time::{FormatTime as _, SystemTime};
@@ -26,13 +27,6 @@ const WAITING_BYTES: usize = 1 << 20;
 const GATHER: Duration = Duration::from_millis(20);
 /// How long a stopping process waits for the last lines to be written.
 const DRAIN_LIMIT: Duration = Duration::from_secs(1);
-
-/// What Rust says when a panic can't unwind any further. There is no stable way
-/// to ask; `tests/fatal_panics.rs` notices if the words change.
-const ABORTING: [&str; 2] = [
-    "panic in a destructor during cleanup",
-    "panic in a function that cannot unwind",
-];
 
 /// Lines that are missing from the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -423,7 +417,13 @@ impl LogWriter {
     /// once on any thread.
     pub fn catch_panics(&self) {
         let log = self.for_errors();
+        crate::panics::hook_is_set();
         std::panic::set_hook(Box::new(move |panic| {
+            match crate::panics::report_guarded(panic) {
+                Reported::No => {}
+                Reported::Guarded => return,
+                Reported::MaybeLast => return log.drain(),
+            }
             let thread = std::thread::current();
             let name = thread.name().unwrap_or("<unnamed>");
             let trace = Backtrace::capture();
@@ -436,11 +436,7 @@ impl LogWriter {
             log.drain();
             // After these, Rust writes one more line straight to standard error
             // before it aborts, and that could wait for ever.
-            if panic
-                .payload()
-                .downcast_ref::<&str>()
-                .is_some_and(|message| ABORTING.contains(message))
-            {
+            if crate::panics::aborts(panic) {
                 std::process::abort();
             }
         }));

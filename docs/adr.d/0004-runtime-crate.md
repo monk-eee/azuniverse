@@ -58,6 +58,9 @@ Add `crates/azuniverse-runtime`, depending on the exact `=0.1.0` release of
   `LogWriter`, so a pipe that nobody reads can't stop a server
   ([#103](https://github.com/monk-eee/azuniverse/issues/103)). `LogWriter` is
   public and doesn't need `tracing`, because Azforge and Azcipher don't use it.
+- Since 0.3.7, `boot` runs blocking work on the pool of its Tokio reactor instead
+  of `arty`'s. That pool starts a thread whenever none is idle and ends it after
+  ten idle seconds, so a slow job, such as writing a large file, holds up no other.
 - `admin_get` and `format_uptime`, Azuifer's blocking HTTP/1.0 status client.
   Its response body is now capped at 1 MiB.
 
@@ -79,6 +82,10 @@ product is changed by this record.
   `unsafe`. `tracing-appender` has a thread of its own too, but its limit counts
   lines rather than bytes, it treats errors like any other line, and it doesn't
   write how many it dropped to the log.
+- `arty`'s own blocking pool: it starts with one thread and adds one only when more
+  than five jobs per thread are waiting or running. In Azuifer, small downloads
+  took five times as long beside one large upload. Starting four or more threads
+  at once fixes that case, but as many slow jobs block everything again.
 - An HTTP client such as `reqwest` for `status` and tests: a larger
   dependency surface. The extracted std-only client is reused by the
   integration tests.

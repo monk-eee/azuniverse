@@ -5,6 +5,34 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.3.7] - 2026-12-24
+
+**Upgrading from 0.3.6:** Stop the host, replace the `azuniverse` binary and
+restart it with the same options.
+
+**A slow job no longer holds up all others.** Under `boot`, work such as database
+calls and file writes started on a single thread, and a second one came only when
+more than five jobs were waiting. One large upload could make every small request
+wait. A thread now starts whenever none is idle, up to the same limit as before,
+and ends after ten idle seconds. Products that start with `boot` get this when
+they update, without code changes. Azcipher doesn't gain yet, because it starts its
+own threads.
+
+**For product owners:** more of your blocking work now overlaps. If you flush
+several files at once (`sync_all`), first let the flushes take turns on Windows,
+SQLite commits included, and update after that. There, overlapping flushes are
+several times slower than one after another. Azuifer does this from v0.6.0, and
+`azuniverse-store` already writes on one thread.
+
+**For product owners: surviving a panic in one request.** A panic in any task
+still stops the process. `serve_arty_guarded` and `PanicGuard` let a product fail
+only the request or connection that panicked, once its locks and clean-up are
+safe. See [ADR-0019](docs/adr.d/0019-survive-panics-in-single-requests.md).
+
+**A log file that can't be opened now says why**, for example because its folder
+doesn't exist. For product owners: `LoggingError` includes the reason in its text,
+so remove your own `source()` from that message or it appears twice.
+
 ## [0.3.6] - 2026-12-24
 
 **Upgrading from 0.3.5:** Stop the host, replace the `azuniverse` binary and

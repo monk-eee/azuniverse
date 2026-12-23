@@ -36,3 +36,5 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0015: Serve the Workbench from an official container image](0015-workbench-container.md) | Accepted |
 | [ADR-0016: Stream explorer transfers, page previews and measure Workbench startup](0016-stream-explorer-transfers.md) | Accepted |
 | [ADR-0017: Check Host and Origin on every admin listener](0017-check-host-and-origin-on-admin-listeners.md) | Accepted |
+| [ADR-0018: Give the admin listener its own address](0018-give-the-admin-listener-its-own-address.md) | Proposed |
+| [ADR-0019: Let a product survive a panic in a single request](0019-survive-panics-in-single-requests.md) | Proposed |
