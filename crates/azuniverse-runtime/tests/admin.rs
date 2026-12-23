@@ -2,8 +2,10 @@
 //! it over TCP with the crate's own client.
 
 use std::error::Error;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::io::{Read as _, Write as _};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use axum::Router;
@@ -41,6 +43,30 @@ impl Running {
     async fn get(&self, path: &str) -> Result<AdminResponse, Box<dyn Error + Send + Sync>> {
         let (url, path) = (self.url.clone(), path.to_owned());
         Ok(tokio::task::spawn_blocking(move || admin_get(&url, &path)).await??)
+    }
+
+    /// Sends exactly these headers, so a test controls `Host` and `Origin`.
+    async fn raw(
+        &self,
+        request_line: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<(u16, String), Box<dyn Error + Send + Sync>> {
+        let address = self.url.trim_start_matches("http://").to_owned();
+        let mut request = format!("{request_line}\r\nConnection: close\r\n");
+        for (name, value) in headers {
+            request.push_str(&format!("{name}: {value}\r\n"));
+        }
+        request.push_str("\r\n");
+        tokio::task::spawn_blocking(move || {
+            let mut stream = TcpStream::connect(address)?;
+            stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+            stream.write_all(request.as_bytes())?;
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply)?;
+            let status = reply.get(9..12).ok_or("short reply")?.parse()?;
+            Ok((status, reply))
+        })
+        .await?
     }
 
     async fn stop(self) -> TestResult {
@@ -313,4 +339,89 @@ fn admin_requests_run_on_arty_worker_threads_not_tokio() -> TestResult {
         );
     }
     Ok(())
+}
+
+/// Counts the requests that reach a product route.
+fn counting_admin() -> (Admin, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let routes = Router::new().route(
+        "/change",
+        post(move || {
+            let seen = Arc::clone(&seen);
+            async move {
+                seen.fetch_add(1, Ordering::SeqCst);
+                "changed\n"
+            }
+        }),
+    );
+    (Admin::new("demo", "1").with_routes(routes), calls)
+}
+
+#[tokio::test]
+async fn other_hosts_and_origins_are_refused_on_every_route_before_it_runs() -> TestResult {
+    let (admin, calls) = counting_admin();
+    let server = Running::start(admin).await?;
+    let own = server.url.trim_start_matches("http://").to_owned();
+    let port = own.rsplit_once(':').ok_or("no port")?.1;
+    let foreign = format!("other.example:{port}");
+    let foreign_origin = format!("http://{foreign}");
+    let refused = [
+        vec![("Host", foreign.as_str())],
+        vec![
+            ("Host", foreign.as_str()),
+            ("Origin", foreign_origin.as_str()),
+        ],
+        vec![("Host", own.as_str()), ("Origin", "https://other.example")],
+        vec![("Host", own.as_str()), ("Origin", "null")],
+    ];
+    for line in [
+        "GET /status HTTP/1.1",
+        "GET /missing HTTP/1.1",
+        "POST /change HTTP/1.1",
+    ] {
+        for headers in &refused {
+            let (status, reply) = server.raw(line, headers).await?;
+            assert_eq!(status, 403, "{line} {headers:?}");
+            assert!(reply.contains("127.0.0.1"), "{reply}");
+        }
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "a refused request ran");
+
+    let origin = format!("http://{own}");
+    for headers in [
+        vec![("Host", own.as_str())],
+        vec![("Host", own.as_str()), ("Origin", origin.as_str())],
+    ] {
+        let (status, _) = server.raw("POST /change HTTP/1.1", &headers).await?;
+        assert_eq!(status, 200, "{headers:?}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn a_refusal_does_not_wait_for_the_request_body() -> TestResult {
+    let (admin, calls) = counting_admin();
+    let server = Running::start(admin).await?;
+    let headers = [("Host", "other.example"), ("Content-Length", "1000")];
+    let (status, _) = server.raw("POST /change HTTP/1.1", &headers).await?;
+    assert_eq!(status, 403);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn container_probes_may_use_any_host_name() -> TestResult {
+    let admin = Admin::new("demo", "1");
+    admin.readiness().set_ready(true);
+    let server = Running::start(admin).await?;
+    for path in ["/healthz", "/readyz"] {
+        let line = format!("GET {path} HTTP/1.1");
+        let (status, _) = server.raw(&line, &[("Host", "demo:10051")]).await?;
+        assert_eq!(status, 200, "{path}");
+        let page = [("Host", "demo:10051"), ("Origin", "https://other.example")];
+        assert_eq!(server.raw(&line, &page).await?.0, 403, "{path}");
+    }
+    server.stop().await
 }
