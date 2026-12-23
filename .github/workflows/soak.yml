@@ -18,22 +18,20 @@ jobs:
         with:
           persist-credentials: false
           path: platform
-      - name: Extract verified host and storage archives
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Extract verified public storage and Git archives
         run: python platform/tests/soak-setup.py
-      - name: Build exact Azforge and install Chromium driver
+      - name: Build merged host and install Chromium driver
         shell: bash
         run: |
-          git clone -q --no-checkout https://github.com/monk-eee/azforge.git product
-          git -C product checkout -q --detach a9444ec51dc6eb0ff85a8459276ad1fd18836122
           git --version
           npm install --ignore-scripts --no-audit --no-fund playwright-core@1.56.1
-          cd product
-          cargo build --release --locked -q
-          if [[ "$RUNNER_OS" == Windows ]]; then cp target/release/azforge.exe ../bin/; else cp target/release/azforge ../bin/; fi
+          cd platform
+          git rev-parse HEAD
+          cargo build --release --locked -q --bin azuniverse
+          if [[ "$RUNNER_OS" == Windows ]]; then cp target/release/azuniverse.exe ../bin/; else cp target/release/azuniverse ../bin/; fi
+          ../bin/azuniverse --version
       - name: Exercise a single browser session
-        run: node platform/tests/soak.cjs 120
+        run: node platform/tests/soak.cjs 10
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

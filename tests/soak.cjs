@@ -6,7 +6,8 @@ const {setTimeout:sleep} = require('node:timers/promises');
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const {createHash,randomBytes} = require('node:crypto');
 const win = process.platform==='win32', exe=win?'.exe':'';
-const origin='http://127.0.0.1:10010', duration=Number(process.argv[2])*60000;
+const duration=Number(process.argv[2])*60000;
+let origin, bind;
 const bin=path.resolve('bin'), config=path.resolve('catalog.toml');
 fs.writeFileSync(config, `[[github]]
 owner="fern"
@@ -20,7 +21,7 @@ repositories=[{name="guide-0"}]
 const counts={uploads:0,cancels:0,pages:0,traces:0,restarts:0,heartbeats:0,events:0};
 let active=false,host,exit,browser,storage,git,trace,failure,start,generation=0,latency=0,stage='start';
 function record(data) {
-  const row=JSON.stringify({s:Math.round((Date.now()-start)/1000),generation,...counts,...data});
+  const row=JSON.stringify({s:Math.round((Date.now()-start)/1000),generation,origin,...counts,...data});
   fs.appendFileSync('measurements.jsonl',row+'\n');
   console.log(row);
 }
@@ -43,7 +44,7 @@ async function metrics() {
       }
       const fds=fs.readdirSync(dir+'/fd'), sockets=new Set();
       for(const fd of fds){try{sockets.add(fs.readlinkSync(dir+'/fd/'+fd))}catch{}}
-      const connections=fs.readFileSync('/proc/net/tcp','utf8').trim().split('\n').map(r=>r.trim().split(/\s+/)).filter(a=>a[3]==='01'&&sockets.has(`socket:[${a[9]}]`)).length;
+      const connections=['tcp','tcp6'].flatMap(file=>fs.readFileSync('/proc/net/'+file,'utf8').trim().split('\n')).map(r=>r.trim().split(/\s+/)).filter(a=>a[3]==='01'&&sockets.has(`socket:[${a[9]}]`)).length;
       rows.push(`${name} ${rss} ${fds.length} ${connections}`);
     } catch(e){if(e.code!=='ENOENT'&&fs.existsSync(`/proc/${id}`))throw e}
   }
@@ -64,7 +65,7 @@ function button(page,name){return page.getByRole('button',{name,exact:true})}
 async function events(){
   await Promise.all(Array.from({length:12},async(_,i)=>{
     const route=i%2?'/jwks':'/.well-known/openid-configuration';
-    const response=await fetch('http://127.0.0.1:10011'+route,{signal:AbortSignal.timeout(5000)});
+    const response=await fetch(origin.replace(':10010',':10011')+route,{signal:AbortSignal.timeout(5000)});
     assert(response.ok);
     await response.arrayBuffer();
     counts.events++;
@@ -73,10 +74,12 @@ async function events(){
 async function launch(){
   stage='launch';
   generation++;
+  bind=generation===3?'::1':'127.0.0.1';
+  origin='http://'+['127.0.0.1','localhost','[::1]'][generation-1]+':10010';
   const env={...process.env,AZFORGE_CONFIG:config,AZUIFER_MEMORY_LIMIT:'1073741824',AZUIFER_HNS_ACCOUNTS:'devstoreaccount1'};
   const key=Object.keys(env).find(k=>k.toUpperCase()==='PATH');
   env[key]=bin+path.delimiter+env[key];
-  host=spawn(path.join(bin,'azuniverse'+exe),['up','--with','azuifer,azforge','--in-memory','--shutdown-on-stdin-eof','--shutdown-timeout-secs','30'],{env,stdio:['pipe','pipe','pipe']});
+  host=spawn(path.join(bin,'azuniverse'+exe),['up','--bind',bind,'--with','azuifer,azforge','--in-memory','--shutdown-on-stdin-eof','--shutdown-timeout-secs','30'],{env,stdio:['pipe','pipe','pipe']});
   let diagnostic='';
   for(const stream of [host.stdout,host.stderr])stream.on('data',b=>diagnostic=(diagnostic+b).slice(-1500));
   exit=once(host,'close');
@@ -187,11 +190,11 @@ async function main(){
     }
   },2000);
   try{
-    let restart=start+Math.min(duration/2,1200000);
+    let restart=start+duration/3;
     do{
-      if(Date.now()>=restart&&Date.now()<start+duration-15000){
+      if(Date.now()>=restart&&generation<3){
         stage='restart';active=false;await Promise.all([measuring,checking]);await sample();
-        await stop();counts.restarts++;await launch();restart+=1200000;
+        await stop();counts.restarts++;await launch();restart+=duration/3;
       }
       await loop();
     }while(Date.now()<start+duration);
@@ -199,6 +202,7 @@ async function main(){
     await Promise.all([measuring,checking]);
     if(failure)throw failure;
     assert(counts.traces>duration/5000);
+    assert.equal(generation,3);
     await sample();
   }finally{clearInterval(sampler);clearInterval(beat)}
 }
