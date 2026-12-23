@@ -61,6 +61,10 @@ product and the option and exits. Before, it started the stack and then shut it
 down. Azcipher and Azcrate still need options that `up` can't pass. If one of
 them fails to start, `up` now suggests the option it probably needs.
 
+**Certificates:** `azuniverse-tls` no longer stops at 64 names on a generated
+certificate. It stops when the certificate would be larger than 32 KiB, which is
+the most Windows clients accept. That's room for about 800 names of 35 characters.
+
 ## [0.3.3] - 2026-12-23
 
 **Upgrading from 0.3.2:** Stop the host, replace the `azuniverse` binary and
