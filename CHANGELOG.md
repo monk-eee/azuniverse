@@ -5,6 +5,12 @@ a patch release never does.
 
 ## Unreleased
 
+**Faster replies over plain HTTP on Linux:** a reply sent in several small writes
+no longer waits about 40 ms. In our tests, Azcrate answered two to four times as
+many small requests a second. Products get this when they update to this version,
+without code changes. Listeners with their own accept loop or TLS wrapper must
+set `TCP_NODELAY` themselves (#105).
+
 ## [0.3.4] - 2026-12-23
 
 **Upgrading from 0.3.3:** Stop the host, replace the `azuniverse` binary and
