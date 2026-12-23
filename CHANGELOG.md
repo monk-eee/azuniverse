@@ -9,12 +9,12 @@ a patch release never does.
 calls and file writes started on a single thread, and a second one came only when
 more than five jobs were waiting. One large upload could make every small request
 wait. A thread now starts whenever none is idle, up to the same limit as before,
-and ends after ten idle seconds. Products get this when they update, without code
-changes.
+and ends after ten idle seconds. Products that start with `boot` get this when
+they update, without code changes.
 
 **For product owners:** more of your blocking work now overlaps. If you flush
-several files at once (`sync_all`), let the flushes take turns on Windows, SQLite
-commits included. There, overlapping flushes are several times slower than one
+several files at once (`sync_all`), first let the flushes take turns on Windows,
+SQLite commits included, and update after that. There, overlapping flushes are several times slower than one
 after another. `azuniverse-store` already writes on one thread.
 
 ## [0.3.6] - 2026-12-24
