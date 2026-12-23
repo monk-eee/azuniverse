@@ -19,7 +19,7 @@ use azuniverse_identity::{
 };
 use azuniverse_runtime::{
     Admin, AdminAccess, HealthRegistry, Readiness, RuntimeConfig, Shutdown, StatusFields,
-    bind_admin, exec, serve_arty,
+    TestClockRoutes, bind_admin, exec, serve_arty,
 };
 use azuniverse_trace::{Redactor, RequestLog};
 use ohno::{AppError, IntoAppError as _};
@@ -268,17 +268,19 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
     }
 
     let fields = status_fields(&state, identity_url.clone(), ui_routes.is_some());
-    let mut routes = admin_api::router(Arc::clone(&state));
-    if let Some(ui) = ui_routes {
-        routes = routes.merge(ui);
-    }
-    let router = |access| {
+    let router = |access: AdminAccess| {
+        let clock_routes =
+            TestClockRoutes::new(config.test_clock, state.clock.clone(), access.clone());
+        let mut routes = admin_api::router(Arc::clone(&state), clock_routes);
+        if let Some(ui) = &ui_routes {
+            routes = routes.merge(ui.clone());
+        }
         Admin::new(PRODUCT, env!("CARGO_PKG_VERSION"))
             .with_health(health.clone())
             .with_readiness(readiness.clone())
             .with_clock(Arc::clone(&clock))
             .with_status_fields(Arc::clone(&fields))
-            .with_routes(routes.clone())
+            .with_routes(routes)
             .with_access(access)
             .into_router(&admin_url)
     };

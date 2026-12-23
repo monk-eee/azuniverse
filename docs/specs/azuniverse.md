@@ -126,7 +126,10 @@ A minimal role model products may opt into: role names mapped to allowed operati
 ### Test clock
 
 - `--test-clock <ISO8601>` starts frozen at that instant.
-- Admin API: `POST /clock/set`, `POST /clock/advance?by=PT1H`, `POST /clock/freeze`, `POST /clock/resume`.
+- Admin API: `GET /clock`, `POST /clock/set?at=`, `POST /clock/advance?by=PT1H`,
+  `POST /clock/freeze`, `POST /clock/resume`. The exact answers are in
+  [ADR-0020](../adr.d/0020-share-one-set-of-test-clock-routes.md). Products use
+  `TestClockRoutes` from `azuniverse-runtime`.
 - The host forwards clock changes to registered product admin endpoints only.
   Running products side by side or launching them with `up` does not itself
   synchronize their clocks.

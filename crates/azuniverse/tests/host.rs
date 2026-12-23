@@ -39,6 +39,15 @@ fn health_status_ui_and_discovery_are_served_until_stdin_closes() -> TestResult 
     );
     // Opt-in features are off: their routes do not exist.
     assert_eq!(get(&host.admin, "/clock")?.status, 404);
+    for change in [
+        "set?at=2030-01-01T00:00:00Z",
+        "advance?by=PT1H",
+        "freeze",
+        "resume",
+    ] {
+        let path = format!("/clock/{change}");
+        assert_eq!(post(&host.admin, &path, "{}")?.status, 404, "{path}");
+    }
     assert_eq!(get(&host.admin, "/faults")?.status, 404);
 
     assert!(host.stop()?.success());
@@ -315,6 +324,13 @@ fn clock_controls_and_checkpoints_change_the_shared_clock() -> TestResult {
     assert_eq!(
         post(&host.admin, "/clock/advance?by=P1M", "{}")?.status,
         400
+    );
+    // Any website can send a GET with an image tag.
+    let image = get(&host.admin, "/clock/advance?by=PT1H")?;
+    assert_eq!(image.status, 405);
+    assert_eq!(
+        get(&host.admin, "/clock")?.json()?["unix_ms"].as_i64(),
+        Some(start + 3_600_000)
     );
 
     let set = post(&host.admin, "/clock/set?at=2030-01-01T00:00:00Z", "{}")?.json()?;

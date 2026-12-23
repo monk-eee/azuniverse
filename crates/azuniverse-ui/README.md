@@ -35,7 +35,8 @@ individual times, medians and system CPU load for an unthrottled run, 4× CPU
 slowdown, and a simulated 1 Mbit/s down, 0.5 Mbit/s up, 150 ms latency link.
 It does not enable remote access. Compare the spread before attributing a
 change to the UI. The candidate must also retain keyboard focus through
-delayed Fleet and Trace responses. Chromium and Node are test tools only.
+delayed Fleet and Trace responses, and its **-1h** button must move the host's
+test clock back. Chromium and Node are test tools only.
 
 ## Panels and the admin API
 

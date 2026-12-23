@@ -12,8 +12,8 @@ use axum::Router;
 use axum::routing::{get, post};
 use azuniverse_clock::{Clock, TestClock, from_unix_millis};
 use azuniverse_runtime::{
-    Admin, AdminResponse, ComponentReport, HealthProbe, HealthRegistry, Readiness, Shutdown,
-    admin_get, bind_admin, serve_admin,
+    Admin, AdminAccess, AdminResponse, ComponentReport, HealthProbe, HealthRegistry, Readiness,
+    Shutdown, TestClockRoutes, TestClockSetting, admin_get, bind_admin, serve_admin,
 };
 use serde_json::{Map, Value, json};
 use std::sync::Mutex;
@@ -82,6 +82,35 @@ impl Running {
 
 fn status_json(response: &AdminResponse) -> Result<Map<String, Value>, serde_json::Error> {
     serde_json::from_str(&response.body)
+}
+
+#[tokio::test]
+async fn the_ready_made_clock_routes_answer_on_the_admin_listener() -> TestResult {
+    let clock = TestClock::frozen(from_unix_millis(1_000)?);
+    let routes = TestClockRoutes::new(
+        TestClockSetting::Running,
+        Some(clock.clone()),
+        AdminAccess::new(),
+    );
+    let server =
+        Running::start(Admin::new("demo", "1.2.3").with_routes(routes.into_router())).await?;
+    let host = server.url.trim_start_matches("http://").to_owned();
+    let own = [("Host", host.as_str()), ("Content-Length", "0")];
+
+    let line = "POST /clock/advance?by=PT1S HTTP/1.1";
+    let (status, reply) = server.raw(line, &own).await?;
+    assert_eq!(status, 200, "{reply}");
+    assert!(reply.contains(r#""unix_ms":2000"#), "{reply}");
+
+    let foreign = [own[0], own[1], ("Origin", "http://evil.example")];
+    assert_eq!(server.raw(line, &foreign).await?.0, 403);
+    let (status, reply) = server.raw("GET /clock/resume HTTP/1.1", &own).await?;
+    assert_eq!(status, 405);
+    assert!(reply.to_lowercase().contains("allow: post"), "{reply}");
+    assert_eq!((clock.now_millis(), clock.is_frozen()), (2_000, true));
+    assert_eq!(server.get("/clock/none").await?.status, 404);
+
+    server.stop().await
 }
 
 #[tokio::test]

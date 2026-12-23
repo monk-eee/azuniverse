@@ -126,7 +126,24 @@ async function runClockMutation(path, label) {
   }
 }
 
+// `advance` only moves forward, so going back sets an earlier time.
+async function moveClockBack(ms, label) {
+  let at;
+  try {
+    const { unix_ms: now } = await apiCall("GET", PATHS.clock);
+    at = new Date(now - ms).toISOString();
+  } catch (err) {
+    toast(err.message, "err");
+    return;
+  }
+  await runClockMutation(`${PATHS.clockSet}?${new URLSearchParams({ at })}`, label);
+}
+
 function wireClockBar() {
+  for (const backBtn of document.querySelectorAll("[data-clock-back-ms]")) {
+    backBtn.addEventListener("click", () =>
+      moveClockBack(Number(backBtn.dataset.clockBackMs), `Clock shifted by ${backBtn.textContent}`));
+  }
   for (const stepBtn of document.querySelectorAll("[data-clock-step]")) {
     stepBtn.addEventListener("click", () => {
       const by = stepBtn.dataset.clockStep;

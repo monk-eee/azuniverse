@@ -12,7 +12,6 @@ mod explore;
 mod host;
 mod observe;
 mod storage_auth;
-mod time_fmt;
 mod up;
 mod workbench;
 
