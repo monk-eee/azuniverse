@@ -37,6 +37,9 @@ connections:
 - `serve_arty_guarded` uses it for each request, each answer's body and each
   connection. A request that panics gets a 500 if no answer has started.
   Otherwise the answer is cut off. Other requests and connections go on.
+- `serve_admin_guarded` does the same for the admin listener. It takes a clone of the
+  same guard, so both listeners share one count. The Host and Origin check stays
+  part of the router and runs inside the guard.
 - What is left of the work is dropped inside the guard too, also after a client has
   cancelled an HTTP/2 request. Clean-up can panic as well, for example on a lock
   that the first panic poisoned.
@@ -115,5 +118,5 @@ without a guard costs nothing extra.
 
 ## Rollout and rollback
 
-This comes in 0.3.7. Each product opts in with its own change and
+This comes in 0.3.7, and `serve_admin_guarded` in the version after 0.3.8. Each product opts in with its own change and
 its own evidence. To go back, a product calls `serve_arty` again.

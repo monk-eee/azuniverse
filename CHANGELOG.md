@@ -5,6 +5,13 @@ a patch release never does.
 
 ## Unreleased
 
+**For product owners: the admin listener can survive a panic too.**
+`serve_admin_guarded` is `serve_admin` with a `PanicGuard`. Pass a clone of the
+guard your other listener uses, and both share one count.
+
+**A failing `/metrics` says so.** If the code that writes the metrics panicked, the
+answer was an empty page with status 200. Now it's a 500.
+
 ## [0.3.8] - 2026-12-24
 
 **Upgrading from 0.3.7:** Stop the host, replace the `azuniverse` binary and

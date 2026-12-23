@@ -102,6 +102,9 @@ health.register(Arc::new(guard.clone())); // degraded after the first panic
 serve_arty_guarded(listener, router, shutdown, guard).await;
 ```
 
+For the admin listener, pass a clone to `serve_admin_guarded`. Both listeners then
+share one count.
+
 Call `set_request_id` once a request has its ID, so the log line can be matched
 with what the client saw. With a connection loop of your own, call
 `guard.run(connection)`. Tasks that a request spawns need their own `run`.
