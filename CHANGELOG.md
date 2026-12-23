@@ -32,6 +32,10 @@ follows the host's clock until it uses these routes. See
 **Clearer errors from the host's `/clock` routes.** A missing or repeated `at` or `by`
 gives a JSON error, like every other bad request there.
 
+**A clearer refusal in the Workbench.** If you open `/ui` under a name other than
+`localhost`, the page now says which options you need. Two are needed on purpose, and the
+README explains why ([#95](https://github.com/monk-eee/azuniverse/issues/95)).
+
 ## [0.3.8] - 2026-12-24
 
 **Upgrading from 0.3.7:** Stop the host, replace the `azuniverse` binary and
