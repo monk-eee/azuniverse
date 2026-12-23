@@ -1,0 +1,91 @@
+name: Nightly docs test
+
+# Follows the documented instructions with the released products they name.
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-test-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  programs:
+    name: Local stack and Workbench
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/try-docs.py links
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python3 scripts/try-docs.py install "$RUNNER_TEMP/az"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: echo "$RUNNER_TEMP/az" >> "$GITHUB_PATH"
+      - name: Order example in light mode
+        working-directory: examples/local-stack
+        run: python3 up.py --mode light --with-ui --run-example
+      - name: Order example in azguard mode with every product
+        working-directory: examples/local-stack
+        run: |
+          docker run --detach --name registry --publish 127.0.0.1:5000:5000 registry:3.0.0
+          python3 up.py --mode azguard --with-ui --with-azcrate --with-azforge --ready-timeout 60 --run-example
+          docker rm --force registry
+      - run: python3 scripts/try-docs.py workbench
+
+  containers:
+    name: CI example and Git Explorer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/try-docs.py services
+      - name: Git Explorer with Compose
+        working-directory: examples/git-explorer
+        run: |
+          set -euo pipefail
+          trap 'docker compose logs --tail 30; docker compose down --volumes' EXIT
+          docker compose up --detach --wait
+          curl -fsS -H 'x-azuniverse-ui: 1' 'http://127.0.0.1:10010/ui/api/explore/azforge/explorer/repos?__endpoint=admin' |
+            jq -e '.repos | map("\(.owner)/\(.name)") | index("octo/docs")'
+
+  # Runs nothing that was downloaded, because it may write issues.
+  report:
+    name: Open, update or close the issue
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    needs: [programs, containers]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: The documented instructions don't work with the released products
+      PROGRAMS: ${{ needs.programs.result }}
+      CONTAINERS: ${{ needs.containers.result }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          set -euo pipefail
+          issue=$(gh issue list --state open --author "app/github-actions" --limit 100 --json number,title |
+            jq --arg title "$TITLE" '[.[] | select(.title == $title)][0].number // empty')
+          if [[ "$PROGRAMS $CONTAINERS" == "success success" ]]; then
+            if [[ -n "$issue" ]]; then gh issue close "$issue" --comment "They work again: $RUN"; fi
+            exit 0
+          fi
+          body="Last failed run: $RUN"$'\n\n'"- Local stack and Workbench: $PROGRAMS"$'\n'"- CI example and Git Explorer: $CONTAINERS"$'\n\n'"The failed step says what doesn't work. This text is updated every night, and the issue closes when both pass."
+          if [[ -n "$issue" ]]; then
+            gh issue edit "$issue" --body "$body"
+          else
+            gh issue create --title "$TITLE" --assignee "$GITHUB_REPOSITORY_OWNER" --label documentation --body "$body"
+          fi
