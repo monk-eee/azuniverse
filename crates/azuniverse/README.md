@@ -91,14 +91,17 @@ Azcipher 0.2.3 needs a TLS choice and Azcrate 0.1.3 needs `--registry`.
 `up` can't pass those options. It tries to launch both products and suggests
 the missing option if one exits unsuccessfully before registration.
 To register them with a running host on the default port, run each command
-in a separate POSIX shell. Use only synthetic data on loopback.
+in a separate POSIX shell.
 Replace `http://127.0.0.1:5000` with your running local registry.
 
 ```sh
-mkdir -p ./vault-data
-AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --location ./vault-data --tls-generate --auth off
-AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --registry http://127.0.0.1:5000 --location ./data
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http --auth off
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --allow-insecure-http --registry http://127.0.0.1:5000
 ```
+
+Use these only on loopback with synthetic data: both serve plain HTTP without sign-in.
+SDKs that insist on HTTPS need each product's own HTTPS setup, which the
+Workbench can't open yet.
 
 You can also launch products independently for the [local stack](../../docs/local-stack.md).
 Launching a product doesn't automatically switch its clients to the host issuer

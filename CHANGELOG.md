@@ -31,6 +31,10 @@ can call the new `azuniverse_runtime::discard_body` before they refuse (#104).
 we tested before tagging, including on an Apple silicon Mac.
 `gh attestation verify` works as before.
 
+**Azcipher and Azcrate in the Workbench:** the start commands shown in the Workbench
+and the README now work. Before, both products registered but their pages failed
+to load.
+
 ## [0.3.4] - 2026-12-23
 
 **Upgrading from 0.3.3:** Stop the host, replace the `azuniverse` binary and

@@ -132,14 +132,17 @@ Each product runs as a standalone Rust binary with loopback defaults. Storage an
 Start Azcipher 0.2.3 and Azcrate 0.1.3 separately. `up` can't pass the
 required TLS choice or registry address, so including either in `--with`
 stops the stack. With the host running on its default port, run each
-command in a separate POSIX shell. Use only synthetic data on loopback.
+command in a separate POSIX shell.
 Replace `http://127.0.0.1:5000` with your running local registry.
 
 ```sh
-mkdir -p ./vault-data
-AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --location ./vault-data --tls-generate --auth off
-AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --registry http://127.0.0.1:5000 --location ./data
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http --auth off
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --allow-insecure-http --registry http://127.0.0.1:5000
 ```
+
+Use these only on loopback with synthetic data: both serve plain HTTP without sign-in.
+SDKs that insist on HTTPS need each product's own HTTPS setup, which the
+Workbench can't open yet.
 
 See [product host names and admin requests](docs/local-stack.md#product-host-names-and-admin-requests)
 if a custom name gets `403` or an Azguard admin POST gets `415`.
