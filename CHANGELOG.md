@@ -5,6 +5,10 @@ a patch release never does.
 
 ## Unreleased
 
+**A log file that can't be opened now says why**, for example because its folder
+doesn't exist. For product owners: `LoggingError` includes the reason in its text,
+so remove your own `source()` from that message or it appears twice.
+
 ## [0.3.6] - 2026-12-24
 
 **Upgrading from 0.3.5:** Stop the host, replace the `azuniverse` binary and
