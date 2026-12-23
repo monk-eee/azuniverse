@@ -51,7 +51,10 @@ pub const SECURITY_HEADERS: &[(&str, &str)] = &[
 pub const FORBIDDEN_CONTENT_TYPE: &str = "text/plain; charset=utf-8";
 
 /// Response body for the `403 Forbidden` response returned on rejected `Host` headers.
-pub const FORBIDDEN_BODY: &str = "the UI only answers requests addressed to a loopback host\n";
+pub const FORBIDDEN_BODY: &str = "The Workbench only accepts loopback names and addresses by default.\n\
+    Open /ui using 127.0.0.1, or add --ui-allow-remote to the azuniverse host command.\n\
+    Example (replace workbench.test with a name you trust):\n\
+    azuniverse serve --allow-admin-host workbench.test --ui-allow-remote\n";
 
 /// Admin API paths the UI calls, relative to the admin origin.
 ///

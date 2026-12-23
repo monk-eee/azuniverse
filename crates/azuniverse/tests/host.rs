@@ -137,6 +137,25 @@ fn extra_admin_names_require_explicit_opt_in_even_without_ui() -> TestResult {
 }
 
 #[test]
+fn allowed_admin_name_explains_the_separate_ui_opt_in() -> TestResult {
+    let mut args = SERVE.to_vec();
+    args.extend(["--allow-admin-host", "workbench.test"]);
+    let host = Host::start(&args, &[])?;
+    let port = host.admin.rsplit_once(':').ok_or("missing port")?.1;
+    let name = format!("workbench.test:{port}");
+    let headers = [("Host", name.as_str())];
+    assert_eq!(
+        raw_http(&host.admin, "GET", "/status", &headers, "")?.status,
+        200
+    );
+    let reply = raw_http(&host.admin, "GET", "/ui", &headers, "")?;
+    assert_eq!(reply.status, 403);
+    assert!(reply.body.contains("--ui-allow-remote"));
+    assert!(reply.body.contains("127.0.0.1"));
+    Ok(())
+}
+
+#[test]
 fn explorer_refuses_host_listeners_even_under_discovery_aliases() -> TestResult {
     let host = Host::start(SERVE, &[])?;
     let port = |url: &str| -> TestResult<u16> {
