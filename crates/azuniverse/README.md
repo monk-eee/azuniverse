@@ -49,7 +49,7 @@ requests can change which records appear on a page.
 | `GET /healthz`, `/readyz`, `/status` | Shared runtime endpoints |
 | `GET /ui` | Embedded UI, loopback only unless `--ui-allow-remote` |
 | `GET /requests` | Redacted log of token-issuer requests |
-| `GET /clock`, `POST /clock/set?at=`, `/clock/advance?by=`, `/clock/freeze`, `/clock/resume` | With `--test-clock`; changes are forwarded to registered products. With current releases, only Azguard follows, and not `set` |
+| `GET /clock`, `POST /clock/set?at=`, `/clock/advance?by=`, `/clock/freeze`, `/clock/resume` | With `--test-clock`; changes are forwarded to registered products. With current releases, Azguard follows all but `set`, and Azcrate follows freeze and resume |
 | `GET`/`POST /faults`, `DELETE /faults/{id}` | With `--fault-injection`; applies to the token issuer |
 | `GET`/`POST /checkpoints`, `POST /checkpoints/{name}/restore` | Host clock and fault rules only |
 | `GET /discovery/services`, `POST /discovery/register`, `DELETE /discovery/register/{name}` | Products announce loopback admin URLs |
