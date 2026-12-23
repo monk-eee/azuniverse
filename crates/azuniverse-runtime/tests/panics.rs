@@ -16,8 +16,8 @@ use axum::routing::get;
 use azuniverse_runtime::boot::{BootOptions, block_on_with};
 use azuniverse_runtime::health::{HealthProbe as _, HealthStatus};
 use azuniverse_runtime::{
-    Admin, CaughtPanic, MetricsRenderer, PanicGuard, Panicked, Shutdown, exec, serve_admin_guarded,
-    serve_arty, serve_arty_guarded, set_request_id,
+    Admin, CaughtPanic, MetricsRenderer, PanicGuard, Panicked, Shutdown, carry_request, exec,
+    serve_admin_guarded, serve_arty, serve_arty_guarded, set_request_id,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
 
@@ -437,6 +437,32 @@ fn a_connection_loop_of_ones_own_can_use_the_guard() -> TestResult {
     .map_err(|error| error.to_string())??;
     assert_eq!(outcome, Err::<(), _>(Panicked));
     assert_eq!(Arc::strong_count(&dropped), 1, "its guards are released");
+    Ok(())
+}
+
+#[test]
+fn work_on_a_thread_of_ones_own_belongs_to_the_request() -> TestResult {
+    let (guard, reports) = guard();
+    let counted = guard.clone();
+    let caught = block_on_with(&BootOptions::new("own-thread"), |_| async move {
+        let request = guard.run(async {
+            set_request_id("writer");
+            let request = carry_request();
+            std::thread::spawn(move || {
+                let write = || request(&mut || panic!("in a write"));
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(write)).is_err()
+            })
+            .join()
+        });
+        request.await
+    })
+    .map_err(|error| error.to_string())??;
+    assert!(matches!(caught, Ok(true)), "the thread catches it");
+    let reports = reports.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].request_id.as_deref(), Some("writer"));
+    assert_eq!(reports[0].message, Some("in a write"));
+    assert_eq!(counted.count(), 1);
     Ok(())
 }
 

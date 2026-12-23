@@ -55,10 +55,14 @@ together at run time can contain a request's data, so it is left out. The
 guard counts panics for a metric. As a health probe it turns degraded after the
 first one, so `/status` shows it while `/readyz` stays ready.
 
-`azuniverse-store` reads through a spawner and writes on a thread of its own. A
-panic in that code goes to the ordinary panic hook instead: with its full message,
-without a request ID, and not counted. The request gets an error and the product
-goes on, as before this record.
+`azuniverse-store` reads through a spawner and writes on a thread of its own, and
+catches panics there. The request gets an error and the product goes on, as before
+this record. By itself, such a panic goes to the ordinary panic hook: with its full
+message, without a request ID, not counted, and not in a log file. A product that
+opts in therefore calls `azuniverse_store::set_caller_scope(carry_request)` once,
+and the store reports it like any other panic of that request. The setting is for
+the whole process, like the panic hook. A field in `StoreOptions` would have broken
+code that lists every field.
 
 **Still fatal:** an accept loop, a background job, a task that a request spawns
 without a guard of its own, a second panic while the first one unwinds, a panic
@@ -118,5 +122,6 @@ without a guard costs nothing extra.
 
 ## Rollout and rollback
 
-This comes in 0.3.7, and `serve_admin_guarded` in the version after 0.3.8. Each product opts in with its own change and
+This comes in 0.3.7, and `serve_admin_guarded` and `carry_request` in the version
+after 0.3.8. Each product opts in with its own change and
 its own evidence. To go back, a product calls `serve_arty` again.

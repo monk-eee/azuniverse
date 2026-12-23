@@ -106,7 +106,8 @@ For the admin listener, pass a clone to `serve_admin_guarded`. Both listeners th
 share one count.
 
 Call `set_request_id` once a request has its ID, so the log line can be matched
-with what the client saw. With a connection loop of your own, call
+with what the client saw. Store work runs on threads that the guard doesn't know, so
+call `azuniverse_store::set_caller_scope(carry_request)` once. With a connection loop of your own, call
 `guard.run(connection)`. Tasks that a request spawns need their own `run`.
 
 Only opt in once later requests don't depend on what a panicking one leaves

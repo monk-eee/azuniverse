@@ -1,6 +1,6 @@
 use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -70,6 +70,40 @@ impl<T, P> PostCommit<T, P> {
             after_commit,
         }
     }
+}
+
+/// Runs one piece of store work for whoever asked for it.
+pub type CallerScope = Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
+
+static CALLER_SCOPE: OnceLock<fn() -> CallerScope> = OnceLock::new();
+
+/// Runs the work of every store in this process, now and later, on behalf of its caller.
+///
+/// `capture` is called where a read or write is asked for. What it returns then runs the
+/// work on the store's thread, and has to call it once. A product that survives panics
+/// passes `azuniverse_runtime::carry_request`, so that a panic in store work is reported
+/// with its request. Only the first call counts.
+pub fn set_caller_scope(capture: fn() -> CallerScope) {
+    let _ = CALLER_SCOPE.set(capture);
+}
+
+fn caller_scope() -> Option<CallerScope> {
+    CALLER_SCOPE.get().map(|capture| capture())
+}
+
+/// Runs `work` for its caller, or returns `None` if it panicked.
+fn catch<T>(caller: Option<CallerScope>, work: impl FnOnce() -> T) -> Option<T> {
+    let (mut work, mut result) = (Some(work), None);
+    let mut run = || {
+        if let Some(work) = work.take() {
+            result = Some(work());
+        }
+    };
+    let caught = catch_unwind(AssertUnwindSafe(|| match caller {
+        Some(caller) => caller(&mut run),
+        None => run(),
+    }));
+    caught.ok().and(result)
 }
 
 /// How long dropping a store waits for the writer to finish queued writes.
@@ -226,12 +260,13 @@ impl Store {
                 after_commit: payload,
             }) => {
                 let guard = self.inner.readers.track_post_commit();
+                let caller = caller_scope();
                 let completed = self
                     .inner
                     .spawner
                     .spawn_blocking(move || {
                         let _guard = guard;
-                        catch_unwind(AssertUnwindSafe(|| after_commit(payload))).is_ok()
+                        catch(caller, || after_commit(payload)).is_some()
                     })
                     .await
                     .map_err(|_| StoreError::Panicked)?;
@@ -254,7 +289,7 @@ impl Store {
     /// Readers started after this commit observe the new commit generation and
     /// never hold back `after_readers_drain`.
     ///
-    /// Panics inside `after_readers_drain` are caught and ignored so the reader
+    /// Panics inside `after_readers_drain` don't reach the caller, so the reader
     /// pool and drain tracking are never poisoned. Pending deferred hooks are
     /// drained by [`Self::drain_deferred`], [`Self::reopen_readers`], and
     /// [`Self::close`].
@@ -293,10 +328,11 @@ impl Store {
             .await?;
         match outcome {
             Ok((value, payload, generation, guard)) => {
+                let caller = caller_scope();
                 if !self.inner.readers.has_readers_below(generation) {
                     drop(self.inner.spawner.spawn_blocking(move || {
                         let _guard = guard;
-                        let _ = catch_unwind(AssertUnwindSafe(|| after_readers_drain(payload)));
+                        let _ = catch(caller, || after_readers_drain(payload));
                     }));
                 } else {
                     let readers = Arc::clone(&self.inner.readers);
@@ -305,7 +341,7 @@ impl Store {
                         readers.wait_for_readers_below(generation).await;
                         drop(spawner.spawn_blocking(move || {
                             let _guard = guard;
-                            let _ = catch_unwind(AssertUnwindSafe(|| after_readers_drain(payload)));
+                            let _ = catch(caller, || after_readers_drain(payload));
                         }));
                     }));
                 }
@@ -357,10 +393,11 @@ impl Store {
     {
         let mut lease = self.inner.readers.acquire().await?;
         let spawner = self.inner.spawner.clone();
+        let caller = caller_scope();
         spawner
             .spawn_blocking(move || {
                 let db = lease.connection_mut()?;
-                let result = catch_unwind(AssertUnwindSafe(|| run_read(db, op)));
+                let result = catch(caller, || run_read(db, op));
                 drop(lease);
                 result.unwrap_or(Err(StoreError::Panicked))
             })
@@ -542,8 +579,9 @@ impl Store {
         E: Send + 'static,
     {
         let (reply, response) = oneshot();
+        let caller = caller_scope();
         let job: Job = Box::new(move |db| {
-            let result = catch_unwind(AssertUnwindSafe(|| op(db)));
+            let result = catch(caller, || op(db));
             reply.send(result.unwrap_or(Err(StoreError::Panicked)));
         });
         self.inner.queue.send_async(job).await?;
