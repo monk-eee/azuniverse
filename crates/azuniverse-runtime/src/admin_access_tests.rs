@@ -179,3 +179,48 @@ fn names_come_from_the_flag_and_the_environment() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn private_names_are_answered_only_when_not_on_loopback() -> TestResult {
+    let loopback = AdminAccess::new().for_listener("127.0.0.1:10051".parse()?);
+    let container = AdminAccess::new().for_listener("0.0.0.0:10051".parse()?);
+    for host in [
+        "azguard:10051",
+        "my_guard-1:34805",
+        "10.0.0.7:10051",
+        "[fd00::7]:10051",
+        "0.0.0.0:10051",
+        "identity.fstop.internal:10051",
+        "azguard.default.svc.cluster.LOCAL",
+    ] {
+        let headers = [("Host", host)];
+        assert_eq!(check(&container, "/status", &headers)?, Ok(()), "{host}");
+        assert_eq!(
+            check(&loopback, "/status", &headers)?,
+            Err(AdminRefusal::Host),
+            "{host}"
+        );
+    }
+    for host in [
+        "other.example:10051",
+        "azguard.example.test",
+        "internal.example.test",
+        "127.1",
+        "azguard.",
+        "user@azguard",
+        "[azguard]",
+        "*",
+    ] {
+        assert_eq!(
+            check(&container, "/status", &[("Host", host)])?,
+            Err(AdminRefusal::Host),
+            "{host}"
+        );
+    }
+    let page = [("Host", "azguard:10051"), ("Origin", "http://azguard:3000")];
+    assert_eq!(
+        check(&container, "/status", &page)?,
+        Err(AdminRefusal::Origin)
+    );
+    Ok(())
+}

@@ -10,17 +10,27 @@ requests from other websites, as the `azuniverse` host does from v0.3.3.
 A product gets this when it updates to this version. Upgrade the products
 you run as they release.
 
-**Scripts and containers that use another name need a flag.** The admin
-listener answers `localhost`, `127.0.0.1` and `[::1]` on any published port.
-A request to a name such as `http://azguard:10051` gets 403 until you start
-that product with `--allow-admin-host azguard`. Repeat the flag for each
-name, without a port. `/healthz` and `/readyz` still answer any name, so
-container health checks don't change. That now includes the `azuniverse`
-host, whose v0.3.3 health checks needed an allowed name.
+**Most scripts and containers need no change.** What the admin listener
+answers depends on where it listens:
 
-For product authors: `Admin` applies the new `AdminAccess` policy by default.
+- On loopback, the default: `localhost`, `127.0.0.1` and `[::1]`.
+- On any other address, as in a container: those, plus IP addresses,
+  single-label names such as `http://azguard:10051`, and names ending in
+  `.localhost`, `.internal`, `.local` or `.invalid`.
+
+Any published port works. For another name, start that product with
+`--allow-admin-host NAME`, without a port, and repeat the flag for each name.
+You need it, for example, when a container calls a product running outside
+containers as `host.docker.internal`. Refusals are 403 with a JSON body that
+names the flag. `/healthz` and `/readyz` answer any name.
+
+The `azuniverse` host follows the same rules but still requires its own port.
+
+For product authors: `serve_admin` applies the new `AdminAccess` policy.
 Flatten `AdminAccessArgs` into `serve` and pass the result to
-`Admin::with_access`. Servers that don't use `axum` call `AdminAccess::check`.
+`Admin::with_access`. If you call `Admin::into_router` yourself, use
+`AdminAccess::for_listener`. Servers that don't use `axum` call
+`AdminAccess::check`.
 
 - Package the host and explorer as a non-root Linux image for amd64 and
   arm64. The optional `--workbench-listen` socket keeps registration and

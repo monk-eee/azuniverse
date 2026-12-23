@@ -19,6 +19,9 @@ before the body is read. It is on by default and has no switch to turn it off.
 - `Host` must be `localhost`, a loopback address or an exact name the
   operator added with `--allow-admin-host NAME`. HTTP/2 `:authority` and
   absolute-form URIs count too, and must agree with `Host`.
+- A listener that isn't bound to loopback also answers IP addresses,
+  single-label names and names under `.localhost`, `.internal`, `.local` or
+  `.invalid`. Compose services and FSTOP packs call their peers that way.
 - `Origin`, when present, must be `http://` plus the same name and port.
 - The `Host` port may differ from the bound port, because containers publish
   listeners on other ports. The `azuniverse` host still requires its own port
@@ -26,7 +29,7 @@ before the body is read. It is on by default and has no switch to turn it off.
 - `/healthz` and `/readyz` skip the `Host` rule when there is no `Origin`.
   Container probes send a service name or an IP address, and the answer
   is one word.
-- Refusals are 403 with text that names the flag.
+- Refusals are 403 with a JSON body whose text names the flag.
 
 `AdminAccess::check` doesn't need `axum`, so a product with its own server
 uses the same rule. `AdminAccessArgs` gives products the same flag. A product
@@ -40,16 +43,22 @@ and registry names that only the product knows.
 
 - **Only in the host binary.** Rejected: products run alone.
 - **Off by default.** Rejected: people who need it would not know to turn it on.
-- **Accept any single-label name.** This would keep Compose service names
-  working, but it trusts names nobody chose. One flag states the choice.
+- **Accept private names on every listener.** Rejected: another container
+  can't reach a loopback listener, so nothing needs them there.
+- **Require the flag in containers, or set it in each image.** Rejected: the
+  service name belongs to whoever writes the Compose file, so an image default
+  can't know it, and users would learn about the flag from a 403.
 - **Require the bound port everywhere.** Rejected: it breaks remapped
   container ports. A page on another local port is refused by `Origin` anyway.
 - **A required custom header.** Rejected: it breaks `curl` and existing
   scripts, and doesn't cover reads.
 
-A caller that uses a name such as `http://azguard:10051` gets 403 until the
-operator adds the name. This changes behavior in a patch release. We accept
-that because it closes a security gap; no Rust API changes incompatibly.
+An internet site can't point a private name at this machine. Someone on the
+same local network who answers name lookups might, but only for a listener
+published from a container. We accept that. A caller that uses a public name,
+or reaches a loopback listener as `host.docker.internal`, gets 403 until the
+operator adds the name. This changes behavior in a patch release because it
+closes a security gap; no Rust API changes incompatibly.
 
 ## Verification criteria
 
@@ -58,6 +67,8 @@ that because it closes a security gap; no Rust API changes incompatibly.
 - A refusal arrives while the request body is still outstanding.
 - Loopback names work on any port with no `Origin` or the same one.
 - `/healthz` and `/readyz` answer any `Host` without an `Origin`.
+- A service name reaches a non-loopback listener without a flag, and is refused
+  on a loopback listener.
 - `--allow-admin-host` accepts exactly the listed names.
 - The host binary still refuses another port.
 

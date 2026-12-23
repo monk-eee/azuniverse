@@ -281,7 +281,10 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
         admin = admin.with_routes(ui);
     }
     let access = AdminAccess::new().allow_hosts(args.access.allow_admin_host.clone());
-    let native = access.clone().require_port(admin_addr.port());
+    let native = access
+        .clone()
+        .require_port(admin_addr.port())
+        .for_listener(admin_addr);
     let router = if let Some(listener) = workbench {
         // Only the browser port is remapped, and it never trusts extra admin names.
         let router = admin.with_access(access).into_router(&admin_url);
