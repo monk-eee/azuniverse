@@ -6,17 +6,21 @@ def get(url):
 
 root = pathlib.Path('releases').resolve()
 root.mkdir()
-for name, version in [('azuifer','0.5.3'),('azforge','0.1.0'),('azcrate','0.1.2'),('azcipher','0.2.2'),('azbus','0.1.3')]:
-    release = json.loads(get(f'https://api.github.com/repos/monk-eee/{name}/releases/tags/v{version}'))
-    asset, = [a for a in release['assets'] if a['name'].endswith('-x86_64-unknown-linux-gnu.tar.gz')]
-    data = get(asset['browser_download_url'])
-    assert 'sha256:' + hashlib.sha256(data).hexdigest() == asset['digest']
+for name, version, digest in [
+    ('azuifer','0.5.3','647961ecb2dc7198169b1c5ed17455bc26c6df56ed39e68334e8ce16da3f7b28'),
+    ('azforge','0.1.0','6a1002a56d5658f9c013da969d0f6b2a94c7f02f94b33a3dc951c55e9ae0f839'),
+    ('azcrate','0.1.2','5ca76cd1ca142bed182edf5c284a503f8c22ea819b6dfde99eba11f7daa5dbe6'),
+    ('azcipher','0.2.2','c4e6235494401f4047b54181236d1cf157d5ff57f63cf7bcee0417cc9e3d2a68'),
+    ('azbus','0.1.3','9a34f83c48add4f033f52a2b9e6253d279172f5164533c72a838c5bdae153f0f')]:
+    asset = f'{name}-{version}-x86_64-unknown-linux-gnu.tar.gz'
+    data = get(f'https://github.com/monk-eee/{name}/releases/download/v{version}/{asset}')
+    assert hashlib.sha256(data).hexdigest() == digest
     binary = root / name
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         member, = [m for m in tar if m.isfile() and m.name.split('/')[-1] == name]
         binary.write_bytes(tar.extractfile(member).read())
     binary.chmod(0o755)
-    print(asset['name'],asset['digest'],flush=True)
+    print(asset,digest,flush=True)
 
 os.environ['PATH'] = str(root)+os.pathsep+os.environ['PATH']
 host = str(pathlib.Path('target/debug/azuniverse').resolve())
