@@ -56,7 +56,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut unread = start(kind)?;
         let started = Instant::now();
         while unread.try_wait()?.is_none() {
-            if started.elapsed() > Duration::from_secs(20) {
+            // Windows Error Reporting can hold a crashed process for over 30 seconds.
+            if started.elapsed() > Duration::from_secs(90) {
                 unread.kill()?;
                 return Err(format!("{kind}: waited for a pipe that nobody reads").into());
             }
