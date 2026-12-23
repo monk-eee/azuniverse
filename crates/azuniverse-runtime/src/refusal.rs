@@ -17,6 +17,10 @@ const PATIENCE: Duration = Duration::from_secs(2);
 /// then sees a network error instead of the reply. Call this before answering a
 /// request whose body nothing has read. It stops after 1 MiB or two seconds, so
 /// a caller that never sends its body can't delay a clean shutdown.
+///
+/// # Panics
+///
+/// Panics outside a Tokio runtime with time enabled. [`crate::boot`] provides one.
 pub async fn discard_body<B: Body>(body: B) {
     let read = async {
         let mut body = pin!(body);
