@@ -46,8 +46,12 @@ uses the same rule. `AdminAccessArgs` gives products the same flag. A product
 passes in the value of its own environment variable.
 
 This is not authentication. Any local program can still call an admin API.
-Data listeners are out of scope: Azure SDKs address them by account, vault
-and registry names that only the product knows.
+Data listeners need a wider rule, because SDKs and containers reach them by
+account, vault, registry and service names. `DataHosts` accepts IP addresses,
+single-label names and private suffixes, which another website can't point at
+this machine, plus the names a product adds. It doesn't check `Origin`: browser
+apps use data APIs through each service's CORS rules. Each product decides
+whether to call it and answers in its own error format.
 
 ## Alternatives and consequences
 
@@ -87,6 +91,8 @@ closes a security gap; no Rust API changes incompatibly.
   on a loopback listener, including `::ffff:127.0.0.1`.
 - `--allow-admin-host` accepts exactly the listed names.
 - The host binary still refuses another port.
+- `DataHosts` refuses public names, lookalikes and repeated or malformed hosts,
+  and accepts Compose names, IP addresses and the names a product adds.
 
 ## Rollout and rollback
 

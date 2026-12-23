@@ -5,6 +5,7 @@
 //!   test-clock and fault-injection features on loopback.
 //! - [`AdminAccess`]: which `Host` and `Origin` an admin listener answers,
 //!   with the shared `--allow-admin-host` flag in [`AdminAccessArgs`].
+//! - [`DataHosts`]: which `Host` names a data listener answers. Products opt in.
 //! - [`Shutdown`] and [`shutdown_on_signal`]: graceful, testable shutdown.
 //! - [`init_logging`]: JSON or text `tracing` output to stderr or a file.
 //! - [`admin_get`]: the blocking client a `status` command uses.
@@ -36,6 +37,7 @@ mod admin_access;
 pub mod boot;
 mod cli;
 mod client;
+mod data_hosts;
 pub mod exec;
 pub mod health;
 mod logging;
@@ -52,6 +54,7 @@ pub use cli::{
     RuntimeDefaults, ServeArgs, StatusArgs, TestClockSetting, validate_bind_safety,
 };
 pub use client::{AdminResponse, ClientError, MAX_ADMIN_RESPONSE_BYTES, admin_get, format_uptime};
+pub use data_hosts::{DataHosts, UnknownHost};
 pub use exec::ArtyExecutor;
 pub use health::{
     ComponentReport, HealthProbe, HealthRegistry, HealthReport, HealthStatus, Readiness,

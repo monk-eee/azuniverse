@@ -34,6 +34,10 @@ not checked. If you call `into_router` yourself, use
 `AdminAccess::for_listener`. Servers that don't use `axum` call
 `AdminAccess::check` before routing.
 
+Data listeners need more names. `DataHosts::check` accepts IP addresses,
+single-label and private names, plus the names a product adds, and leaves the
+error format to the product. Nothing applies it for you.
+
 ## CPU affinity on Linux
 
 An `arty` async worker can be pinned to one CPU. `exec::spawn_balanced`
