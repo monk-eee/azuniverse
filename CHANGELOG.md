@@ -53,7 +53,8 @@ calls it.
 `azuniverse up` now checks that every product accepts the clock and fault
 options you asked for before it starts anything. If one doesn't, `up` names the
 product and the option and exits. Before, it started the stack and then shut it
-down.
+down. Azcipher and Azcrate still need options that `up` can't pass. If one of
+them fails to start, `up` now suggests the option it probably needs.
 
 ## [0.3.3] - 2026-12-23
 
