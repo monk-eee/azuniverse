@@ -19,7 +19,7 @@ use azuniverse_identity::{
 };
 use azuniverse_runtime::{
     Admin, HealthRegistry, Readiness, RuntimeConfig, Shutdown, StatusFields, bind_admin, exec,
-    serve_admin, serve_arty,
+    serve_arty,
 };
 use azuniverse_trace::{Redactor, RequestLog};
 use ohno::{AppError, IntoAppError as _};
@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use tokio::net::TcpListener;
 
-use crate::{admin_api, ca, cli::HostArgs, observe};
+use crate::{admin_api, admin_guard, ca, cli::HostArgs, observe};
 
 pub(crate) const PRODUCT: &str = "azuniverse";
 const TOKEN_TTL: Duration = Duration::from_secs(3_600);
@@ -49,6 +49,7 @@ pub struct ClockSnapshot {
 
 /// State shared by the admin API and the identity listener.
 pub struct HostState {
+    pub listener_ports: Vec<u16>,
     pub admin_loopback: bool,
     pub clock: Option<TestClock>,
     pub faults: Option<Faults>,
@@ -132,7 +133,9 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
     let admin_listener = bind_admin(config.admin_addr)
         .await
         .into_app_err_with(|| format!("could not bind the admin port {}", config.admin_addr))?;
-    let admin_url = format!("http://{}", admin_listener.local_addr()?);
+    let admin_addr = admin_listener.local_addr()?;
+    let admin_url = format!("http://{admin_addr}");
+    let mut listener_ports = vec![admin_addr.port()];
     let identity_listener = match key {
         Some(_) => Some(
             TcpListener::bind(identity_addr)
@@ -184,10 +187,12 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
         connection_strings: Vec::new(),
     };
     if let (Some(url), Some(listener)) = (&identity_url, &identity_listener) {
+        let port = listener.local_addr()?.port();
+        listener_ports.push(port);
         announcement.endpoints.push(EndpointEntry {
             name: "identity".to_owned(),
             url: url.clone(),
-            port: listener.local_addr()?.port(),
+            port,
         });
     }
     registry
@@ -195,6 +200,7 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
         .into_app_err("could not register the host in discovery")?;
 
     let state = Arc::new(HostState {
+        listener_ports,
         admin_loopback: config.admin_addr.ip().is_loopback(),
         clock: test_clock,
         faults,
@@ -248,11 +254,21 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
     if let Some(ui) = ui_routes {
         admin = admin.with_routes(ui);
     }
-    servers.push(exec::spawn(serve_admin(
-        admin_listener,
-        admin,
-        shutdown.clone(),
-    )));
+    let policy = admin_guard::Policy {
+        port: admin_addr.port(),
+        extra_hosts: args.allow_admin_host.clone(),
+    };
+    let router = admin
+        .into_router(&admin_url)
+        .layer(axum::middleware::from_fn_with_state(
+            policy,
+            admin_guard::guard,
+        ));
+    let stop = shutdown.clone();
+    servers.push(exec::spawn(async move {
+        serve_arty(admin_listener, router, stop).await;
+        Ok(())
+    }));
     health.register_bound("admin");
     readiness.set_ready(true);
 

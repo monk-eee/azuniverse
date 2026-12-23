@@ -3,11 +3,12 @@ name: git-explorer
 services:
   azuniverse:
     build: .
+    command: ["serve", "--no-identity", "--in-memory", "--test-clock", "--fault-injection", "--admin-port", "${UI_PORT:-10010}"]
     ports:
       - "127.0.0.1:${UI_PORT:-10010}:18010"
       - "127.0.0.1:${GIT_PORT:-10070}:${GIT_PORT:-10070}"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:10010/ui/"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:${UI_PORT:-10010}/ui/"]
       interval: 5s
       timeout: 3s
       retries: 12
@@ -21,8 +22,8 @@ services:
       - repositories:/data
 
   azforge:
-    # Replace the placeholder with the verified v0.1.0 multi-platform digest.
-    image: ghcr.io/monk-eee/azforge@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    # Azforge v0.1.0, Linux amd64 and arm64.
+    image: ghcr.io/monk-eee/azforge@sha256:cea30407dc1abf120ef44882d77906d702e6951696b960eef888639905a33ce4
     network_mode: service:azuniverse
     depends_on:
       azuniverse:
@@ -30,7 +31,7 @@ services:
       prepare-data:
         condition: service_completed_successfully
     environment:
-      AZUNIVERSE_ADMIN_URL: http://127.0.0.1:10010
+      AZUNIVERSE_ADMIN_URL: http://127.0.0.1:${UI_PORT:-10010}
     command: ["serve", "--bind", "0.0.0.0", "--port", "${GIT_PORT:-10070}", "--data-dir", "/data"]
     volumes:
       - repositories:/data
@@ -43,13 +44,15 @@ services:
   workbench:
     image: *nginx
     network_mode: service:azuniverse
+    environment:
+      UI_PORT: "${UI_PORT:-10010}"
     depends_on:
       azforge:
         condition: service_healthy
     volumes:
-      - ./workbench.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./workbench.conf:/etc/nginx/templates/default.conf.template:ro
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18010/ui/api/explore/azforge/explorer/repos?__endpoint=admin"]
+      test: ["CMD", "wget", "-q", "--header", "Host: 127.0.0.1:${UI_PORT:-10010}", "-O", "/dev/null", "http://127.0.0.1:18010/ui/api/explore/azforge/explorer/repos?__endpoint=admin"]
       interval: 5s
       timeout: 3s
       retries: 12
