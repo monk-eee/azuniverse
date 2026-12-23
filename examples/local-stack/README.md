@@ -49,7 +49,7 @@ python3 up.py --mode azguard --with-ui
 # Add --with-azcrate for Container Registry against a local Distribution backend:
 python3 up.py --mode azguard --with-ui --with-azcrate --azcrate-registry http://127.0.0.1:5000
 
-# Allow extra time for a local Azforge development build to seed disposable Git fixtures:
+# Give Azforge time to create the sample Git repositories:
 python3 up.py --mode light --with-ui --with-azforge --ready-timeout 60
 ```
 

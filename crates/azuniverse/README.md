@@ -75,15 +75,9 @@ the `AZUNIVERSE_ADMIN_URL` and `AZUNIVERSE_IDENTITY_URL` environment
 variables. It never downloads binaries. On Linux, products inherit the host's
 CPU allocation rather than the single CPU of an async worker.
 
-Azbus registers with the host. A local Azforge development build also supports
-`azuniverse up --with azforge --in-memory` or `--location <directory>` and
-registers its Git endpoint. Omit `--test-clock` and `--fault-injection`:
-Azforge does not implement those optional modes.
-
-Azuifer, Azcipher, Azguard, and Azcrate do not
-register; launch them independently for the [local stack](../../docs/local-stack.md).
-Launching a product doesn't automatically switch its clients to the host issuer
-or enroll it in clock fan-out.
+`up` can start Azuifer, Azbus, Azguard and [Azforge](../../docs/local-stack.md#optional-local-git-with-azforge).
+Run `azuniverse up --with azforge --in-memory` to try the sample Git repositories.
+To keep your changes, replace `--in-memory` with `--location <directory>`.
 
 Before opening listeners or creating host data, `up` checks each requested
 clock and fault option with `<name> serve <option> --help`. It reports the
@@ -91,8 +85,21 @@ product and rejected option rather than silently dropping the control.
 Azuifer 0.5.3 accepts `--test-clock` and `--fault-injection` but not a
 timestamp. Azforge 0.1.0 accepts neither. To use the controls with Azuifer,
 start Azforge separately with `AZUNIVERSE_ADMIN_URL` set to the host URL.
-`up` also rejects Azcipher and Azcrate because it cannot supply their
-required TLS choice and registry address.
+
+Azcipher 0.2.2 needs a TLS choice and Azcrate 0.1.2 needs `--registry`.
+`up` can't pass those options, so it refuses to start if `--with` includes either.
+To register them with a running host on the default port, run each command
+in a separate POSIX shell. Use HTTP only for loopback tests with synthetic
+data. Replace `http://127.0.0.1:5000` with your running local registry.
+
+```sh
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --registry http://127.0.0.1:5000
+```
+
+You can also launch products independently for the [local stack](../../docs/local-stack.md).
+Launching a product doesn't automatically switch its clients to the host issuer
+or enroll it in clock fan-out.
 
 If any product exits, `up` stops the others and fails. On shutdown it closes
 each product's standard input, waits up to `--shutdown-timeout-secs`, then

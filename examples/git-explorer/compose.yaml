@@ -1,0 +1,61 @@
+name: git-explorer
+
+services:
+  azuniverse:
+    build: .
+    command: ["serve", "--no-identity", "--in-memory", "--test-clock", "--fault-injection", "--admin-port", "${UI_PORT:-10010}"]
+    ports:
+      - "127.0.0.1:${UI_PORT:-10010}:18010"
+      - "127.0.0.1:${GIT_PORT:-10070}:${GIT_PORT:-10070}"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:${UI_PORT:-10010}/ui/"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Only this one-shot step needs to change the volume's owner.
+  prepare-data:
+    image: &nginx docker.io/library/nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    network_mode: none
+    entrypoint: ["chown", "65534:65534", "/data"]
+    volumes:
+      - repositories:/data
+
+  azforge:
+    # Azforge v0.1.0, Linux amd64 and arm64.
+    image: ghcr.io/monk-eee/azforge@sha256:cea30407dc1abf120ef44882d77906d702e6951696b960eef888639905a33ce4
+    network_mode: service:azuniverse
+    depends_on:
+      azuniverse:
+        condition: service_healthy
+      prepare-data:
+        condition: service_completed_successfully
+    environment:
+      AZUNIVERSE_ADMIN_URL: http://127.0.0.1:${UI_PORT:-10010}
+    command: ["serve", "--bind", "0.0.0.0", "--port", "${GIT_PORT:-10070}", "--data-dir", "/data"]
+    volumes:
+      - repositories:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:10071/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  workbench:
+    image: *nginx
+    network_mode: service:azuniverse
+    environment:
+      UI_PORT: "${UI_PORT:-10010}"
+    depends_on:
+      azforge:
+        condition: service_healthy
+    volumes:
+      - ./workbench.conf:/etc/nginx/templates/default.conf.template:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--header", "Host: 127.0.0.1:${UI_PORT:-10010}", "-O", "/dev/null", "http://127.0.0.1:18010/ui/api/explore/azforge/explorer/repos?__endpoint=admin"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  repositories:

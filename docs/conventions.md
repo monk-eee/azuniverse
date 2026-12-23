@@ -15,6 +15,7 @@ keeping Azure service semantics out of the platform core.
 | Engineering & safety rules | [AGENTS.md](../AGENTS.md) |
 | Onboarding & contributor workflow | [Onboarding](../ONBOARDING.md), [Contributing](../CONTRIBUTING.md) |
 | Spec plus indexed, verifiable ADRs | [Specification](specs/azuniverse.md), [ADR index](adr.d/README.md) |
+| Default port blocks | [Port registry](specs/azuniverse.md#9-port-registry): Azforge uses `10070` for Git and provider APIs and `10071` for admin. Future blocks start at `10080`. |
 | Dual licensing & DCO sign-off | [MIT](../LICENSE-MIT), [Apache-2.0](../LICENSE-APACHE), [Contributing](../CONTRIBUTING.md) |
 | Private security & conduct reporting | [Security](../SECURITY.md), [Conduct](../CODE_OF_CONDUCT.md) |
 | LF line endings & ignore rules | [Attributes](../.gitattributes), [Ignore rules](../.gitignore) |
@@ -48,18 +49,16 @@ keeping Azure service semantics out of the platform core.
 
 ## Still ahead
 
-All 15 workspace packages are on `main` at `0.3.0`, published at `0.3.0` on
-crates.io via GitHub OIDC Trusted Publishing, and tagged as
-[`v0.3.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.0) on
-GitHub Releases with six native host binary archives and `azuniverse.rb`
+All 15 [workspace packages](../README.md#crates) are published on
+[crates.io](https://crates.io/users/monk-eee) via GitHub OIDC Trusted Publishing.
+[GitHub Releases](https://github.com/monk-eee/azuniverse/releases/latest)
+provides six native host binary archives and `azuniverse.rb`
 ([ADR-0011](adr.d/0011-v020-downstream-adoption-contracts.md),
-[ADR-0012](adr.d/0012-modern-lightweight-azuniverse-ui.md)):
-fourteen libraries and the optional `azuniverse` host binary (see the
-[crate matrix](../README.md#crates)).
+[ADR-0012](adr.d/0012-modern-lightweight-azuniverse-ui.md)).
 
 1. **Remaining downstream adoption:** The [family table](../README.md#the-az-family)
-   tracks current crate pins. Azbus supports opt-in discovery registration;
-   the other products don't register yet. Use the
+   tracks current crate pins. All six products support opt-in discovery
+   through `AZUNIVERSE_ADMIN_URL`. Use the
    [local stack guide](local-stack.md) for a standalone setup. The five-SDK `DefaultAzureCredential`
    managed-identity spike passes across .NET, Python, JavaScript, Java, and Go
    ([ADR-0007](adr.d/0007-identity-crate.md#verification-criteria)).
