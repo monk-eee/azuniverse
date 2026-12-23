@@ -50,6 +50,9 @@ tracing = { version = "0.1", default-features = false, features = ["std"], optio
 tracing-core = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "json", "std"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+many_cpus = "2.4"
+
 [dev-dependencies]
 future_assert.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }

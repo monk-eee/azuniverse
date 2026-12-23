@@ -6,9 +6,8 @@
 //! spawning dependency. On a worker of an `arty` runtime initialized through
 //! [`crate::boot`] or [`install_arty`], [`spawn`] keeps a task on the calling
 //! worker, [`spawn_balanced`] spreads independent work such as accepted
-//! connections round-robin across every worker, and [`spawn_blocking`] runs on
-//! `arty`'s blocking pool with the caller's Tokio reactor and scheduler in
-//! scope. Outside `arty` (for example under `#[tokio::test]`), the same calls
+//! connections round-robin across every worker, and [`spawn_blocking`] runs off
+//! the workers with the caller's Tokio reactor and scheduler in scope. Outside `arty` (for example under `#[tokio::test]`), the same calls
 //! fall back to `Spawner::new_tokio(None)`.
 
 use std::cell::RefCell;
@@ -157,8 +156,9 @@ pub fn spawn_balanced<T: Send + 'static>(
 }
 
 /// Runs blocking `work` (SQLite, the file system) off the async threads. On
-/// `arty`, the work runs on `arty`'s blocking pool with the caller's Tokio
-/// reactor and scheduler in scope, so it may still spawn or use Tokio I/O.
+/// `arty`, the work has the caller's Tokio reactor and scheduler in scope, so it
+/// may still spawn or use Tokio I/O. Under [`crate::boot`] it never waits for
+/// other blocking work, unless the thread limit is reached.
 /// On Linux, new threads and processes inherit the launching thread's CPU
 /// mask. Under [`crate::boot`], launch them here instead of on a pinned worker.
 /// This doesn't widen the CPU allocation given to the parent process.

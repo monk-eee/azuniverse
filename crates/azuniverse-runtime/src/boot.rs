@@ -2,20 +2,24 @@
 //! `src/boot.rs` (ADR-0082).
 //!
 //! `arty` owns execution with one async worker per available core
-//! (`<name>-async-<n>`) and a shared blocking pool (`<name>-blocking-<n>`,
-//! capped at 512 threads by default). Every task, connection and blocking
-//! offload goes through [`crate::exec`] onto those workers. A one-thread Tokio
-//! runtime (`<name>-reactor`) serves strictly as the passive OS socket and
-//! timer reactor via `arty_tokio::TokioCompatExt::tokio_compat_with`. The
+//! (`<name>-async-<n>`). Every task and connection goes through [`crate::exec`]
+//! onto those workers. A one-thread Tokio runtime (`<name>-reactor`) serves as
+//! the passive OS socket and timer reactor via
+//! `arty_tokio::TokioCompatExt::tokio_compat_with`. Its pool also runs all
+//! blocking work (`<name>-blocking-<n>`): a new thread starts whenever none is
+//! idle, up to 512 by default, so that a slow job holds up no other. The
 //! Seismograph monitor stays disabled by default (`MonitorPolicy::disabled()`)
 //! so an emulator opens no diagnostics socket unless profiling opts in.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+use arty::runtime::Runtime;
 use arty::runtime::policy::MonitorPolicy;
-use arty::runtime::{Runtime, ThreadPool};
 use arty_tokio::TokioCompatExt as _;
 use ohno::{AppError, IntoAppError as _};
+
+use crate::threads::{Threads, use_every_cpu};
 
 pub use arty::task::Context as TaskContext;
 
@@ -88,6 +92,16 @@ fn monitor_policy(monitor: bool) -> MonitorPolicy {
     }
 }
 
+/// The reactor starts first.
+fn thread_names(runtime: &str) -> impl Fn() -> String + Send + Sync + 'static {
+    let runtime = runtime.to_owned();
+    let started = AtomicUsize::new(0);
+    move || match started.fetch_add(1, Ordering::Relaxed) {
+        0 => format!("{runtime}-reactor"),
+        thread => format!("{runtime}-blocking-{}", thread - 1),
+    }
+}
+
 struct DrainLog;
 
 impl Drop for DrainLog {
@@ -120,15 +134,15 @@ where
     let parallelism = std::thread::available_parallelism().ok();
     let reactor = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
-        .thread_name(format!("{}-reactor", options.name))
+        .thread_name_fn(thread_names(&options.name))
+        .max_blocking_threads(options.blocking_threads.max(1))
+        .on_thread_start(use_every_cpu())
         .enable_all()
         .build()
         .into_app_err("could not start the I/O reactor")?;
     let runtime = Runtime::builder()
         .name(options.name.clone())
-        .thread_pool(
-            ThreadPool::per_processor().max_blocking_threads(options.blocking_threads.max(1)),
-        )
+        .thread_pool(Threads::new(reactor.handle().clone()))
         .monitor(monitor_policy(options.seismograph_monitor))
         .tokio_compat_with(reactor.handle())
         .build()
@@ -242,6 +256,43 @@ mod tests {
         }
         assert!(blocking.starts_with("boot-test-blocking-"), "{blocking}");
         assert!(reactor_in_blocking);
+        Ok(())
+    }
+
+    #[test]
+    fn slow_blocking_work_holds_up_no_other() -> Result<(), AppError> {
+        let quick = block_on(|_| async {
+            let mut slow = Vec::new();
+            for _ in 0..8 {
+                let (release, released) = std::sync::mpsc::channel::<()>();
+                slow.push(release);
+                drop(exec::spawn_blocking(move || released.recv()));
+            }
+            // The second one is how `azuniverse-store` reads.
+            let quick = async {
+                exec::spawn_blocking(|| {}).await?;
+                exec::spawner().spawn_blocking(|| {}).await
+            };
+            let quick = tokio::time::timeout(Duration::from_secs(10), quick).await;
+            drop(slow);
+            quick
+        })?;
+        assert!(matches!(quick, Ok(Ok(()))), "{quick:?}");
+        Ok(())
+    }
+
+    /// `available_parallelism` counts the CPUs this thread may use on Linux.
+    #[test]
+    fn blocking_threads_can_use_every_cpu_whichever_worker_starts_them() -> Result<(), AppError> {
+        let expected = std::thread::available_parallelism().ok();
+        let found = block_on(|_| async {
+            let cpus = || std::thread::available_parallelism().ok();
+            let shared = exec::spawn_blocking(cpus).await?;
+            let tokio = exec::Spawner::new_tokio(None).spawn_blocking(cpus).await?;
+            Ok::<_, exec::JoinError>((shared, tokio))
+        })?
+        .map_err(|error| ohno::app_err!("the probe stopped: {error}"))?;
+        assert_eq!(found, (expected, expected));
         Ok(())
     }
 

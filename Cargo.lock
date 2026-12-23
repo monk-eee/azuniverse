@@ -483,6 +483,7 @@ dependencies = [
  "future_assert",
  "hyper",
  "hyper-util",
+ "many_cpus",
  "ohno",
  "rallocator",
  "rcgen",

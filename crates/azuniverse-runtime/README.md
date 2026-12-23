@@ -89,6 +89,16 @@ log.for_errors().write_all(b"could not save\n")?;
 log.drain(); // before the process ends
 ```
 
+## Blocking work
+
+Database calls and file access go through `exec::spawn_blocking`. A new thread
+starts whenever none is idle, so a slow job holds up no other. The limit is 512
+threads; `BootOptions::with_blocking_threads` changes it.
+
+On Windows, files that are flushed at the same time slow each other down a lot. If
+your product calls `sync_all` from several requests, let them take turns there,
+together with its SQLite commits. On Linux, overlapping flushes are faster.
+
 ## CPU affinity on Linux
 
 An `arty` async worker can be pinned to one CPU. `exec::spawn_balanced`
