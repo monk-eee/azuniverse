@@ -23,7 +23,8 @@ Azforge has no test clock.
 
 ### Wire contract
 
-These routes are on the admin listener and exist only with `--test-clock`.
+These routes are on the admin listener and exist only with `--test-clock`, which
+products refuse unless they listen on loopback.
 
 | Request | Effect |
 | --- | --- |
@@ -43,7 +44,10 @@ These routes are on the admin listener and exist only with `--test-clock`.
   fields. The host only reads the status.
 - **Bad request:** a missing, repeated or invalid `at` or `by` gives `400` and
   `{"error": "..."}`. The clock doesn't change.
-- **No `--test-clock`:** `404` for all five.
+- **No `--test-clock`:** `404` for all five, also in a product that always has a clock
+  internally.
+- **Other methods:** `405`, and the clock doesn't change. This matters for `GET`: it can
+  come without an `Origin`, so an image tag on any website can send one.
 - **Request body:** ignored. The host sends `{}` with
   `Content-Type: application/json` and `x-azuniverse-ui: 1`. A product may
   require either of these for its admin changes, but nothing else.
@@ -68,13 +72,20 @@ A token issued at a later time isn't valid yet.
 
 ### Where the code lives
 
-- `azuniverse-clock` gets the parsing, the change and the state as JSON text. It
-  takes the path and the decoded `at` or `by` as text and has no HTTP types and no
-  new dependencies. A product with its own admin server calls it directly, as it
-  does with `AdminAccess::check`.
+- `azuniverse-clock` gets one function with the whole contract. It takes the
+  method, the path, the raw query and an optional `TestClock`, all as plain text, and
+  returns the status and the JSON text. It says so if the path isn't one of the
+  five. It has no HTTP types and no new dependencies. A product with its own admin
+  server calls it after `AdminAccess::check`. The product can't forget the method or
+  the repeated-parameter rule, because the function checks them.
+- The clock is optional so that a product without `--test-clock` passes none and
+  gets `404`. Azuifer always has a clock internally and must not pass it then.
 - `azuniverse-runtime` gets a function behind the `axum` feature that returns the
-  five routes for a `TestClock`. A product passes them to `Admin::with_routes`,
-  so the access rules apply.
+  five routes for the same optional clock. A product passes them to
+  `Admin::with_routes`, so the access rules apply.
+- `axum` stops at start-up if a path is added twice. A product that keeps its own
+  handler for one of the five paths, such as Azguard or Azcrate, calls the text
+  function from that handler instead of adding the ready-made routes.
 - The host uses the same code for its own clock.
 
 ### What changes for each product
@@ -84,8 +95,8 @@ Existing paths and parameters keep working. Each product decides when to adopt.
 | Product | Keeps | Changes |
 | --- | --- | --- |
 | Azguard | `set?to=`, `clock_unix_ms` in answers | Adds `at=`, `GET /clock` and the shared fields |
-| Azcrate | `advance` with `{"seconds": N}` when `by` is missing | Adds `set` and `by=`. Freeze and resume answer `200` with the state instead of an empty `204` |
-| Azuifer | `/_azuifer/clock` and its `advance` | Adds the shared routes for the same clock |
+| Azcrate | `advance` with `{"seconds": N}` when `by` is missing | Adds `set` and `by=`. Freeze and resume answer `200` with the state instead of an empty `204`. A script that checks for `204` breaks, so its changelog must say so |
+| Azuifer | `/_azuifer/clock` and its `advance` | Adds the shared routes for the same clock. Its checkpoints save only the offset, so they must also save whether the clock is frozen and at what time |
 | Azcipher | `--test-clock` | Adds the routes. Its README says there is no such endpoint, so that is Azcipher's decision |
 | Azbus | `--test-clock` | Adds the routes by hand first, to this contract |
 
@@ -113,19 +124,25 @@ not change these.
 ## Verification criteria
 
 - Contract tests in `azuniverse-clock` for each request, exact boundaries, invalid
-  and repeated parameters, and an unchanged clock after a refusal. They need no
-  HTTP server and no waiting.
+  and repeated parameters, and an unchanged clock after a refusal. `GET` on the four
+  paths that change the clock changes nothing. They need no HTTP server and no
+  waiting.
 - Route tests in `azuniverse-runtime`: `404` without a clock, `405` for the wrong
   method, and `403` for a foreign `Host` or `Origin`, before the clock changes.
+- One test in every product that adopts the routes: started without `--test-clock`,
+  all five answer `404`.
 - The dependency list of `azuniverse-clock` doesn't change, and its public API names
   no HTTP type.
-- One run starts the host and every product that adopted the routes. After `set`,
-  `advance`, `freeze` and `resume`, each answers `200` and shows the same frozen
-  time as the host. A real effect follows in at least two products, such as an
+- One run starts the host and every product that adopted the routes. After `freeze`
+  and then `set`, each shows exactly the host's time. Before the `set` they differ
+  by milliseconds, because the host calls them one after another. After `advance`,
+  each still shows exactly the host's time. After `resume`, each shows
+  `"frozen": false`. A real effect follows in at least two products, such as an
   expired token in Azguard and an expired message in Azbus. It joins the
   nightly docs test.
 - In a browser, **-1h** moves a frozen and a running host clock back one hour, and the
   products that follow `set` show the same time.
+- An Azuifer checkpoint taken while the clock is frozen restores the same frozen time.
 - Each product's existing clock tests pass unchanged, except Azcrate's `204`.
 
 ## Rollout and rollback
