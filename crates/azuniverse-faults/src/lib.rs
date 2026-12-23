@@ -6,7 +6,11 @@
 
 mod rule;
 
-use std::{error::Error, fmt, sync::Mutex};
+use std::{
+    error::Error,
+    fmt,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +53,7 @@ pub enum FaultsError {
     CapacityExceeded,
     InvalidSavedRuleId,
     RuleIdExhausted,
+    /// No longer returned: the rules stay usable after a panic.
     Poisoned,
 }
 
@@ -98,7 +103,7 @@ impl Faults {
 
     pub fn add(&self, mut rule: RuleSpec) -> Result<u64, FaultsError> {
         rule.normalize()?;
-        let mut state = self.lock()?;
+        let mut state = self.lock();
         if state.rules.len() == MAX_RULES {
             return Err(FaultsError::CapacityExceeded);
         }
@@ -113,7 +118,7 @@ impl Faults {
 
     /// Returns whether a rule with the given ID was present.
     pub fn remove(&self, id: u64) -> Result<bool, FaultsError> {
-        let mut state = self.lock()?;
+        let mut state = self.lock();
         let previous = state.rules.len();
         state.rules.retain(|rule| rule.id != id);
         Ok(previous != state.rules.len())
@@ -121,12 +126,12 @@ impl Faults {
 
     /// Removes active rules without reusing IDs or rewinding the random stream.
     pub fn clear(&self) -> Result<(), FaultsError> {
-        self.lock()?.rules.clear();
+        self.lock().rules.clear();
         Ok(())
     }
 
     pub fn snapshot(&self) -> Result<SavedRules, FaultsError> {
-        Ok(self.lock()?.clone())
+        Ok(self.lock().clone())
     }
 
     /// Validates the whole checkpoint before atomically replacing live state.
@@ -149,7 +154,7 @@ impl Faults {
             previous = saved_rule.id;
             restored.push(saved_rule);
         }
-        *self.lock()? = SavedRules {
+        *self.lock() = SavedRules {
             next_id,
             rng_state,
             rules: restored,
@@ -168,7 +173,7 @@ impl Faults {
         method: &str,
         path: &str,
     ) -> Result<Option<MatchedAction>, FaultsError> {
-        let mut state = self.lock()?;
+        let mut state = self.lock();
         let SavedRules {
             rng_state, rules, ..
         } = &mut *state;
@@ -193,8 +198,10 @@ impl Faults {
         Ok(None)
     }
 
-    fn lock(&self) -> Result<std::sync::MutexGuard<'_, SavedRules>, FaultsError> {
-        self.state.lock().map_err(|_| FaultsError::Poisoned)
+    /// A panic under this lock leaves every rule whole, so later calls carry on: a rule is
+    /// checked before the lock is taken, and added, replaced or removed in one step.
+    fn lock(&self) -> MutexGuard<'_, SavedRules> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -214,5 +221,38 @@ fn passes(state: &mut u64, percent: u8) -> bool {
                 break draw % 100 < u64::from(percent);
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+    #[test]
+    fn rules_keep_working_after_a_panic_under_the_lock() -> Result<(), FaultsError> {
+        let faults = Faults::new(7);
+        let rule = RuleSpec {
+            status: Some(503),
+            remaining: Some(2),
+            ..RuleSpec::default()
+        };
+        assert_eq!(faults.add(rule.clone())?, 1);
+        let before = faults.snapshot()?;
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            let _state = faults.state.lock();
+            resume_unwind(Box::new("expected"));
+        }));
+        assert!(panicked.is_err() && faults.state.is_poisoned());
+
+        assert_eq!(faults.snapshot()?, before);
+        for _ in 0..2 {
+            assert!(faults.take_match("any", "GET", "/")?.is_some());
+        }
+        assert_eq!(faults.take_match("any", "GET", "/")?, None);
+        assert_eq!(faults.add(rule)?, 2);
+        assert!(faults.remove(2)?);
+        faults.restore(before)?;
+        faults.clear()
     }
 }

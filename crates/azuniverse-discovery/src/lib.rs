@@ -37,6 +37,7 @@ pub enum DiscoveryError {
     DuplicateEndpoint,
     DuplicateEnvironment,
     Capacity,
+    /// No longer returned: the registry stays usable after a panic.
     RegistryPoisoned,
     CmdUnsupportedValue,
 }
