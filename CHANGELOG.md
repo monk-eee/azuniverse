@@ -8,14 +8,15 @@ a patch release never does.
 ## [0.3.3] - 2026-12-23
 
 **Upgrading from 0.3.2:** Stop the host, replace the `azuniverse` binary and
-restart it with the same options. Existing products need no changes.
+restart it with the admin options below. Existing products need no changes.
 Git Explorer requires [Azforge v0.1.0](https://github.com/monk-eee/azforge/releases/tag/v0.1.0).
 
-Azuniverse now refuses admin requests from other websites. Upgrade if you
-use v0.3.2 or earlier. If a product container registers with a host outside
-the container, allow the exact name it uses, for example
-`azuniverse serve --allow-admin-host host.docker.internal`. Repeat the flag
-for additional names. Omit the port from the flag, but use the host's
+The admin API now refuses requests from other websites. Upgrade if you
+use v0.3.2 or earlier. If you use `--ui-allow-remote` or your product
+containers register with a host outside the container under another name,
+add `--allow-admin-host NAME` for each name, for example
+`azuniverse serve --allow-admin-host host.docker.internal`.
+Omit the port from the flag, but use the host's
 actual admin port in `AZUNIVERSE_ADMIN_URL`, `Host` and `Origin`.
 Loopback needs no extra flag.
 
