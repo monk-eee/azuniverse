@@ -41,8 +41,8 @@ python scripts/audit-file-size.py
 python -m unittest discover -s scripts -p "test_*.py"
 ```
 
-No packages are needed for these checks. They run on all three platforms in
-[CI](.github/workflows/ci.yml). The docs audit checks local links, heading
+No packages are needed for these checks. They run on Linux and Windows for
+pull requests, and on macOS too after merging, in [CI](.github/workflows/ci.yml). The docs audit checks local links, heading
 anchors, case-sensitive paths and ADR index/status consistency, not external
 URL availability or the truth of every architectural claim.
 
@@ -67,16 +67,33 @@ cargo test --locked --workspace --all-features
 cargo deny --all-features --locked check
 ```
 
-[CI](.github/workflows/ci.yml) runs formatting, Clippy, and tests on Linux,
-macOS, and Windows plus `cargo-deny` and LLVM coverage (`coverage.lcov`) on
+[CI](.github/workflows/ci.yml) runs formatting, Clippy, and tests on Linux
+and Windows, and on [macOS after merging](#mac-checks), plus `cargo-deny` and LLVM coverage (`coverage.lcov`) on
 Linux through the [reusable Rust workflow](.github/workflows/rust.yml). Run
 `cargo llvm-cov --workspace --all-features --locked` locally to inspect
-coverage. The macOS jobs use Intel runners; a newer push to a PR cancels that
-PR's older checks only. [Nightly quality](.github/workflows/quality.yml) runs scoped
+coverage. A newer push to a PR cancels that PR's older checks only. [Nightly quality](.github/workflows/quality.yml) runs scoped
 `cargo-mutants` (`--shard 0/1`), and [Release](.github/workflows/release.yml)
 verifies and packages release bundles, running the full tests on Apple silicon
 before packaging that archive. Documentation-only changes do not need a
 Rust installation.
+
+## Mac checks
+
+Macs are scarce, so pull requests skip the Mac checks. They run on `main` after
+every merge, and a release needs them to pass on its exact commit. If they fail,
+hang or never get a Mac on `main`, an issue opens automatically. Cancelling a run
+by hand doesn't open one. Run them before merging if you change:
+
+- how files or folders are read, written, renamed, locked or deleted
+- paths, links or temporary folders
+- HTTPS, certificates or keys
+- starting or stopping processes
+- signals, sockets, pipes or shutdown
+
+To do that, add the `mac` label to the pull request before your next push. The
+label keeps the Mac checks on until you remove it. To test a branch without
+pushing, run `gh workflow run ci.yml --ref your-branch` and link the run in the
+pull request.
 
 ## Extraction review
 
