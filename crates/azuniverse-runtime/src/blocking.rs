@@ -40,6 +40,8 @@ struct State<J> {
     idle: Vec<Idle>,
     /// Since when each busy thread has had its job.
     busy: Vec<(usize, Instant)>,
+    /// Threads that were woken or started and haven't looked for a job yet.
+    coming: usize,
     /// Without the watcher.
     threads: usize,
     started: usize,
@@ -47,6 +49,9 @@ struct State<J> {
     /// The watcher is awake.
     watching: bool,
     closing: bool,
+    /// How often the watcher has added threads.
+    #[cfg(test)]
+    additions: usize,
 }
 
 struct Idle {
@@ -87,11 +92,14 @@ impl<J: Send + 'static> Pool<J> {
                 waiting: VecDeque::new(),
                 idle: Vec::new(),
                 busy: Vec::new(),
+                coming: 0,
                 threads: 0,
                 started: 0,
                 watcher: None,
                 watching: false,
                 closing: false,
+                #[cfg(test)]
+                additions: 0,
             }),
             ended: Condvar::new(),
         }))
@@ -139,6 +147,7 @@ impl<J: Send + 'static> Shared<J> {
         let first = state.started;
         state.started += new;
         state.threads += new;
+        state.coming += woken + new;
         for id in first..first + new {
             state.set_busy(id, now);
         }
@@ -157,6 +166,7 @@ impl<J: Send + 'static> Shared<J> {
         if thread.spawn(move || shared.work(id)).is_err() {
             let mut state = self.state();
             state.threads -= 1;
+            state.coming -= 1;
             state.busy.retain(|(busy, _)| *busy != id);
             if state.threads == 0 {
                 // Nobody will ever run these. Dropping them tells their callers.
@@ -170,6 +180,7 @@ impl<J: Send + 'static> Shared<J> {
     fn work(self: Arc<Self>, id: usize) {
         (self.prepare)();
         let mut state = self.state();
+        state.coming -= 1;
         loop {
             if let Some((job, _)) = state.waiting.pop_front() {
                 state.set_busy(id, Instant::now());
@@ -191,6 +202,7 @@ impl<J: Send + 'static> Shared<J> {
                 thread::park_timeout(self.keep.saturating_sub(slept.elapsed()));
                 state = self.state();
                 let Some(at) = state.idle.iter().position(|idle| idle.id == id) else {
+                    state.coming -= 1;
                     break;
                 };
                 if state.closing || slept.elapsed() >= self.keep {
@@ -243,8 +255,15 @@ impl<J: Send + 'static> Shared<J> {
                         .iter()
                         .take(self.limit)
                         .take_while(|(_, since)| now.saturating_duration_since(*since) >= PATIENCE)
-                        .count();
-                    self.add_threads(state, late);
+                        .count()
+                        .saturating_sub(state.coming);
+                    if late > 0 {
+                        #[cfg(test)]
+                        {
+                            state.additions += 1;
+                        }
+                        self.add_threads(state, late);
+                    }
                 }
             } else if now.saturating_duration_since(last) >= WATCH {
                 state.watching = false;
@@ -344,23 +363,22 @@ mod tests {
     fn many_slow_jobs_at_once_start_together() -> Result<(), Box<dyn std::error::Error>> {
         let pool = pool(512, KEEP);
         let everyone = Arc::new(std::sync::Barrier::new(500));
-        let submitted = Instant::now();
-        let jobs: Vec<_> = (0..500)
-            .map(|_| {
-                let everyone = Arc::clone(&everyone);
-                submit(&pool, move || {
-                    let waited = submitted.elapsed();
-                    everyone.wait();
-                    waited
-                })
-            })
-            .collect();
-        let mut longest = Duration::ZERO;
-        for job in jobs {
-            longest = longest.max(job.recv_timeout(SOON)?);
+        let (done, results) = channel();
+        let mut state = pool.0.state();
+        for _ in 0..500 {
+            let (everyone, done) = (Arc::clone(&everyone), done.clone());
+            let job: Job = Box::new(move || {
+                everyone.wait();
+                let _ = done.send(());
+            });
+            state.waiting.push_back((job, Instant::now()));
         }
-        // One thread per look of the watcher would take over 125 ms.
-        assert!(longest < Duration::from_millis(100), "{longest:?}");
+        pool.0.watch(state);
+        for _ in 0..500 {
+            results.recv_timeout(SOON)?;
+        }
+        let state = pool.0.state();
+        assert_eq!((state.additions, state.started), (1, 500));
         Ok(())
     }
 
