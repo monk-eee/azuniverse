@@ -104,10 +104,23 @@ pub fn http(
     body: &str,
 ) -> TestResult<Reply> {
     let authority = base.strip_prefix("http://").ok_or("not http")?;
+    let mut fields = vec![("Host", authority)];
+    fields.extend_from_slice(headers);
+    raw_http(base, method, path, &fields, body)
+}
+
+pub fn raw_http(
+    base: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> TestResult<Reply> {
+    let authority = base.strip_prefix("http://").ok_or("not http")?;
     let mut stream = TcpStream::connect(authority)?;
     stream.set_read_timeout(Some(WAIT))?;
     let mut request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
         body.len()
     );
     for (name, value) in headers {
