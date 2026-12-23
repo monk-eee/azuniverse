@@ -30,7 +30,8 @@ before the body is read. It is on by default and has no switch to turn it off.
 - `/healthz` and `/readyz` skip the `Host` rule when there is no `Origin`.
   Container probes send a service name or an IP address, and the answer
   is one word.
-- Refusals are 403 with a JSON body whose text names the flag.
+- Refusals are 403 with a JSON body. A `Host` refusal names the flag; an
+  `Origin` refusal says to open the API directly.
 
 The policy covers the routes given to `Admin::with_routes`. Routes added to
 the router that `into_router` returns are not checked. A wrapper type would

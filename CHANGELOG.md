@@ -29,8 +29,9 @@ answers depends on where it listens:
 Any published port works. For another name, start that product with
 `--allow-admin-host NAME`, without a port, and repeat the flag for each name.
 You need it, for example, when a container calls a product running outside
-containers as `host.docker.internal`. Refusals are 403 with a JSON body that
-names the flag. `/healthz` and `/readyz` answer any name.
+containers as `host.docker.internal`. Refusals are 403 with a JSON body. If the
+name was the problem, the body names the flag. `/healthz` and `/readyz` answer
+any name when the request has no `Origin` header, as container probes don't.
 
 This isn't a login. Anyone who can reach a listener that isn't on loopback can
 use its whole admin API, so publish container ports on `127.0.0.1` only.
@@ -52,12 +53,7 @@ calls it.
 `azuniverse up` now checks that every product accepts the clock and fault
 options you asked for before it starts anything. If one doesn't, `up` names the
 product and the option and exits. Before, it started the stack and then shut it
-down. It also says what Azcipher and Azcrate need when you name them in
-`--with`; start those two separately.
-
-The host and its browser explorer are also available as a non-root Linux
-container image for amd64 and arm64. Publish its port on `127.0.0.1` only. See
-`docs/workbench-container.md`.
+down.
 
 ## [0.3.3] - 2026-12-23
 
