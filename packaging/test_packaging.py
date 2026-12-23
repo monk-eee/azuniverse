@@ -18,9 +18,10 @@ import unittest
 import zipfile
 
 if __package__:
-    from . import homebrew, release
+    from . import homebrew, preview, release
 else:
     import homebrew
+    import preview
     import release
 
 
@@ -550,6 +551,98 @@ class HomebrewFormulaTests(unittest.TestCase):
                 homebrew.main(["--version", "v0.2.0", "--checksums", str(sums)])
             self.assertEqual(exited.exception.code, 1)
             self.assertIn("missing required Homebrew checksums", stderr.getvalue())
+
+
+class PreviewTests(unittest.TestCase):
+    REPO = "monk-eee/azuniverse"
+    COMMIT = "a" * 40
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.output = Path(directory.name) / "dist"
+        self.files = {name: name.encode() for name in release.expected_assets("1.2.3")}
+        self.files["SHA256SUMS"] = "".join(
+            f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in self.files.items()
+        ).encode()
+        self.files["azuniverse.rb"] = b"formula"
+        self.run = {
+            "id": 7,
+            "html_url": "https://example.invalid/runs/7",
+            "path": preview.WORKFLOW,
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "conclusion": "success",
+            "head_sha": self.COMMIT,
+            "head_repository": {"full_name": self.REPO},
+        }
+        self.image = self.output.with_name("image.tar")
+        # What each artifact's listing says beyond its real digest.
+        self.changes = {preview.BUNDLE: {}, preview.IMAGE: {}}
+
+    def fetch(self, version="1.2.3"):
+        packed = {}
+        for name, files in {
+            preview.BUNDLE: self.files,
+            preview.IMAGE: {preview.IMAGE_FILE: b"image"},
+        }.items():
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as archive:
+                for file, content in files.items():
+                    archive.writestr(file, content)
+            packed[name] = data.getvalue()
+
+        def api(path):
+            for number, (name, data) in enumerate(packed.items()):
+                if path.endswith(f"/artifacts/{number}/zip"):
+                    return data
+                if f"/runs/7/artifacts?name={name}&" in path:
+                    digest = "sha256:" + hashlib.sha256(data).hexdigest()
+                    item = {"id": number, "name": name, "digest": digest, "expired": False}
+                    return json.dumps({"artifacts": [{**item, **self.changes[name]}]}).encode()
+            self.assertIn(f"head_sha={self.COMMIT}", path)
+            return json.dumps({"workflow_runs": [self.run]}).encode()
+
+        return preview.fetch(api, self.REPO, self.COMMIT, version, self.output, self.image)
+
+    def test_returns_the_tested_files_unchanged(self):
+        self.assertEqual(self.fetch(), self.run["html_url"])
+        self.assertEqual({p.name: p.read_bytes() for p in self.output.iterdir()}, self.files)
+        self.assertEqual(self.image.read_bytes(), b"image")
+
+    def test_refuses_every_other_run(self):
+        for key, value in {
+            "path": ".github/workflows/ci.yml",
+            "event": "pull_request",
+            "status": "in_progress",
+            "conclusion": "failure",
+            "head_sha": "b" * 40,
+            "head_repository": {"full_name": "someone/azuniverse"},
+        }.items():
+            with self.subTest(key), self.assertRaisesRegex(ValueError, "no successful preview"):
+                good, self.run = self.run, {**self.run, key: value}
+                try:
+                    self.fetch()
+                finally:
+                    self.run = good
+
+    def test_refuses_expired_altered_or_mismatched_files(self):
+        def refuse(message, version="1.2.3"):
+            self.output = self.output.with_name(self.output.name + "x")
+            with self.assertRaisesRegex(ValueError, message):
+                self.fetch(version)
+            self.assertFalse(self.image.exists())
+
+        for name in self.changes:
+            with self.subTest(name):
+                self.changes[name] = {"expired": True, "expires_at": "2027-01-01"}
+                refuse(f"{name} files of preview .* expired on 2027-01-01. Run a new preview")
+                self.changes[name] = {"digest": "sha256:" + "0" * 64}
+                refuse(f"{name} doesn't match the digest")
+                self.changes[name] = {}
+        refuse("not a complete 1.2.4 release", "1.2.4")
+        self.files["LICENSE-MIT"] = b"altered"
+        refuse("SHA256SUMS")
 
 
 class ReleaseWorkflowAlignmentTests(unittest.TestCase):
