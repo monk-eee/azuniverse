@@ -5,11 +5,23 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.3.6] - 2026-12-24
+
+**Upgrading from 0.3.5:** Stop the host, replace the `azuniverse` binary and
+restart it with the same options.
+
 **HTTPS connections no longer hold each other up:** `azuniverse-runtime` has a
 new `TlsListener`, behind the `tls` feature. A slow or silent client no longer
 delays the next one, and a dropped connection, such as a WebSocket, ends cleanly
 for the client. Products get this when they replace their own TLS listener with
-it.
+it (#108).
+
+**Dropped stores close:** a `Store` that was dropped without `close()` kept its
+writer thread, memory and database until the process ended. This mostly affected
+test suites that open many stores. Dropping the last clone now closes it and waits
+up to 5 seconds for queued writes. The directory stays locked until those writes are
+saved. Products get this when they update, without code changes. `close()` is still the
+better choice: it doesn't block the thread, and it reports a failed writer (#109).
 
 ## [0.3.5] - 2026-12-23
 
