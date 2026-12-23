@@ -56,6 +56,16 @@ The host wraps the state in its own answer, because it also lists the products:
 `{"clock": {...}, "products": [{"service": "azguard", "status": 200}]}`. That
 doesn't change.
 
+### Moving back
+
+`advance` only moves forward. To go back, use `set` with an earlier time. The
+Workbench's **-1h** button sends `advance?by=-PT1H` today, which always fails with
+`400`. It will read `GET /clock` and call `set` with the time one hour earlier. The
+clock stays frozen or running, and products that follow `set` move with it.
+
+Going back doesn't undo what a product already did, such as deleting expired data.
+A token issued at a later time isn't valid yet.
+
 ### Where the code lives
 
 - `azuniverse-clock` gets the parsing, the change and the state as JSON text. It
@@ -84,8 +94,6 @@ Existing paths and parameters keep working. Each product decides when to adopt.
 - A product that registers later doesn't get the host's current time.
 - A change that some products refuse isn't undone in the others. The host's answer
   shows each product's status.
-- The Workbench's **-1h** button sends `-PT1H`, which the host already refuses.
-  It should call `set` with the earlier time.
 
 ## Alternatives and consequences
 
@@ -116,6 +124,8 @@ not change these.
   time as the host. A real effect follows in at least two products, such as an
   expired token in Azguard and an expired message in Azbus. It joins the
   nightly docs test.
+- In a browser, **-1h** moves a frozen and a running host clock back one hour, and the
+  products that follow `set` show the same time.
 - Each product's existing clock tests pass unchanged, except Azcrate's `204`.
 
 ## Rollout and rollback
