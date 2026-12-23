@@ -58,6 +58,9 @@ pub struct HostArgs {
     pub ui_allow_remote: bool,
     #[command(flatten)]
     pub access: azuniverse_runtime::AdminAccessArgs,
+    /// Extra Workbench-only socket for container forwarding. Publish only on 127.0.0.1.
+    #[arg(long, requires = "no_identity", conflicts_with_all = ["no_ui", "ui_allow_remote"])]
+    pub workbench_listen: Option<std::net::SocketAddr>,
     /// Enable the experimental App Service-style managed-identity endpoint.
     #[arg(long)]
     pub managed_identity: bool,

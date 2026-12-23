@@ -14,6 +14,7 @@ mod observe;
 mod storage_auth;
 mod time_fmt;
 mod up;
+mod workbench;
 
 use std::{io::Write as _, path::PathBuf, process::ExitCode, time::Duration};
 
@@ -102,6 +103,9 @@ async fn serve(config: RuntimeConfig, args: HostArgs) -> Result<(), AppError> {
 fn announce(running: &host::Running) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "admin: {}", running.admin_url);
+    if let Some(address) = running.workbench {
+        let _ = writeln!(out, "workbench: http://{address}");
+    }
     if let Some(identity) = &running.identity_url {
         let _ = writeln!(out, "identity: {identity}");
     }

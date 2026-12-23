@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  IMAGE: ghcr.io/monk-eee/azuniverse
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -164,12 +167,146 @@ jobs:
           path: release-notes.md
           if-no-files-found: error
 
-  publish:
+  image:
     needs: [metadata, bundle]
-    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ${{ github.event_name == 'workflow_dispatch' && 'release-preview' || 'release-bundle' }}
+          path: dist
+      - name: Stage the checksummed native binaries, not a second build
+        working-directory: dist
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          sha256sum --strict --check SHA256SUMS
+          mkdir -p image/{amd64,arm64}
+          cp LICENSE-APACHE LICENSE-MIT image/
+          cp ../packaging/workbench-ready image/
+          for pair in amd64:x86_64 arm64:aarch64; do
+            archive="azuniverse-$VERSION-${pair#*:}-unknown-linux-gnu.tar.gz"
+            grep -Fq "  $archive" SHA256SUMS
+            tar -xzf "$archive" -C "image/${pair%:*}" azuniverse
+          done
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: dist/image
+          file: packaging/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            VERSION=${{ needs.metadata.outputs.version }}
+            REVISION=${{ github.sha }}
+          tags: ${{ env.IMAGE }}:${{ needs.metadata.outputs.version }}
+          push: false
+          outputs: type=oci,dest=azuniverse.oci.tar
+          sbom: true
+          provenance: mode=max
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: image-candidate
+          path: azuniverse.oci.tar
+          if-no-files-found: error
+          compression-level: 0
+
+  smoke:
+    needs: [metadata, image]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, arch: amd64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: image-candidate
+      - name: Test the Workbench and its private admin boundary on a read-only filesystem
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ needs.metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y skopeo
+          image=azuniverse-proof-host:smoke
+          skopeo --override-arch "$ARCH" copy oci-archive:azuniverse.oci.tar "docker-daemon:$image"
+          test "$(docker inspect --format '{{.Architecture}} {{.Config.User}}' "$image")" = "$ARCH 65534:65534"
+          test "$(docker run --rm --network none "$image" --version)" = "azuniverse $VERSION"
+          id=$(docker run -d --name azuniverse-proof-host --read-only --tmpfs /tmp:size=16m,mode=1777 \
+            --cap-drop ALL -p 127.0.0.1:18080:18010 "$image")
+          trap 'docker rm -f "$id"' EXIT
+          addr=$(docker port "$id" 18010/tcp)
+          test "$addr" = 127.0.0.1:18080
+          for i in {1..30}; do
+            [[ $(docker inspect --format '{{.State.Health.Status}}' "$id") == healthy ]] && break
+            sleep 1
+          done
+          test "$(docker inspect --format '{{.State.Health.Status}}' "$id")" = healthy
+          curl -fsS "http://$addr/ui/" -o ui.html
+          grep -Fq 'Azuniverse admin' ui.html
+          curl -fsS -H "Origin: http://$addr" "http://$addr/ui/api/fleet" | jq -e '.product == "azuniverse"'
+          code() { curl -sS -o /dev/null -w '%{http_code}' "$@"; }
+          test "$(code -H 'Origin: http://127.0.0.1:18010' "http://$addr/status")" = 403
+          test "$(code -H 'Host: foreign.invalid' "http://$addr/status")" = 403
+          test "$(code -X POST "http://$addr/checkpoints")" = 403
+          for path in env discovery/register; do
+            test "$(code -X POST -H 'x-azuniverse-ui: 1' "http://$addr/$path")" = 404
+          done
+      - name: Run the documented Compose example with Azforge and Azuifer
+        env:
+          COMPOSE_PROJECT_NAME: azuniverse-proof-stack
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: http.http://127.0.0.1:10070/.extraHeader
+          GIT_CONFIG_VALUE_0: 'Authorization: Bearer azforge-writer'
+          WORKBENCH_IMAGE: azuniverse-proof-host:smoke
+          AZFORGE_IMAGE: ghcr.io/monk-eee/azforge@sha256:cea30407dc1abf120ef44882d77906d702e6951696b960eef888639905a33ce4
+          AZUIFER_IMAGE: ghcr.io/monk-eee/azuifer@sha256:f5bfb22d00c3c3b7e1f45081a88b0b1a06b54a490c530d9828130dbad672d043
+        run: |
+          set -euo pipefail
+          awk '/^```yaml$/ {show=1; next} /^```$/ {show=0} show' docs/workbench-container.md > compose.yaml
+          AZUIFER_ACCOUNT_KEY=$(openssl rand -base64 32)
+          export AZUIFER_ACCOUNT_KEY
+          trap 'docker compose down -v' EXIT
+          docker compose up -d --wait --wait-timeout 90
+          test "$(docker compose port workbench 18010)" = 127.0.0.1:10010
+          test "$(docker compose port workbench 10070)" = 127.0.0.1:10070
+          base=http://127.0.0.1:10010
+          curl -fsS "$base/ui/" -o ui.html
+          for i in {1..30}; do
+            curl -fsS "$base/discovery/services" -o services.json
+            jq -e '[.services[].name] | contains(["azuifer","azforge"])' services.json && break
+            sleep 1
+          done
+          jq -e '[.services[].name] | contains(["azuifer","azforge"])' services.json
+          git clone http://127.0.0.1:10070/acme/site/_git/docs azforge-proof-docs
+          echo 'Workbench proof' > azforge-proof-docs/proof.txt
+          git -C azforge-proof-docs add proof.txt
+          git -C azforge-proof-docs -c user.name=Example -c user.email=example@example.invalid commit -m 'Synthetic'
+          git -C azforge-proof-docs push
+          sha=$(git -C azforge-proof-docs rev-parse HEAD)
+          repos="$base/ui/api/explore/azforge/explorer/repos"
+          id=$(curl -fsS "$repos?__endpoint=admin" | jq -er '.repos[] | select(.project=="site" and .name=="docs") | .id')
+          curl -fsS "$repos/$id/diff?__endpoint=admin&sha=$sha" | jq -e '.diff | contains("+Workbench proof")'
+
+  publish:
+    needs: [metadata, bundle, smoke]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      packages: write
       id-token: write
       attestations: write
     env:
@@ -185,6 +322,28 @@ jobs:
           path: release-notes
       - working-directory: dist
         run: sha256sum --check SHA256SUMS
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: image-candidate
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: image
+        name: Publish the tested index under the version only
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y skopeo
+          skopeo copy --all --preserve-digests --digestfile digest.txt \
+            oci-archive:azuniverse.oci.tar "docker://$IMAGE:$RELEASE_VERSION"
+          echo "digest=$(cat digest.txt)" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
           subject-path: dist/*
@@ -202,3 +361,8 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --notes "$notes" --generate-notes \
             --title "Azuniverse $RELEASE_VERSION" "${flags[@]}" dist/*
+      - name: Promote the same digest only after a stable GitHub Release
+        if: "!contains(env.RELEASE_VERSION, '-')"
+        run: |
+          skopeo copy --all --preserve-digests \
+            "docker://$IMAGE@$(cat digest.txt)" "docker://$IMAGE:latest"
