@@ -1,10 +1,11 @@
 use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyspawn::Spawner;
+use azuniverse_runtime::{CarriedRequest, carry_request};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::blob::{
@@ -72,6 +73,19 @@ impl<T, P> PostCommit<T, P> {
     }
 }
 
+/// Runs `work` for the request that asked for it, so that a panic is reported with that
+/// request. Returns `None` after a panic.
+fn catch<T>(request: CarriedRequest, work: impl FnOnce() -> T) -> Option<T> {
+    let (mut work, mut result) = (Some(work), None);
+    let mut run = || {
+        if let Some(work) = work.take() {
+            result = Some(work());
+        }
+    };
+    let caught = catch_unwind(AssertUnwindSafe(|| request(&mut run)));
+    caught.ok().and(result)
+}
+
 /// How long dropping a store waits for the writer to finish queued writes.
 const DROP_WAIT: Duration = Duration::from_secs(5);
 
@@ -102,6 +116,9 @@ struct Inner {
     readers: Arc<ReaderPool>,
     open_reader: ReaderFactory,
     lock: Mutex<Option<Arc<DirectoryLock>>>,
+    /// Only in memory, where SQLite locks whole tables. If a read and a write took two of them in
+    /// opposite order, SQLite would fail one. So a write runs alone, on the thread that holds this.
+    tables: Option<Arc<RwLock<()>>>,
     spawner: Spawner,
 }
 
@@ -226,12 +243,13 @@ impl Store {
                 after_commit: payload,
             }) => {
                 let guard = self.inner.readers.track_post_commit();
+                let request = carry_request();
                 let completed = self
                     .inner
                     .spawner
                     .spawn_blocking(move || {
                         let _guard = guard;
-                        catch_unwind(AssertUnwindSafe(|| after_commit(payload))).is_ok()
+                        catch(request, || after_commit(payload)).is_some()
                     })
                     .await
                     .map_err(|_| StoreError::Panicked)?;
@@ -254,7 +272,7 @@ impl Store {
     /// Readers started after this commit observe the new commit generation and
     /// never hold back `after_readers_drain`.
     ///
-    /// Panics inside `after_readers_drain` are caught and ignored so the reader
+    /// Panics inside `after_readers_drain` don't reach the caller, so the reader
     /// pool and drain tracking are never poisoned. Pending deferred hooks are
     /// drained by [`Self::drain_deferred`], [`Self::reopen_readers`], and
     /// [`Self::close`].
@@ -293,10 +311,11 @@ impl Store {
             .await?;
         match outcome {
             Ok((value, payload, generation, guard)) => {
+                let request = carry_request();
                 if !self.inner.readers.has_readers_below(generation) {
                     drop(self.inner.spawner.spawn_blocking(move || {
                         let _guard = guard;
-                        let _ = catch_unwind(AssertUnwindSafe(|| after_readers_drain(payload)));
+                        let _ = catch(request, || after_readers_drain(payload));
                     }));
                 } else {
                     let readers = Arc::clone(&self.inner.readers);
@@ -305,7 +324,7 @@ impl Store {
                         readers.wait_for_readers_below(generation).await;
                         drop(spawner.spawn_blocking(move || {
                             let _guard = guard;
-                            let _ = catch_unwind(AssertUnwindSafe(|| after_readers_drain(payload)));
+                            let _ = catch(request, || after_readers_drain(payload));
                         }));
                     }));
                 }
@@ -343,7 +362,8 @@ impl Store {
         self.enqueue_write(move |db| Ok(op(db))).await
     }
 
-    /// Runs `op` in a read transaction on a pooled read-only connection.
+    /// Runs `op` in a read transaction on a pooled read-only connection. In
+    /// memory, it waits for the current write, and writes wait for it.
     ///
     /// # Errors
     ///
@@ -357,10 +377,16 @@ impl Store {
     {
         let mut lease = self.inner.readers.acquire().await?;
         let spawner = self.inner.spawner.clone();
+        let request = carry_request();
+        let tables = self.inner.tables.clone();
         spawner
             .spawn_blocking(move || {
                 let db = lease.connection_mut()?;
-                let result = catch_unwind(AssertUnwindSafe(|| run_read(db, op)));
+                let shared = tables
+                    .as_deref()
+                    .map(|tables| tables.read().unwrap_or_else(PoisonError::into_inner));
+                let result = catch(request, || run_read(db, op));
+                drop(shared);
                 drop(lease);
                 result.unwrap_or(Err(StoreError::Panicked))
             })
@@ -542,8 +568,15 @@ impl Store {
         E: Send + 'static,
     {
         let (reply, response) = oneshot();
+        let request = carry_request();
+        let tables = self.inner.tables.clone();
         let job: Job = Box::new(move |db| {
-            let result = catch_unwind(AssertUnwindSafe(|| op(db)));
+            let alone = tables
+                .as_deref()
+                .map(|tables| tables.write().unwrap_or_else(PoisonError::into_inner));
+            let result = catch(request, || op(db));
+            // What follows the commit may read again.
+            drop(alone);
             reply.send(result.unwrap_or(Err(StoreError::Panicked)));
         });
         self.inner.queue.send_async(job).await?;
@@ -597,6 +630,7 @@ fn open_blocking(
             )
         }
     };
+    let tables = lock_guard.is_none().then(Arc::default);
     schema.migrate(&mut writer)?;
     let readers = (0..reader_count)
         .map(|_| open_reader())
@@ -624,6 +658,7 @@ fn open_blocking(
             readers: ReaderPool::new(readers),
             open_reader,
             lock: Mutex::new(lock_guard),
+            tables,
             spawner,
         }),
     })

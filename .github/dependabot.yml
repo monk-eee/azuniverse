@@ -14,3 +14,46 @@ updates:
     groups:
       cargo-minor-and-patch:
         update-types: [minor, patch]
+  # The programs below only run in tests.
+  - package-ecosystem: maven
+    directory: /tests/managed-identity-spike/java
+    schedule:
+      interval: monthly
+    groups:
+      java-test-deps:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directory: /tests/managed-identity-spike/js
+    schedule:
+      interval: monthly
+    groups:
+      js-test-deps:
+        patterns: ["*"]
+  - package-ecosystem: pip
+    directory: /tests/managed-identity-spike/python
+    schedule:
+      interval: monthly
+    groups:
+      python-test-deps:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directory: /tests/managed-identity-spike/go
+    schedule:
+      interval: monthly
+    groups:
+      go-test-deps:
+        patterns: ["*"]
+  - package-ecosystem: nuget
+    directory: /tests/managed-identity-spike/dotnet
+    schedule:
+      interval: monthly
+    groups:
+      dotnet-test-deps:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directory: /packaging
+    schedule:
+      interval: monthly
+    groups:
+      docker-images:
+        patterns: ["*"]

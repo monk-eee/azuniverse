@@ -5,6 +5,8 @@
 //!   test-clock and fault-injection features on loopback.
 //! - [`AdminAccess`]: which `Host` and `Origin` an admin listener answers,
 //!   with the shared `--allow-admin-host` flag in [`AdminAccessArgs`].
+//! - [`TestClockRoutes`]: the shared `/clock` admin routes behind
+//!   `--test-clock`, with or without `axum`.
 //! - [`DataHosts`] and [`PageOrigin`]: which `Host` names a data listener
 //!   answers, and which web page a request came from. Products opt in.
 //! - [`Shutdown`] and [`shutdown_on_signal`]: graceful, testable shutdown.
@@ -38,9 +40,11 @@
 #[cfg(feature = "axum")]
 mod admin;
 mod admin_access;
+mod blocking;
 pub mod boot;
 mod cli;
 mod client;
+mod clock_routes;
 mod data_hosts;
 pub mod exec;
 pub mod health;
@@ -57,7 +61,9 @@ mod threads;
 mod tls_listener;
 
 #[cfg(feature = "axum")]
-pub use admin::{Admin, MetricsRenderer, StatusFields, bind_admin, serve_admin};
+pub use admin::{
+    Admin, MetricsRenderer, StatusFields, bind_admin, serve_admin, serve_admin_guarded,
+};
 pub use admin_access::{AdminAccess, AdminAccessArgs, AdminRefusal, AllowedHost, InvalidHost};
 pub use boot::{BootOptions, DEFAULT_BLOCKING_THREADS};
 pub use cli::{
@@ -65,6 +71,7 @@ pub use cli::{
     RuntimeDefaults, ServeArgs, StatusArgs, TestClockSetting, validate_bind_safety,
 };
 pub use client::{AdminResponse, ClientError, MAX_ADMIN_RESPONSE_BYTES, admin_get, format_uptime};
+pub use clock_routes::TestClockRoutes;
 pub use data_hosts::{DataHosts, UnknownHost};
 pub use exec::ArtyExecutor;
 pub use health::{
@@ -73,7 +80,9 @@ pub use health::{
 pub use log_writer::{DroppedLines, LogWriter};
 pub use logging::{LogFormat, LogSettings, LoggingError, drain_log, init_logging, print_error};
 pub use page_origin::{InvalidOrigin, PageOrigin, WebOrigin};
-pub use panics::{CaughtPanic, PanicGuard, Panicked, set_request_id};
+pub use panics::{
+    CarriedRequest, CaughtPanic, PanicGuard, Panicked, carry_request, set_request_id,
+};
 pub use refusal::discard_body;
 #[cfg(feature = "axum")]
 pub use serve_arty::{ConnectionDrain, Peer, serve_arty, serve_arty_guarded};

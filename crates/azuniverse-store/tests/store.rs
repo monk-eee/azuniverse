@@ -297,6 +297,63 @@ async fn thirty_two_mixed_tasks_in_memory_never_see_lock_errors() -> TestResult 
     stress(Location::Memory).await
 }
 
+/// Two tables, written in one order and read in the other.
+async fn opposite_orders(location: Location) -> TestResult {
+    let store = Store::open(location, SCHEMA, options(4, 16)).await?;
+    let mut tasks = tokio::task::JoinSet::new();
+    for task in 0..8 {
+        let store = store.clone();
+        tasks.spawn(async move {
+            for step in 0..400 {
+                if task < 2 {
+                    store
+                        .write(move |tx| -> rusqlite::Result<()> {
+                            tx.execute("INSERT INTO items VALUES (?1, ?2)", [task, step])?;
+                            tx.execute(
+                                "INSERT INTO counters VALUES ('items', 1)
+                                 ON CONFLICT (name) DO UPDATE SET value = value + 1",
+                                [],
+                            )?;
+                            Ok(())
+                        })
+                        .await??;
+                } else {
+                    let (counted, stored) = store
+                        .read(|tx| -> rusqlite::Result<(i64, i64)> {
+                            let counted = tx.query_row(
+                                "SELECT COALESCE(SUM(value), 0) FROM counters",
+                                [],
+                                |row| row.get(0),
+                            )?;
+                            let stored =
+                                tx.query_row("SELECT COUNT(*) FROM items", [], |row| row.get(0))?;
+                            Ok((counted, stored))
+                        })
+                        .await??;
+                    assert_eq!(counted, stored);
+                }
+            }
+            Ok::<_, Box<dyn Error + Send + Sync>>(())
+        });
+    }
+    while let Some(task) = tasks.join_next().await {
+        task??;
+    }
+    store.close().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_and_writes_of_two_tables_never_fail_on_disk() -> TestResult {
+    let root = tempfile::tempdir()?;
+    opposite_orders(Location::Disk(layout(root.path()))).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reads_and_writes_of_two_tables_never_fail_in_memory() -> TestResult {
+    opposite_orders(Location::Memory).await
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_full_queue_holds_callers_back_and_close_drains_it() -> TestResult {
     let store = Store::open(Location::Memory, SCHEMA, options(2, 1)).await?;

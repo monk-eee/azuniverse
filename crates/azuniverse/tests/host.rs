@@ -39,6 +39,15 @@ fn health_status_ui_and_discovery_are_served_until_stdin_closes() -> TestResult 
     );
     // Opt-in features are off: their routes do not exist.
     assert_eq!(get(&host.admin, "/clock")?.status, 404);
+    for change in [
+        "set?at=2030-01-01T00:00:00Z",
+        "advance?by=PT1H",
+        "freeze",
+        "resume",
+    ] {
+        let path = format!("/clock/{change}");
+        assert_eq!(post(&host.admin, &path, "{}")?.status, 404, "{path}");
+    }
     assert_eq!(get(&host.admin, "/faults")?.status, 404);
 
     assert!(host.stop()?.success());
@@ -133,6 +142,25 @@ fn extra_admin_names_require_explicit_opt_in_even_without_ui() -> TestResult {
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn allowed_admin_name_explains_the_separate_ui_opt_in() -> TestResult {
+    let mut args = SERVE.to_vec();
+    args.extend(["--allow-admin-host", "workbench.test"]);
+    let host = Host::start(&args, &[])?;
+    let port = host.admin.rsplit_once(':').ok_or("missing port")?.1;
+    let name = format!("workbench.test:{port}");
+    let headers = [("Host", name.as_str())];
+    assert_eq!(
+        raw_http(&host.admin, "GET", "/status", &headers, "")?.status,
+        200
+    );
+    let reply = raw_http(&host.admin, "GET", "/ui", &headers, "")?;
+    assert_eq!(reply.status, 403);
+    assert!(reply.body.contains("--ui-allow-remote"));
+    assert!(reply.body.contains("127.0.0.1"));
     Ok(())
 }
 
@@ -315,6 +343,13 @@ fn clock_controls_and_checkpoints_change_the_shared_clock() -> TestResult {
     assert_eq!(
         post(&host.admin, "/clock/advance?by=P1M", "{}")?.status,
         400
+    );
+    // Any website can send a GET with an image tag.
+    let image = get(&host.admin, "/clock/advance?by=PT1H")?;
+    assert_eq!(image.status, 405);
+    assert_eq!(
+        get(&host.admin, "/clock")?.json()?["unix_ms"].as_i64(),
+        Some(start + 3_600_000)
     );
 
     let set = post(&host.admin, "/clock/set?at=2030-01-01T00:00:00Z", "{}")?.json()?;

@@ -29,12 +29,11 @@
 //!
 //! On disk the database uses WAL, so readers never block the writer.
 //! [`Location::Memory`] uses a uniquely named shared-cache in-memory database
-//! (`file:azuniverse-<uuid>?mode=memory&cache=shared`). That mode has no WAL:
-//! shared cache uses table-level locks, so a reader waits for a write that
-//! holds a table it needs, and the writer waits for readers of that table to
-//! finish. The crate builds SQLite with unlock notification so these waits
-//! block instead of failing with `SQLITE_LOCKED`. The database lives until
-//! the store closes or its last clone is dropped.
+//! (`file:azuniverse-<uuid>?mode=memory&cache=shared`). That mode has no WAL
+//! and locks whole tables, and SQLite fails a transaction that would deadlock.
+//! So reads run beside each other, but a write waits for all of them and runs
+//! alone. Never wait for a write inside a read. The database lives until the
+//! store closes or its last clone is dropped.
 //!
 //! Guards, schema checks and connection settings are extracted from Azuifer's
 //! `sqlite.rs`, `store/guard.rs` and `store/schema.rs` (`MIT OR Apache-2.0`);

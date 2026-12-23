@@ -18,6 +18,7 @@ use axum::{
     response::{IntoResponse as _, Response},
     routing::{any, get, post},
 };
+use azuniverse_clock::rfc3339_millis;
 use azuniverse_discovery::{EndpointEntry, ServiceAnnouncement, ServiceSnapshot};
 use azuniverse_runtime::{ConnectionDrain, discard_body, exec};
 use azuniverse_trace::Filter;
@@ -30,7 +31,6 @@ use crate::{
     client::{self, ClientError},
     host::{HostState, PRODUCT},
     storage_auth,
-    time_fmt::rfc3339_millis,
 };
 
 // Stopped emulators must not stall the fleet dashboard.

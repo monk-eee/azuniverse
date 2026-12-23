@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use tokio::net::TcpListener;
 
 use crate::health::{HealthRegistry, Readiness};
-use crate::{AdminAccess, Shutdown};
+use crate::{AdminAccess, PanicGuard, Shutdown};
 
 const PROMETHEUS_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -203,18 +203,50 @@ pub async fn bind_admin(addr: SocketAddr) -> io::Result<TcpListener> {
 /// triggered, then finishes in-flight requests and returns. The access policy
 /// is fitted to the address with [`AdminAccess::for_listener`].
 ///
+/// A panic in a request stops the process. See [`serve_admin_guarded`].
+///
 /// # Errors
 ///
 /// Returns the I/O error if the listener address cannot be read.
 pub async fn serve_admin(
     listener: TcpListener,
+    admin: Admin,
+    shutdown: Shutdown,
+) -> io::Result<()> {
+    serve(listener, admin, shutdown, None).await
+}
+
+/// Like [`serve_admin`], but a panic in a request ends only that request, under
+/// the conditions of [`serve_arty_guarded`](crate::serve_arty_guarded).
+///
+/// Pass a clone of the guard that the product's other listeners use, so that they
+/// share one count.
+///
+/// # Errors
+///
+/// Returns the I/O error if the listener address cannot be read.
+pub async fn serve_admin_guarded(
+    listener: TcpListener,
+    admin: Admin,
+    shutdown: Shutdown,
+    guard: PanicGuard,
+) -> io::Result<()> {
+    serve(listener, admin, shutdown, Some(guard)).await
+}
+
+async fn serve(
+    listener: TcpListener,
     mut admin: Admin,
     shutdown: Shutdown,
+    guard: Option<PanicGuard>,
 ) -> io::Result<()> {
     let address = listener.local_addr()?;
     admin.access = admin.access.for_listener(address);
-    let admin_url = format!("http://{address}");
-    crate::serve_arty::serve_arty(listener, admin.into_router(admin_url), shutdown).await;
+    let router = admin.into_router(format!("http://{address}"));
+    match guard {
+        Some(guard) => crate::serve_arty_guarded(listener, router, shutdown, guard).await,
+        None => crate::serve_arty(listener, router, shutdown).await,
+    }
     Ok(())
 }
 
@@ -259,9 +291,15 @@ async fn status(State(admin): State<Arc<AdminState>>) -> Response {
 async fn metrics(State(admin): State<Arc<AdminState>>) -> Response {
     let uptime = admin.started.elapsed();
     let body = match admin.metrics.clone() {
-        Some(render) => crate::exec::spawn_blocking(move || render(uptime))
-            .await
-            .unwrap_or_default(),
+        Some(render) => {
+            match crate::exec::spawn_blocking(move || render(uptime)).await {
+                Ok(body) => body,
+                // It panicked, which is already reported.
+                Err(_) => {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, "internal error\n").into_response();
+                }
+            }
+        }
         None => String::new(),
     };
     (

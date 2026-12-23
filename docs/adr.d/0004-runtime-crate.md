@@ -58,9 +58,11 @@ Add `crates/azuniverse-runtime`, depending on the exact `=0.1.0` release of
   `LogWriter`, so a pipe that nobody reads can't stop a server
   ([#103](https://github.com/monk-eee/azuniverse/issues/103)). `LogWriter` is
   public and doesn't need `tracing`, because Azforge and Azcipher don't use it.
-- Since 0.3.7, `boot` runs blocking work on the pool of its Tokio reactor instead
-  of `arty`'s. That pool starts a thread whenever none is idle and ends it after
-  ten idle seconds, so a slow job, such as writing a large file, holds up no other.
+- Since 0.3.7, a slow blocking job, such as writing a large file, holds up no other:
+  `boot` starts another thread instead of using `arty`'s pool. Since 0.3.8 that is
+  a pool of its own. Short jobs share one warm thread. If that thread has been busy
+  with one job for 0.25 ms, or a job has waited that long, another one is woken or
+  started. Idle threads end after ten seconds.
 - `admin_get` and `format_uptime`, Azuifer's blocking HTTP/1.0 status client.
   Its response body is now capped at 1 MiB.
 
@@ -86,6 +88,10 @@ product is changed by this record.
   than five jobs per thread are waiting or running. In Azuifer, small downloads
   took five times as long beside one large upload. Starting four or more threads
   at once fixes that case, but as many slow jobs block everything again.
+- Tokio's blocking pool, as in 0.3.7: it wakes another thread for each short job
+  whenever one is idle. With several clients that cost more than it gained: Azguard
+  handled up to 19% fewer sign-ins on Linux. Limiting the number of threads didn't
+  help.
 - An HTTP client such as `reqwest` for `status` and tests: a larger
   dependency surface. The extracted std-only client is reused by the
   integration tests.

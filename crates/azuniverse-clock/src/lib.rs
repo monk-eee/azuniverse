@@ -6,8 +6,10 @@
 //! millisecond offset and can be set, advanced, frozen, resumed and reset.
 //! [`parse_instant`] and [`parse_duration`] parse the ISO-8601 forms used by
 //! `--test-clock <ISO8601>` and clock-advance requests.
+//! [`answer_clock_request`] is the text side of the shared `/clock` admin routes;
+//! `azuniverse-runtime` offers it to products with the access checks it needs.
 //!
-//! The crate knows nothing about HTTP, services or persistence. Semantics are
+//! The crate has no HTTP types and knows nothing about services or persistence. Semantics are
 //! extracted from Azuifer's `src/clock.rs` (`MIT OR Apache-2.0`). Time is read
 //! through Microsoft Oxidizer's [`tick`], as in Azuifer v0.4.0's
 //! `azuifer-core` clock; the `test-util` feature exposes
@@ -28,13 +30,17 @@
 //! ```
 
 mod iso8601;
+mod requests;
+mod rfc3339;
 mod test_clock;
 
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub use iso8601::{ParseError, parse_duration, parse_instant};
-pub use test_clock::TestClock;
+pub use requests::{CLOCK_PATHS, ClockReply, answer_clock_request};
+pub use rfc3339::rfc3339_millis;
+pub use test_clock::{ClockState, TestClock};
 pub use tick;
 
 /// Earliest instant a [`TestClock`] reports: `1601-01-01T00:00:00Z`, in Unix

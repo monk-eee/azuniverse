@@ -49,6 +49,27 @@ name, and may hold Azure suffixes where anyone can publish a page. If you must
 match by name, use `is_added` on a separate `DataHosts` that holds only the names
 the user trusts as web pages.
 
+## Test clock
+
+`TestClockRoutes` answers `GET /clock` and `POST /clock/set?at=`,
+`/clock/advance?by=`, `/clock/freeze` and `/clock/resume`, as
+[ADR-0020](../../docs/adr.d/0020-share-one-set-of-test-clock-routes.md) describes:
+
+```rust,ignore
+let access = serve.access.resolve(names.as_deref())?;
+let clock_routes = TestClockRoutes::new(config.test_clock, test_clock, access.clone());
+let admin = Admin::new("myproduct", "1.0.0")
+    .with_access(access)
+    .with_routes(clock_routes.into_router());
+```
+
+It refuses other websites, and answers 404 unless the user passed `--test-clock`.
+Pass the setting even if your product always has a clock internally, and test
+that all five paths answer 404 without the flag.
+
+Servers without `axum`, and products with their own handler for one of the paths,
+call `answer(method, uri, headers)`. It returns `None` for other paths.
+
 ## HTTPS listeners
 
 With the `tls` feature, `TlsListener::new(tcp, acceptor)` terminates TLS for
@@ -102,8 +123,12 @@ health.register(Arc::new(guard.clone())); // degraded after the first panic
 serve_arty_guarded(listener, router, shutdown, guard).await;
 ```
 
+For the admin listener, pass a clone to `serve_admin_guarded`. Both listeners then
+share one count.
+
 Call `set_request_id` once a request has its ID, so the log line can be matched
-with what the client saw. With a connection loop of your own, call
+with what the client saw. `azuniverse-store` takes the request along to its own
+threads. For other threads of your own, use `carry_request`. With a connection loop of your own, call
 `guard.run(connection)`. Tasks that a request spawns need their own `run`.
 
 Only opt in once later requests don't depend on what a panicking one leaves
@@ -113,9 +138,10 @@ that undoes a finished commit, and no child process that goes on.
 
 ## Blocking work
 
-Database calls and file access go through `exec::spawn_blocking`. A new thread
-starts whenever none is idle, so a slow job holds up no other. The limit is 512
-threads; `BootOptions::with_blocking_threads` changes it.
+Database calls and file access go through `exec::spawn_blocking`. Short jobs share
+a warm thread. As soon as one takes longer than about 0.25 ms, another thread takes
+over the others, so a slow job holds up no other. The limit is 512 threads;
+`BootOptions::with_blocking_threads` changes it.
 
 On Windows, files that are flushed at the same time slow each other down a lot. If
 your product calls `sync_all` from several requests, let them take turns there,

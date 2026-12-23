@@ -5,6 +5,48 @@ a patch release never does.
 
 ## Unreleased
 
+**Fault rules, the request log and the list of registered products keep working after a
+panic.** If code ever panicked while it held one of their locks, every later call would
+fail until a restart. No such panic is known. Products need this before they can turn on
+the panic guard
+([ADR-0019](docs/adr.d/0019-survive-panics-in-single-requests.md)).
+
+**For product owners: the admin listener can survive a panic too.**
+`serve_admin_guarded` is `serve_admin` with a `PanicGuard`. Pass a clone of the
+guard your other listener uses, and both share one count.
+A panic in the work of `azuniverse-store` is now reported with its request and counted
+as well. The store depends on `azuniverse-runtime` for that.
+
+**Requests no longer fail by chance with `--in-memory`.** When a read and a write used
+the same two tables at the same moment, one of them could fail with "database is
+deadlocked" or "database table is locked". In our test with Azbus that was up to 2 of 100
+lookups, and 1 of 100 publishes. A write now waits for the reads that are running, and
+then runs alone. Data on disk was never affected.
+
+**A failing `/metrics` says so.** If the code that writes the metrics panicked, the
+answer was an empty page with status 200. Now it's a 500.
+
+**The Workbench's -1h button works.** It always failed before. It now sets the test
+clock one hour back, whether the clock stands still or runs.
+
+**For product owners: shared test clock routes.** `TestClockRoutes` in
+`azuniverse-runtime` answers the five `/clock` requests that the host sends, so that
+its clock can move your product too. It works with and without `axum`. Azbus 0.2.0
+already answers all five; other products follow once they use these routes. See
+[ADR-0020](docs/adr.d/0020-share-one-set-of-test-clock-routes.md).
+
+**Clearer errors from the host's `/clock` routes.** A missing or repeated `at` or `by`
+gives a JSON error, like every other bad request there.
+
+**A clearer refusal in the Workbench.** If you open `/ui` under a name other than
+`localhost`, the page now says which options you need. Two are needed on purpose, and the
+README explains why ([#95](https://github.com/monk-eee/azuniverse/issues/95)).
+
+**Many short jobs are fast again on Linux.** With 0.3.7, products with several busy
+clients could get slower there, because each short database call woke another
+thread. Short jobs now share a warm thread, and a slow job still holds up no other.
+Products that start with `boot` get this when they update, without code changes.
+
 ## [0.3.8] - 2026-12-24
 
 **Upgrading from 0.3.7:** Stop the host, replace the `azuniverse` binary and

@@ -5,9 +5,9 @@
 //! (`<name>-async-<n>`). Every task and connection goes through [`crate::exec`]
 //! onto those workers. A one-thread Tokio runtime (`<name>-reactor`) serves as
 //! the passive OS socket and timer reactor via
-//! `arty_tokio::TokioCompatExt::tokio_compat_with`. Its pool also runs all
-//! blocking work (`<name>-blocking-<n>`): a new thread starts whenever none is
-//! idle, up to 512 by default, so that a slow job holds up no other. The
+//! `arty_tokio::TokioCompatExt::tokio_compat_with`. Blocking work has threads of its
+//! own (`<name>-blocking-<n>`, up to 512 by default). Short jobs share a warm
+//! one, and a slow job holds up no other. The
 //! Seismograph monitor stays disabled by default (`MonitorPolicy::disabled()`)
 //! so an emulator opens no diagnostics socket unless profiling opts in.
 
@@ -98,7 +98,7 @@ fn thread_names(runtime: &str) -> impl Fn() -> String + Send + Sync + 'static {
     let started = AtomicUsize::new(0);
     move || match started.fetch_add(1, Ordering::Relaxed) {
         0 => format!("{runtime}-reactor"),
-        thread => format!("{runtime}-blocking-{}", thread - 1),
+        thread => format!("{runtime}-tokio-{}", thread - 1),
     }
 }
 
@@ -142,7 +142,11 @@ where
         .into_app_err("could not start the I/O reactor")?;
     let runtime = Runtime::builder()
         .name(options.name.clone())
-        .thread_pool(Threads::new(reactor.handle().clone()))
+        .thread_pool(Threads::new(
+            &options.name,
+            options.blocking_threads,
+            reactor.handle().clone(),
+        ))
         .monitor(monitor_policy(options.seismograph_monitor))
         .tokio_compat_with(reactor.handle())
         .build()

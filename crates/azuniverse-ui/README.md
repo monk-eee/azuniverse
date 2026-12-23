@@ -35,7 +35,8 @@ individual times, medians and system CPU load for an unthrottled run, 4× CPU
 slowdown, and a simulated 1 Mbit/s down, 0.5 Mbit/s up, 150 ms latency link.
 It does not enable remote access. Compare the spread before attributing a
 change to the UI. The candidate must also retain keyboard focus through
-delayed Fleet and Trace responses. Chromium and Node are test tools only.
+delayed Fleet and Trace responses, and its **-1h** button must move the host's
+test clock back. Chromium and Node are test tools only.
 
 ## Panels and the admin API
 
@@ -128,7 +129,9 @@ preflight, so hosts should require the header on mutating admin routes.
   (`--ui-allow-remote`) to opt in.
 - Without that opt-in, asset requests must name a loopback `Host` (`localhost`,
   `127.0.0.0/8` or `[::1]`, optionally with a port). Any other host gets `403`,
-  which stops DNS-rebinding pages from loading the UI.
+  which stops DNS-rebinding pages from loading the UI. In the `azuniverse`
+  host, `--allow-admin-host NAME` admits the name to the API, not the pages.
+  To open the Workbench by that name, also pass `--ui-allow-remote`.
 - Every response sets a same-origin `Content-Security-Policy` with no inline
   script or style, plus `nosniff`, `DENY` framing, `no-referrer`, `no-store`,
   and same-origin opener and resource policies.
@@ -153,6 +156,11 @@ serve the same assets and security invariants directly:
   `is_loopback_host(host: &str) -> bool` enforce the `Host` DNS-rebinding guard;
   rejected requests return `403` with `FORBIDDEN_CONTENT_TYPE`,
   `FORBIDDEN_BODY`, and `SECURITY_HEADERS`.
+
+To check both cases with Node 22+, `playwright-core` and its Chromium, Firefox
+and WebKit builds, use a test machine where `workbench.test` resolves to
+`127.0.0.1`. Run `node tests/workbench-host.cjs "$HOST_BIN"` from the workspace
+root. The test keeps the listener on loopback.
 
 ## Features
 

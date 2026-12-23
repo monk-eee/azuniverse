@@ -3,7 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use crate::{
-    Clock, PORTABLE_MAX_MILLIS, PORTABLE_MIN_MILLIS, portable_from_millis, to_unix_millis,
+    Clock, PORTABLE_MAX_MILLIS, PORTABLE_MIN_MILLIS, portable_from_millis, rfc3339_millis,
+    to_unix_millis,
 };
 
 /// The operating-system time source every public constructor runs on.
@@ -44,6 +45,31 @@ struct State {
     /// The fixed base in Unix milliseconds while frozen; `None` while running.
     frozen_base: Option<i64>,
     offset: i64,
+}
+
+/// What a [`TestClock`] shows at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockState {
+    /// The clock's time in Unix milliseconds.
+    pub unix_ms: i64,
+    /// Whether the clock stands still.
+    pub frozen: bool,
+    /// The signed difference from the clock's own base.
+    pub offset_ms: i64,
+}
+
+impl ClockState {
+    /// The state as the clock routes answer it: `unix_ms`, `time` in RFC 3339,
+    /// `frozen` and `offset_ms`.
+    pub fn to_json(&self) -> String {
+        format!(
+            r#"{{"unix_ms":{},"time":"{}","frozen":{},"offset_ms":{}}}"#,
+            self.unix_ms,
+            rfc3339_millis(self.unix_ms),
+            self.frozen,
+            self.offset_ms
+        )
+    }
 }
 
 impl TestClock {
@@ -140,9 +166,23 @@ impl TestClock {
         self.lock().frozen_base.is_some()
     }
 
+    /// The time, offset and whether the clock is frozen, read together so that a
+    /// change in between can't mix them.
+    pub fn state(&self) -> ClockState {
+        let state = *self.lock();
+        ClockState {
+            unix_ms: to_unix_millis(self.time_at(state)),
+            frozen: state.frozen_base.is_some(),
+            offset_ms: state.offset,
+        }
+    }
+
     /// The current instant; see [`Clock::now`].
     pub fn now(&self) -> SystemTime {
-        let state = *self.lock();
+        self.time_at(*self.lock())
+    }
+
+    fn time_at(&self, state: State) -> SystemTime {
         match state.frozen_base {
             Some(base) => portable_from_millis(base.saturating_add(state.offset)),
             None => shift(self.inner.source.now(), state.offset),

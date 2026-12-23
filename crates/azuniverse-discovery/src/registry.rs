@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::RwLock,
+    sync::{PoisonError, RwLock},
 };
 
 use serde::{Deserialize, Serialize};
@@ -63,6 +63,8 @@ pub struct ServicesSnapshot {
 
 #[derive(Default)]
 pub struct ServiceRegistry {
+    /// Stays usable after a panic: an announcement is checked first, and then added or removed
+    /// in one step.
     services: RwLock<BTreeMap<String, ServiceAnnouncement>>,
 }
 
@@ -84,7 +86,7 @@ impl ServiceRegistry {
         let mut services = self
             .services
             .write()
-            .map_err(|_| DiscoveryError::RegistryPoisoned)?;
+            .unwrap_or_else(PoisonError::into_inner);
         if services.len() >= MAX_PRODUCTS && !services.contains_key(&announcement.name) {
             return Err(DiscoveryError::Capacity);
         }
@@ -110,15 +112,12 @@ impl ServiceRegistry {
         let mut services = self
             .services
             .write()
-            .map_err(|_| DiscoveryError::RegistryPoisoned)?;
+            .unwrap_or_else(PoisonError::into_inner);
         Ok(services.remove(name).is_some())
     }
 
     pub fn snapshot(&self) -> Result<ServicesSnapshot, DiscoveryError> {
-        let services = self
-            .services
-            .read()
-            .map_err(|_| DiscoveryError::RegistryPoisoned)?;
+        let services = self.services.read().unwrap_or_else(PoisonError::into_inner);
         Ok(ServicesSnapshot {
             services: services
                 .values()
@@ -137,10 +136,7 @@ impl ServiceRegistry {
     }
 
     pub(crate) fn connection_strings(&self) -> Result<BTreeMap<String, Secret>, DiscoveryError> {
-        let services = self
-            .services
-            .read()
-            .map_err(|_| DiscoveryError::RegistryPoisoned)?;
+        let services = self.services.read().unwrap_or_else(PoisonError::into_inner);
         Ok(services
             .values()
             .flat_map(|service| {
@@ -224,4 +220,33 @@ fn is_allowed_env_name(name: &str) -> bool {
         ]
         .iter()
         .any(|prefix| name.starts_with(prefix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+    #[test]
+    fn products_stay_registered_after_a_panic_under_the_lock() -> Result<(), DiscoveryError> {
+        let registry = ServiceRegistry::new();
+        let announce = |name: &str| ServiceAnnouncement {
+            name: name.to_owned(),
+            admin_url: "http://127.0.0.1:10021".to_owned(),
+            endpoints: Vec::new(),
+            connection_strings: Vec::new(),
+        };
+        assert!(!registry.register(announce("azcipher"))?);
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            let _services = registry.services.write();
+            resume_unwind(Box::new("expected"));
+        }));
+        assert!(panicked.is_err() && registry.services.is_poisoned());
+
+        assert_eq!(registry.snapshot()?.services[0].name, "azcipher");
+        assert!(registry.connection_strings()?.is_empty());
+        assert!(!registry.register(announce("azguard"))?);
+        assert!(registry.deregister("azcipher")?);
+        Ok(())
+    }
 }

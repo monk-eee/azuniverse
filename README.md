@@ -74,7 +74,19 @@ CI) or **Azguard mode** (adds Entra ID RS256 tokens and RBAC across all three).
 ## Workbench UI
 
 The optional `azuniverse` host binary embeds a fast, zero-build web workbench
-at `http://127.0.0.1:10010/ui` ([ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md)):
+at `http://127.0.0.1:10010/ui` ([ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md)).
+
+To open `/ui` by another name, such as `workbench.test` pointing to `127.0.0.1`,
+start the host with both flags:
+
+```sh
+azuniverse serve --allow-admin-host workbench.test --ui-allow-remote
+```
+
+`--allow-admin-host` trusts that name for the entire admin API, including
+writes. A product may need API access without anyone opening the Workbench,
+so the pages require a separate opt-in: `--ui-allow-remote`. Neither flag
+changes the bind address or sets up DNS.
 
 <p align="center">
   <img src="assets/ui_workbench.png" alt="Azuniverse Workbench UI showing Fleet Overview, live health probes, persistent TestClock bar, Command Palette, and product navigation" width="960">

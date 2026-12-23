@@ -5,7 +5,7 @@ use std::{
     error::Error,
     fmt,
     str::FromStr,
-    sync::Mutex,
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -141,7 +141,7 @@ impl RequestLog {
     }
 
     fn push(&self, mut entry: Entry) -> Result<u64, RequestLogError> {
-        let mut inner = self.inner.lock().map_err(|_| RequestLogError::Poisoned)?;
+        let mut inner = self.lock();
         let sequence = inner
             .recorded
             .checked_add(1)
@@ -155,9 +155,14 @@ impl RequestLog {
         Ok(sequence)
     }
 
+    /// Stays usable after a panic: the count is raised last, once the entry is stored.
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Returns matching entries newest first. All text comparisons use the stored redacted view.
     pub fn read(&self, filter: &Filter<'_>) -> Result<Report, RequestLogError> {
-        let inner = self.inner.lock().map_err(|_| RequestLogError::Poisoned)?;
+        let inner = self.lock();
         let requests: Vec<_> = inner
             .entries
             .iter()
@@ -181,6 +186,7 @@ pub enum RequestLogError {
     CapacityExceeded,
     TimestampOutOfRange,
     SequenceExhausted,
+    /// No longer returned: the log stays usable after a panic.
     Poisoned,
 }
 
@@ -506,4 +512,37 @@ fn timestamp(time: SystemTime) -> Result<String, RequestLogError> {
     Ok(format!(
         "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{subsecond:03}Z"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+
+    #[test]
+    fn requests_are_still_logged_after_a_panic_under_the_lock() -> Result<(), RequestLogError> {
+        let log = RequestLog::new(2, Redactor::default())?;
+        let seen = Seen {
+            service: "blob",
+            operation: "Get",
+            method: "GET",
+            path: "/",
+            query: "",
+            request_id: "1",
+            client_request_id: "",
+            status: 200,
+            error_code: "",
+            elapsed: Duration::ZERO,
+        };
+        assert_eq!(log.record(&seen, UNIX_EPOCH)?, Some(1));
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            let _inner = log.inner.lock();
+            resume_unwind(Box::new("expected"));
+        }));
+        assert!(panicked.is_err() && log.inner.is_poisoned());
+
+        assert_eq!(log.record(&seen, UNIX_EPOCH)?, Some(2));
+        assert_eq!(log.read(&Filter::default())?.returned, 2);
+        Ok(())
+    }
 }
