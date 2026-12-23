@@ -187,7 +187,8 @@ export function toast(message, tone = "") {
   if (!host) return;
   const item = el("div", message, tone ? `toast ${tone}` : "toast");
   host.append(item);
-  setTimeout(() => item.remove(), 3500);
+  // A refusal can be a few sentences; leave time to read it.
+  setTimeout(() => item.remove(), Math.max(3500, String(message).length * 60));
 }
 
 export async function copyText(text, label) {
@@ -231,6 +232,17 @@ export async function exploreCall(service, path, options = {}) {
   }
 }
 
+// The sentence a registry (`errors[0].message`) or an admin API (`error_description`) wrote for people.
+function refusal(text) {
+  try {
+    const json = JSON.parse(text);
+    const message = json?.errors?.[0]?.message ?? json?.error_description;
+    return typeof message === "string" && message ? message : null;
+  } catch {
+    return null;
+  }
+}
+
 async function request(url, { method = "GET", headers, body, preview, signal, keepalive }) {
   headers = { ...headers };
   if (method === "GET" || method === "HEAD") body = undefined;
@@ -248,7 +260,7 @@ async function request(url, { method = "GET", headers, body, preview, signal, ke
   });
   const respHeaders = Object.fromEntries(response.headers);
   if (preview || !response.ok) {
-    const bytes = new Uint8Array(response.ok ? preview : 200);
+    const bytes = new Uint8Array(response.ok ? preview : 4096);
     let n = 0;
     for await (const chunk of response.body ?? []) {
       const part = chunk.subarray(0, bytes.length - n);
@@ -258,7 +270,8 @@ async function request(url, { method = "GET", headers, body, preview, signal, ke
     }
     const part = bytes.subarray(0, n);
     if (response.ok) return { headers: respHeaders, bytes: part };
-    const err = new Error(`${method} ${url.split("?")[0]} (${response.status}): ${new TextDecoder().decode(part)}`);
+    const text = new TextDecoder().decode(part);
+    const err = new Error(refusal(text) ?? `${method} ${url.split("?")[0]} (${response.status}): ${text.slice(0, 200)}`);
     err.status = response.status;
     throw err;
   }
