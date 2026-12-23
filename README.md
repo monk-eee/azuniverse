@@ -40,7 +40,6 @@ To boot the whole `az*` stack (Storage + Key Vault + Service Bus + Entra ID + Co
 
 ## Status
 
-**Active build-out (`v0.3.0`, targeting Azuifer `v0.4.0` + Microsoft Oxidizer platform).**
 All 15 workspace packages are on `main`: fourteen platform libraries and the
 optional [`azuniverse` host binary](crates/azuniverse)
 ([ADR-0010](docs/adr.d/0010-host-binary.md)).
@@ -50,10 +49,9 @@ hardened `0.2.0` platform contracts
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md)), and the
 accepted lightweight modern Workbench UI
 ([ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md)).
-GitHub Release [`v0.3.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.0)
-(with 6 native host binary archives and `azuniverse.rb`) and all 15 workspace
-packages at `0.3.0` on [crates.io](https://crates.io/users/monk-eee) are
-published via GitHub OIDC Trusted Publishing.
+Find the six native host archives and `azuniverse.rb` on
+[GitHub Releases](https://github.com/monk-eee/azuniverse/releases/latest)
+and the published packages on [crates.io](https://crates.io/users/monk-eee).
 The five-SDK `DefaultAzureCredential` managed-identity spike passes across
 .NET, Python, JavaScript, Java, and Go with environment variables only
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria),
@@ -75,7 +73,8 @@ at `http://127.0.0.1:10010/ui` ([ADR-0012](docs/adr.d/0012-modern-lightweight-az
 
 - **No frontend build step:** The host embeds vanilla ES modules and a `60×60` PNG logo for a 30-pixel display slot. [Workbench checks](crates/azuniverse-ui/README.md#workbench-checks) report asset growth and measure time to the first usable screen in Chromium.
 - **Control plane in one view:** Fleet health overview with live `/readyz`/`/status` probes and one-line launch commands for stopped emulators, persistent top-bar `TestClock` (`-1h`, `+5m`, `+1h`, `+1d`, Freeze/Resume, Set), `Ctrl/Cmd+K` command palette, dark/light themes, Fault Studio (`RuleSpec` presets + builder), Checkpoints (snapshot/restore), and a merged redacted Unified Trace Stream.
-- **Built-in protocol explorers:** Browse **Storage** (`azuifer`: blobs/queues/tables), **Key Vault** (`azcipher`: masked click-to-reveal secrets, keys, certs), **Service Bus** (`azbus`: queues, topics, subscriptions, send/peek/DLQ requeue), **Entra ID** (`azguard`: OIDC/JWKS, RS256 token mint, in-memory JWT decoder, key rotation, CAE revocation), and **Container Registry** (`azcrate`: OCI v2 catalog, tags, manifests, layers) through the host's loopback-only `/ui/api/explore/{service}/{*path}` proxy. With a local Azforge development build, [Git Explorer](crates/azuniverse-ui/README.md#azforge-implementation-requirement) also browses GitHub and Azure Repos snapshots.
+- **Built-in protocol explorers:** Browse **Storage** (`azuifer`: blobs/queues/tables), **Key Vault** (`azcipher`: masked click-to-reveal secrets, keys, certs), **Service Bus** (`azbus`: queues, topics, subscriptions, send/peek/DLQ requeue), **Entra ID** (`azguard`: OIDC/JWKS, RS256 token mint, in-memory JWT decoder, key rotation, CAE revocation), and **Container Registry** (`azcrate`: OCI v2 catalog, tags, manifests, layers) through the host's loopback-only `/ui/api/explore/{service}/{*path}` proxy.
+- **[Git Explorer](crates/azuniverse-ui/README.md#git-explorer):** Azforge runs sample GitHub and Azure Repos repositories on your machine. With Git and `azforge` on your `PATH`, run `azuniverse up --with azforge --in-memory` and [open Git Explorer](http://127.0.0.1:10010/ui/#azforge) to see what changed in a commit.
 - **Security by construction:** Strict CSP (`default-src 'none'; script-src 'self'; connect-src 'self'`), `textContent`-only DOM rendering, loopback-only targets with redirects blocked, `x-azuniverse-ui: 1` mutation header, and zero secret persistence in browser storage.
 
 ## Interoperability
@@ -86,8 +85,8 @@ at `http://127.0.0.1:10010/ui` ([ADR-0012](docs/adr.d/0012-modern-lightweight-az
 | --- | --- | --- |
 | **Entra ID RS256 OIDC & Managed Identity** (`azguard` + `azuniverse-identity`) | `Azguard` publishes standard `/{tid}/v2.0/.well-known/openid-configuration` and `/{tid}/discovery/v2.0/keys` JWKS endpoints plus an App Service/IMDS-compatible token endpoint. Unmodified Azure SDKs (`DefaultAzureCredential` in .NET, Python, JS, Java, Go) and MISE 2.x fetch real RS256 JWTs with `oid`, `tid`, `idtyp`, `aud`, `roles`, and `groups`. | Authenticate one app identity against `Azuifer`, `Azcipher`, `Azbus`, `Azcrate`, and your own APIs simultaneously; test `401`/`403` RBAC, live JWKS key rotation, and CAE instant revocation offline. |
 | **Shared Local TLS CA** (`azuniverse-tls`) | One local development root CA (`ca-cert.pem`, exportable as PEM/DER/PFX via `azuniverse ca export`) signs leaf certificates with strict RFC 5280 extensions (`BasicConstraints`, `KeyUsage`, SKI/AKI) passing Python 3.13+ `VERIFY_X509_STRICT`, .NET, Go, Java, and Node. | Trust one CA cert once so HTTPS emulators (`Azcipher` Key Vault, `Azguard --tls`, `Azcrate --tls`) work cleanly across every SDK and container without disabling TLS verification. |
-| **Synchronized Deterministic `TestClock`** (`azuniverse-clock`) | Every emulator accepts `--test-clock` and exposes `/clock/{set,advance,freeze,resume}`. Advancing or freezing the clock on the `azuniverse` host fans out across all registered emulators. | Jump forward `+1h` or `+1d` in one click or API call and verify SAS token expiry (`Azuifer`), secret/cert expiry (`Azcipher`), message TTL & scheduled delivery (`Azbus`), and JWT `exp`/`nbf` (`Azguard`) in lockstep—zero wall-clock sleeps. |
-| **Deterministic Faults & Checkpoints** (`azuniverse-faults` + `/checkpoints`) | Every emulator shares the same `RuleSpec` fault engine (`service`, `method`, `path_prefix`, `status`, `delay_ms`, `percent`, `remaining`) and checkpoint contract. | Inject a `429` + `500 ms` delay on Key Vault or a `503` on Blob Storage to test SDK retry/circuit-breaker behaviour, then restore a clean baseline checkpoint in milliseconds. |
+| **Synchronized Deterministic `TestClock`** (`azuniverse-clock`) | Products that support `--test-clock` expose `/clock/{set,advance,freeze,resume}`. The host forwards clock changes to registered emulators. | Jump forward `+1h` or `+1d` in one click or API call and verify SAS token expiry (`Azuifer`), secret/cert expiry (`Azcipher`), message TTL & scheduled delivery (`Azbus`), and JWT `exp`/`nbf` (`Azguard`) in lockstep—zero wall-clock sleeps. |
+| **Deterministic Faults & Checkpoints** (`azuniverse-faults` + `/checkpoints`) | Products can opt into the shared `RuleSpec` fault engine (`service`, `method`, `path_prefix`, `status`, `delay_ms`, `percent`, `remaining`) and checkpoint contract. | Inject a `429` + `500 ms` delay on Key Vault or a `503` on Blob Storage to test SDK retry/circuit-breaker behaviour, then restore a clean baseline checkpoint in milliseconds. |
 | **Discovery & Private Env Export** (`azuniverse-discovery` + `azuniverse env`) | Registered emulators announce loopback endpoints and private connection-string env var names. Connection-string values never enter `/discovery/services` or `/ui`. | Run `eval "$(azuniverse env --shell sh)"` (or `bash`, `zsh`, `fish`, `powershell`) to wire endpoints, `SSL_CERT_FILE`, and `IDENTITY_ENDPOINT` into any local test runner. |
 | **Cross-Service Event Delivery** (`azuniverse-events`) | Emits standard Azure Event Grid and CloudEvents 1.0 HTTP webhooks with bounded retries and metadata-only dead letters. | Trigger downstream consumers or local webhook handlers when resources change without coupling emulator internals. |
 | **Unified Redacted Observability** (`azuniverse-trace` + `/ui/api/traces`) | Shared W3C `traceparent` / `x-ms-request-id` correlation and credential redaction (`Authorization`, SAS `sig`, account keys, cookies) across all services. | Follow one request from token mint (`Azguard`) → secret lookup (`Azcipher`) → blob write (`Azuifer`) → queue message (`Azbus`) in one merged, redacted timeline. |
@@ -112,14 +111,25 @@ Your Service (unmodified Azure SDK / MISE 2.x / DefaultAzureCredential)
 </p>
 
 1. **Library crates (`azuniverse-*`)** for products to adopt with exact version pins.
-2. **Optional host binary (`azuniverse`)** that runs a local token issuer, CA, discovery, and optional admin UI. `up` launches compatible executables already on `PATH`; clock changes fan out only to registered products. Azbus supports opt-in discovery registration and shutdown on stdin EOF. Azuifer, Azcipher, Azguard, and Azcrate currently run standalone without host auto-registration, or can be registered via `/discovery/register` for explorer/UI access.
+2. **Optional host binary (`azuniverse`)** that runs a local token issuer, CA, discovery, and optional admin UI. `up` can start Azuifer, Azbus, Azguard and Azforge from `PATH`. All six products below support opt-in discovery registration through `AZUNIVERSE_ADMIN_URL` and shutdown on stdin EOF.
 3. **Shared CI and governance** — reusable workflows, `deny.toml`, `rustfmt.toml`, and multi-agent audit checks.
 
 The [platform contract](docs/specs/azuniverse.md#2-repository-layout) requires cross-product calls to use Azure protocols, not shared memory or private APIs. It defines loopback defaults and consistent CLI flags (`--in-memory`, `--location`, `--bind`, `--test-clock`, `--fault-injection`, `--seed`).
 
 ## The `az*` family
 
-Every subservice is a standalone Rust binary with SQLite WAL persistence (or `--in-memory`), deterministic `TestClock`, opt-in `--fault-injection`, loopback-by-default binding, and real Azure SDK wire compatibility.
+Each product runs as a standalone Rust binary with loopback defaults. Storage and optional controls vary by product. Azforge uses native Git repositories rather than SQLite and does not implement `--test-clock` or `--fault-injection`.
+
+Start Azcipher 0.2.2 and Azcrate 0.1.2 separately. `up` can't pass the
+required TLS choice or registry address, so including either in `--with`
+stops the stack. With the host running on its default port, run each
+command in a separate POSIX shell. Use HTTP only for loopback tests with
+synthetic data. Replace `http://127.0.0.1:5000` with your running local registry.
+
+```sh
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --registry http://127.0.0.1:5000
+```
 
 | Subservice | Azure service emulated | Protocol & feature surface | Default ports | Azuniverse pins |
 | --- | --- | --- | --- | --- |
@@ -129,6 +139,7 @@ Every subservice is a standalone Rust binary with SQLite WAL persistence (or `--
 | **[`azbus`](https://github.com/monk-eee/azbus)** | **Azure Service Bus** | Native AMQP 1.0 + HTTP/AtomPub management & WebSockets: queues, topics, subscriptions, SQL/correlation filter rules, sessions, PeekLock/ReceiveAndDelete, scheduled delivery, and Dead-Letter Queues (DLQ) with host discovery opt-in | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WS, `10042` admin | 9 crates at `=0.3.0` (`clock`, `events`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` (dev) |
 | **[`azguard`](https://github.com/monk-eee/azguard)** | **Microsoft Entra ID** | Pure-Rust `ring` RS256 OIDC discovery & JWKS, OAuth 2.0 (client credentials, auth code + PKCE `S256` with persona picker, rotating refresh tokens, device code, On-Behalf-Of `jwt-bearer`), App Service/IMDS Managed Identity, group overage + opt-in Graph shim, CAE instant revocation, live key rotation — verified with MISE 2.7.0 and all 5 official Azure SDKs | `10050` OIDC/OAuth/MI, `10051` admin | 8 crates at `=0.3.0` (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` (dev) |
 | **[`azcrate`](https://github.com/monk-eee/azcrate)** | **Azure Container Registry (ACR)** | OCI Distribution v2 (`/v2/*` push/pull, chunked uploads, referrers/ORAS artifacts, multi-arch image indexes), ACR data APIs (`/acr/v1/*`), streaming upstream proxy, seeding, faults, and bearer auth against `Azguard` | `10060` OCI v2 / ACR, `10061` admin | 7 crates at `=0.3.0` (`clock`, `faults`, `identity`, `runtime`, `seed`, `tls`, `trace`), plus `testkit` (dev) |
+| **[`azforge`](https://github.com/monk-eee/azforge)** | **GitHub and Azure Repos** | Clone, fetch and push with Git. [Browse files and commits](docs/local-stack.md#optional-local-git-with-azforge) in Azuniverse. | `10070` Git and APIs, `10071` admin | 6 crates at `=0.3.0` (`clock`, `discovery`, `identity`, `runtime`, `seed`, `tls`) |
 | *(future)* Event Grid emulator | **Azure Event Grid** | Dedicated local Event Grid broker for Blob and custom topic subscriptions (delivery envelopes already live in `azuniverse-events`) | `10030` API, `10031` admin *(reserved)* | Planned |
 
 ## Crates
@@ -254,7 +265,8 @@ Every port can be overridden. Defaults are assigned in blocks of 10 so products 
 | Azbus | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WebSockets, `10042` admin | Service Bus |
 | Azguard | `10050` OIDC/OAuth 2.0/managed identity, `10051` admin | Microsoft Entra ID |
 | Azcrate | `10060` OCI v2 / ACR registry, `10061` admin | Azure Container Registry |
-| Future products | `10070+` in blocks of 10 | Reserved |
+| Azforge | `10070` Git and provider APIs, `10071` admin | GitHub and Azure Repos |
+| Future products | `10080+` in blocks of 10 | Reserved |
 
 ## Roadmap
 
