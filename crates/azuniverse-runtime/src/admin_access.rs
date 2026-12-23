@@ -15,13 +15,13 @@ use hyper::header::{HOST, HeaderMap, ORIGIN};
 
 const HTTP_PORT: u16 = 80;
 
-/// An exact extra name an admin listener answers to, without a scheme,
+/// An exact extra name a listener answers to, without a scheme,
 /// wildcard, port or path.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AdminHost(String);
+pub struct AllowedHost(String);
 
-impl FromStr for AdminHost {
-    type Err = InvalidAdminHost;
+impl FromStr for AllowedHost {
+    type Err = InvalidHost;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         let label = |part: &str| {
@@ -33,7 +33,7 @@ impl FromStr for AdminHost {
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         };
         if value.len() > 253 || !value.split('.').all(label) {
-            return Err(InvalidAdminHost);
+            return Err(InvalidHost);
         }
         Ok(Self(value.to_owned()))
     }
@@ -41,15 +41,15 @@ impl FromStr for AdminHost {
 
 /// The value is not a plain host name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InvalidAdminHost;
+pub struct InvalidHost;
 
-impl fmt::Display for InvalidAdminHost {
+impl fmt::Display for InvalidHost {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("use an exact host name without a scheme, wildcard, port or path")
     }
 }
 
-impl std::error::Error for InvalidAdminHost {}
+impl std::error::Error for InvalidHost {}
 
 /// The shared `--allow-admin-host` flag. Flatten it into a product's `serve`
 /// options.
@@ -57,7 +57,7 @@ impl std::error::Error for InvalidAdminHost {}
 pub struct AdminAccessArgs {
     /// Trust an extra admin Host name (no port). Repeat for each trusted name.
     #[arg(long, value_name = "NAME")]
-    pub allow_admin_host: Vec<AdminHost>,
+    pub allow_admin_host: Vec<AllowedHost>,
 }
 
 impl AdminAccessArgs {
@@ -66,14 +66,14 @@ impl AdminAccessArgs {
     ///
     /// # Errors
     ///
-    /// Returns [`InvalidAdminHost`] when `env` holds something other than names.
-    pub fn resolve(self, env: Option<&str>) -> Result<AdminAccess, InvalidAdminHost> {
+    /// Returns [`InvalidHost`] when `env` holds something other than names.
+    pub fn resolve(self, env: Option<&str>) -> Result<AdminAccess, InvalidHost> {
         let from_env = env
             .unwrap_or_default()
             .split(',')
             .map(str::trim)
             .filter(|name| !name.is_empty())
-            .map(str::parse::<AdminHost>)
+            .map(str::parse::<AllowedHost>)
             .collect::<Result<Vec<_>, _>>()?;
         Ok(AdminAccess::new()
             .allow_hosts(self.allow_admin_host)
@@ -94,7 +94,7 @@ impl AdminAccessArgs {
 /// Policies can be layered; a request must then satisfy every one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AdminAccess {
-    hosts: Vec<AdminHost>,
+    hosts: Vec<AllowedHost>,
     port: Option<u16>,
 }
 
@@ -106,7 +106,7 @@ impl AdminAccess {
 
     /// Also answers to these exact names.
     #[must_use]
-    pub fn allow_hosts(mut self, hosts: impl IntoIterator<Item = AdminHost>) -> Self {
+    pub fn allow_hosts(mut self, hosts: impl IntoIterator<Item = AllowedHost>) -> Self {
         self.hosts.extend(hosts);
         self
     }

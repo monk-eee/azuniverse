@@ -173,9 +173,9 @@ fn names_come_from_the_flag_and_the_environment() -> TestResult {
             "{host}"
         );
     }
-    assert_eq!(args.resolve(Some("https://azguard")), Err(InvalidAdminHost));
+    assert_eq!(args.resolve(Some("https://azguard")), Err(InvalidHost));
     for bad in ["", "*", "*.local", "a:1", "a/b", "-a", "a-", "a..b", "a b"] {
-        assert_eq!(bad.parse::<AdminHost>(), Err(InvalidAdminHost), "{bad}");
+        assert_eq!(bad.parse::<AllowedHost>(), Err(InvalidHost), "{bad}");
     }
     Ok(())
 }

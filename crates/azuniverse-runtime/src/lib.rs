@@ -45,7 +45,7 @@ mod shutdown;
 
 #[cfg(feature = "axum")]
 pub use admin::{Admin, MetricsRenderer, StatusFields, bind_admin, serve_admin};
-pub use admin_access::{AdminAccess, AdminAccessArgs, AdminHost, AdminRefusal, InvalidAdminHost};
+pub use admin_access::{AdminAccess, AdminAccessArgs, AdminRefusal, AllowedHost, InvalidHost};
 pub use boot::{BootOptions, DEFAULT_BLOCKING_THREADS};
 pub use cli::{
     ConfigError, ConformanceCommand, ConformanceFormat, RuntimeArgs, RuntimeCommand, RuntimeConfig,
