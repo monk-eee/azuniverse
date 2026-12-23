@@ -5,8 +5,19 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.3.8] - 2026-12-24
+
+**Upgrading from 0.3.7:** Stop the host, replace the `azuniverse` binary and
+restart it with the same options.
+
 **Discover Local finds Azbus.** The Workbench noticed a running Azbus but left it out
 of the list. An Azbus that registers itself with `AZUNIVERSE_ADMIN_URL` always worked.
+
+**Instructions that work again:** the order example starts with the Workbench
+(`up.py --with-ui`). The README and guides name the current product versions. A
+nightly test now follows these instructions with the released products.
+
+**Release pages** link to the preview that built and tested their files.
 
 ## [0.3.7] - 2026-12-24
 
