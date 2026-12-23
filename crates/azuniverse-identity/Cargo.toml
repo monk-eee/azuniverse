@@ -11,8 +11,8 @@ keywords = ["emulator", "jwt", "oauth", "jwks", "identity"]
 categories = ["authentication", "development-tools::testing"]
 
 [dependencies]
-azuniverse-clock = { path = "../azuniverse-clock", version = "=0.3.4" }
-azuniverse-http = { path = "../azuniverse-http", version = "=0.3.4" }
+azuniverse-clock = { path = "../azuniverse-clock", version = "=0.3.5" }
+azuniverse-http = { path = "../azuniverse-http", version = "=0.3.5" }
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "query", "tokio"] }
 base64 = "0.23"
 ring = "0.17"
