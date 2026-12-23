@@ -5,9 +5,10 @@ a patch release never does.
 
 ## Unreleased
 
-**Fault rules keep working after a panic.** If code ever panicked while it held the
-lock on the fault rules, every later call would fail until a restart. No such panic is
-known. Products need this before they can turn on the panic guard
+**Fault rules, the request log and the list of registered products keep working after a
+panic.** If code ever panicked while it held one of their locks, every later call would
+fail until a restart. No such panic is known. Products need this before they can turn on
+the panic guard
 ([ADR-0019](docs/adr.d/0019-survive-panics-in-single-requests.md)).
 
 ## [0.3.8] - 2026-12-24
