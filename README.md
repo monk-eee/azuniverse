@@ -150,7 +150,7 @@ if a custom name gets `403` or an Azguard admin POST gets `415`.
 The table lists direct Azuniverse pins from the tagged manifests for
 [Azuifer 0.5.3](https://github.com/monk-eee/azuifer/blob/v0.5.3/Cargo.toml),
 [Azcipher 0.2.3](https://github.com/monk-eee/azcipher/blob/v0.2.3/Cargo.toml),
-[Azbus 0.1.3](https://github.com/monk-eee/azbus/blob/v0.1.3/Cargo.toml),
+[Azbus 0.1.4](https://github.com/monk-eee/azbus/blob/v0.1.4/Cargo.toml),
 [Azguard 0.2.1](https://github.com/monk-eee/azguard/blob/v0.2.1/Cargo.toml),
 [Azcrate 0.1.3](https://github.com/monk-eee/azcrate/blob/v0.1.3/Cargo.toml) and
 [Azforge 0.1.1](https://github.com/monk-eee/azforge/blob/v0.1.1/Cargo.toml).
@@ -161,7 +161,7 @@ Upgrading the host does not change the libraries already compiled into a product
 | **[`azuniverse`](https://github.com/monk-eee/azuniverse)** *(this repo)* | Optional shared host & platform libraries | 14 `azuniverse-*` crates + optional `azuniverse` host (`serve`, `up`, `env`, `ca export`), local CA, dev token issuer, service discovery, loopback explorer proxy, and embedded `/ui` Workbench | `10010` admin/UI, `10011` identity | [Latest host](https://github.com/monk-eee/azuniverse/releases/latest); no dependency on product crates |
 | **[`azuifer`](https://github.com/monk-eee/azuifer)** | **Azure Storage** | Blob (block/append/page, leases, snapshots, SAS, conditional headers), Queue (peek/enqueue/visibility TTL), Table (OData query/batch), DFS (ADLS Gen2), and Azure Files — drop-in Azurite-compatible replacement built on `arty` + SQLite WAL | `10000` Blob, `10001` Queue, `10002` Table, `10003` DFS, `10004` Files, `10005` admin | 9 crates at `=0.3.0` (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`, `trace`), plus `testkit` (dev) |
 | **[`azcipher`](https://github.com/monk-eee/azcipher)** | **Azure Key Vault** | Secrets (versioning, soft-delete, purge, expiry), Cryptographic Keys (RSA/EC generate, sign/verify, wrap/unwrap, encrypt/decrypt), and Certificates over HTTPS using the shared local dev CA | `10020` vault (HTTPS), `10021` admin | 9 crates at `=0.3.4` (`clock`, `discovery`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`) |
-| **[`azbus`](https://github.com/monk-eee/azbus)** | **Azure Service Bus** | Native AMQP 1.0 + HTTP/AtomPub management & WebSockets: queues, topics, subscriptions, SQL/correlation filter rules, sessions, PeekLock/ReceiveAndDelete, scheduled delivery, and Dead-Letter Queues (DLQ) with host discovery opt-in | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WS, `10042` admin | 9 crates at `=0.3.0` (`clock`, `events`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` (dev) |
+| **[`azbus`](https://github.com/monk-eee/azbus)** | **Azure Service Bus** | Native AMQP 1.0 + HTTP/AtomPub management & WebSockets: queues, topics, subscriptions, SQL/correlation filter rules, sessions, PeekLock/ReceiveAndDelete, scheduled delivery, and Dead-Letter Queues (DLQ) with host discovery opt-in | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WS, `10042` admin | 9 crates at `=0.3.4` (`clock`, `events`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` (dev) |
 | **[`azguard`](https://github.com/monk-eee/azguard)** | **Microsoft Entra ID** | Pure-Rust `ring` RS256 OIDC discovery & JWKS, OAuth 2.0 (client credentials, auth code + PKCE `S256` with persona picker, rotating refresh tokens, device code, On-Behalf-Of `jwt-bearer`), App Service/IMDS Managed Identity, group overage + opt-in Graph shim, CAE instant revocation, live key rotation — verified with MISE 2.7.0 and all 5 official Azure SDKs | `10050` OIDC/OAuth/MI, `10051` admin | 6 crates at `=0.3.4` (`clock`, `faults`, `runtime`, `seed`, `store`, `tls`), plus `bench` and `identity` (dev) |
 | **[`azcrate`](https://github.com/monk-eee/azcrate)** | **Azure Container Registry (ACR)** | OCI Distribution v2 (`/v2/*` push/pull, chunked uploads, referrers/ORAS artifacts, multi-arch image indexes), ACR data APIs (`/acr/v1/*`), streaming upstream proxy, seeding, faults, and bearer auth against `Azguard` | `10060` OCI v2 / ACR, `10061` admin | 8 crates at `=0.3.4` (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `tls`, `trace`), plus `testkit` (dev) |
 | **[`azforge`](https://github.com/monk-eee/azforge)** | **GitHub and Azure Repos** | Clone, fetch and push with Git. [Browse files and commits](docs/local-stack.md#optional-local-git-with-azforge) in Azuniverse. | `10070` Git and APIs, `10071` admin | 6 crates at `=0.3.0` (`clock`, `discovery`, `identity`, `runtime`, `seed`, `tls`) |
@@ -193,9 +193,7 @@ Choose the services your tests need and pin each image separately. Distribution
 channels vary by product: for example, [Azforge v0.1.1](https://github.com/monk-eee/azforge/releases/tag/v0.1.1)
 provides native archives but no crates.io package.
 
-For both examples, [build the Azbus 0.1.3 image](https://github.com/monk-eee/azbus/blob/v0.1.3/docs/releases.md#container-image)
-and replace `registry.example.com/team/azbus:0.1.3` with the image your
-runner can pull. Use isolated runners: these examples publish admin ports.
+Use isolated runners: both examples publish admin ports.
 
 ### GitHub Actions (multi-service example: Storage + Service Bus + Entra ID)
 
@@ -208,7 +206,7 @@ jobs:
         image: ghcr.io/monk-eee/azuifer:0.5.3
         ports: [10000:10000, 10001:10001, 10002:10002, 10005:10005]
       azbus:
-        image: registry.example.com/team/azbus:0.1.3
+        image: ghcr.io/monk-eee/azbus:0.1.4
         ports: [10040:10040, 10041:10041, 10042:10042]
       azguard:
         image: ghcr.io/monk-eee/azguard:0.2.1
@@ -244,7 +242,7 @@ resources:
       image: ghcr.io/monk-eee/azuifer:0.5.3
       ports: [10000:10000, 10001:10001, 10002:10002, 10005:10005]
     - container: azbus
-      image: registry.example.com/team/azbus:0.1.3
+      image: ghcr.io/monk-eee/azbus:0.1.4
       ports: [10040:10040, 10041:10041, 10042:10042]
     - container: azguard
       image: ghcr.io/monk-eee/azguard:0.2.1
