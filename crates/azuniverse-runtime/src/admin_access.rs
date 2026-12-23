@@ -15,7 +15,7 @@ use hyper::header::{HOST, HeaderMap, ORIGIN};
 
 const HTTP_PORT: u16 = 80;
 /// Last labels that public DNS never serves.
-const PRIVATE_SUFFIXES: [&str; 4] = ["localhost", "internal", "local", "invalid"];
+const PRIVATE_SUFFIXES: [&str; 5] = ["localhost", "internal", "local", "invalid", "test"];
 
 /// An exact extra name a listener answers to, without a scheme,
 /// wildcard, port or path.
@@ -118,8 +118,8 @@ impl AdminAccess {
 
     /// Fits the policy to the address the listener is bound to. Unless that is
     /// loopback, IP addresses, single-label names such as Compose services, and
-    /// names under `.localhost`, `.internal`, `.local` or `.invalid` are
-    /// accepted too. An internet site can't point those at this machine.
+    /// names under `.localhost`, `.internal`, `.local`, `.invalid` or `.test`
+    /// are accepted too. An internet site can't point those at this machine.
     /// [`crate::serve_admin`] does this itself.
     #[must_use]
     pub fn for_listener(mut self, address: SocketAddr) -> Self {

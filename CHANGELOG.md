@@ -16,7 +16,7 @@ answers depends on where it listens:
 - On loopback, the default: `localhost`, `127.0.0.1` and `[::1]`.
 - On any other address, as in a container: those, plus IP addresses,
   single-label names such as `http://azguard:10051`, and names ending in
-  `.localhost`, `.internal`, `.local` or `.invalid`.
+  `.localhost`, `.internal`, `.local`, `.invalid` or `.test`.
 
 Any published port works. For another name, start that product with
 `--allow-admin-host NAME`, without a port, and repeat the flag for each name.

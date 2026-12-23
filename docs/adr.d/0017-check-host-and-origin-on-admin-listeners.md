@@ -20,8 +20,8 @@ before the body is read. It is on by default and has no switch to turn it off.
   operator added with `--allow-admin-host NAME`. HTTP/2 `:authority` and
   absolute-form URIs count too, and must agree with `Host`.
 - A listener that isn't bound to loopback also answers IP addresses,
-  single-label names and names under `.localhost`, `.internal`, `.local` or
-  `.invalid`. Compose services and FSTOP packs call their peers that way.
+  single-label names and names under `.localhost`, `.internal`, `.local`,
+  `.invalid` or `.test`. Public DNS never serves those. Compose services and FSTOP packs call their peers that way.
 - `Origin`, when present, must be `http://` plus the same name and port.
 - The `Host` port may differ from the bound port, because containers publish
   listeners on other ports. The `azuniverse` host still requires its own port

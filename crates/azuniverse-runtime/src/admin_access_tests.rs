@@ -192,6 +192,7 @@ fn private_names_are_answered_only_when_not_on_loopback() -> TestResult {
         "0.0.0.0:10051",
         "identity.fstop.internal:10051",
         "azguard.default.svc.cluster.LOCAL",
+        "azguard.test:10051",
     ] {
         let headers = [("Host", host)];
         assert_eq!(check(&container, "/status", &headers)?, Ok(()), "{host}");
@@ -203,8 +204,9 @@ fn private_names_are_answered_only_when_not_on_loopback() -> TestResult {
     }
     for host in [
         "other.example:10051",
-        "azguard.example.test",
-        "internal.example.test",
+        "azguard.example",
+        "internal.example",
+        "test.example",
         "127.1",
         "azguard.",
         "user@azguard",
