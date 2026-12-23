@@ -155,9 +155,10 @@ impl TlsListener {
                     }
                 },
             };
+            // No longer counts. Do this first: the listener looks when the result arrives.
+            drop(stopped);
             // Reported even when it failed, so a full listener accepts again.
             let _ = finished.send(result).await;
-            drop(stopped);
         }));
     }
 }
@@ -166,7 +167,8 @@ impl TlsListener {
 ///
 /// Dropping it tells the client that the connection ended, unless it was already shut
 /// down. Otherwise a protocol that just drops its stream, such as a WebSocket, would look
-/// cut off to the client.
+/// cut off to the client. As with plain TCP, a client must therefore use the protocol's own
+/// length or end marker to notice a reply that stopped halfway.
 pub struct TlsConnection(TlsStream<TcpStream>);
 
 impl TlsConnection {
