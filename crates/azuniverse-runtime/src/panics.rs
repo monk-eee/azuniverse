@@ -173,6 +173,19 @@ pub fn set_request_id(id: impl Into<String>) {
     }
 }
 
+/// Runs work for the request that [`carry_request`] was called in.
+pub type CarriedRequest = Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
+
+/// Takes the current guarded request along to a thread that the runtime didn't start.
+/// What it returns runs work there, and a panic in it is reported and counted like one in
+/// the request itself. It doesn't catch the panic: whoever runs the thread does.
+/// `azuniverse-store` does this for its reads and writes. Outside a [`PanicGuard`] it only
+/// runs the work.
+pub fn carry_request() -> CarriedRequest {
+    let request = current();
+    Box::new(move |work| within(request, work))
+}
+
 fn lock(id: &Mutex<Option<String>>) -> std::sync::MutexGuard<'_, Option<String>> {
     id.lock().unwrap_or_else(PoisonError::into_inner)
 }

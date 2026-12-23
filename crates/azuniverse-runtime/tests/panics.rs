@@ -16,8 +16,8 @@ use axum::routing::get;
 use azuniverse_runtime::boot::{BootOptions, block_on_with};
 use azuniverse_runtime::health::{HealthProbe as _, HealthStatus};
 use azuniverse_runtime::{
-    CaughtPanic, PanicGuard, Panicked, Shutdown, exec, serve_arty, serve_arty_guarded,
-    set_request_id,
+    Admin, CaughtPanic, MetricsRenderer, PanicGuard, Panicked, Shutdown, carry_request, exec,
+    serve_admin_guarded, serve_arty, serve_arty_guarded, set_request_id,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
 
@@ -127,7 +127,11 @@ impl Client {
 
     /// Everything until the answer is complete or the connection ends.
     fn get(&mut self, path: &str) -> std::io::Result<String> {
-        let request = format!("GET {path} HTTP/1.1\r\nhost: localhost\r\n\r\n");
+        self.get_as("localhost", path)
+    }
+
+    fn get_as(&mut self, host: &str, path: &str) -> std::io::Result<String> {
+        let request = format!("GET {path} HTTP/1.1\r\nhost: {host}\r\n\r\n");
         self.0.write_all(request.as_bytes())?;
         let mut answer = String::new();
         let mut buffer = [0; 1024];
@@ -237,6 +241,84 @@ fn only_the_request_that_panics_fails() -> TestResult {
     assert_eq!(reports[1].message, Some("in blocking work"));
     assert_eq!(guard.count(), 19);
     assert_eq!(guard.check().status, HealthStatus::Degraded);
+    Ok(())
+}
+
+#[test]
+fn the_admin_listener_shares_the_guard() -> TestResult {
+    let (guard, reports) = guard();
+    let metrics: MetricsRenderer = Arc::new(|_| -> String { panic!("in the metrics") });
+    let admin = Admin::new("panics", "1")
+        .with_metrics(metrics)
+        .with_routes(Router::new().route(
+            "/panic",
+            get(|| async {
+                set_request_id("admin");
+                panic!("in an admin route");
+            }),
+        ));
+    let test = |data: SocketAddr, admin: SocketAddr| -> Result<(), Box<dyn Error>> {
+        let mut open = Client::new(admin)?;
+        assert!(open.get("/healthz")?.ends_with("ok\n"));
+        for (address, path) in [
+            (admin, "/panic"),
+            (admin, "/metrics"),
+            (data, "/panic/data"),
+        ] {
+            let answer = Client::new(address)?.get(path)?;
+            assert!(answer.starts_with("HTTP/1.1 500 "), "{path}: {answer}");
+        }
+        let answer = Client::new(admin)?.get_as("other.example", "/panic")?;
+        assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+        assert!(open.get("/healthz")?.ends_with("ok\n"));
+        Ok(())
+    };
+    let shared = guard.clone();
+    block_on_with(&BootOptions::new("admin-panics"), |_| async move {
+        let listen = || tokio::net::TcpListener::bind("127.0.0.1:0");
+        let (data, admin_listener) = (listen().await?, listen().await?);
+        let addresses = (data.local_addr()?, admin_listener.local_addr()?);
+        let stop = Shutdown::new();
+        let servers = (
+            exec::spawn(serve_arty_guarded(
+                data,
+                router(),
+                stop.clone(),
+                shared.clone(),
+            )),
+            exec::spawn(serve_admin_guarded(
+                admin_listener,
+                admin,
+                stop.clone(),
+                shared,
+            )),
+        );
+        let (done, result) = tokio::sync::oneshot::channel();
+        std::thread::spawn(move || {
+            done.send(test(addresses.0, addresses.1).map_err(|error| error.to_string()))
+        });
+        let result = result.await.map_err(std::io::Error::other)?;
+        stop.trigger();
+        servers.0.await.map_err(std::io::Error::other)?;
+        servers.1.await.map_err(std::io::Error::other)??;
+        result.map_err(std::io::Error::other)
+    })
+    .map_err(|error| error.to_string())??;
+
+    let reports = reports.lock().unwrap_or_else(PoisonError::into_inner);
+    let seen: Vec<_> = reports
+        .iter()
+        .map(|panic| (panic.request_id.as_deref(), panic.message))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (Some("admin"), Some("in an admin route")),
+            (None, Some("in the metrics")),
+            (Some("data"), None),
+        ]
+    );
+    assert_eq!(guard.count(), 3);
     Ok(())
 }
 
@@ -355,6 +437,32 @@ fn a_connection_loop_of_ones_own_can_use_the_guard() -> TestResult {
     .map_err(|error| error.to_string())??;
     assert_eq!(outcome, Err::<(), _>(Panicked));
     assert_eq!(Arc::strong_count(&dropped), 1, "its guards are released");
+    Ok(())
+}
+
+#[test]
+fn work_on_a_thread_of_ones_own_belongs_to_the_request() -> TestResult {
+    let (guard, reports) = guard();
+    let counted = guard.clone();
+    let caught = block_on_with(&BootOptions::new("own-thread"), |_| async move {
+        let request = guard.run(async {
+            set_request_id("writer");
+            let request = carry_request();
+            std::thread::spawn(move || {
+                let write = || request(&mut || panic!("in a write"));
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(write)).is_err()
+            })
+            .join()
+        });
+        request.await
+    })
+    .map_err(|error| error.to_string())??;
+    assert!(matches!(caught, Ok(true)), "the thread catches it");
+    let reports = reports.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].request_id.as_deref(), Some("writer"));
+    assert_eq!(reports[0].message, Some("in a write"));
+    assert_eq!(counted.count(), 1);
     Ok(())
 }
 

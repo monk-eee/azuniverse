@@ -57,7 +57,9 @@ mod threads;
 mod tls_listener;
 
 #[cfg(feature = "axum")]
-pub use admin::{Admin, MetricsRenderer, StatusFields, bind_admin, serve_admin};
+pub use admin::{
+    Admin, MetricsRenderer, StatusFields, bind_admin, serve_admin, serve_admin_guarded,
+};
 pub use admin_access::{AdminAccess, AdminAccessArgs, AdminRefusal, AllowedHost, InvalidHost};
 pub use boot::{BootOptions, DEFAULT_BLOCKING_THREADS};
 pub use cli::{
@@ -73,7 +75,9 @@ pub use health::{
 pub use log_writer::{DroppedLines, LogWriter};
 pub use logging::{LogFormat, LogSettings, LoggingError, drain_log, init_logging, print_error};
 pub use page_origin::{InvalidOrigin, PageOrigin, WebOrigin};
-pub use panics::{CaughtPanic, PanicGuard, Panicked, set_request_id};
+pub use panics::{
+    CarriedRequest, CaughtPanic, PanicGuard, Panicked, carry_request, set_request_id,
+};
 pub use refusal::discard_body;
 #[cfg(feature = "axum")]
 pub use serve_arty::{ConnectionDrain, Peer, serve_arty, serve_arty_guarded};

@@ -37,6 +37,9 @@ connections:
 - `serve_arty_guarded` uses it for each request, each answer's body and each
   connection. A request that panics gets a 500 if no answer has started.
   Otherwise the answer is cut off. Other requests and connections go on.
+- `serve_admin_guarded` does the same for the admin listener. It takes a clone of the
+  same guard, so both listeners share one count. The Host and Origin check stays
+  part of the router and runs inside the guard.
 - What is left of the work is dropped inside the guard too, also after a client has
   cancelled an HTTP/2 request. Clean-up can panic as well, for example on a lock
   that the first panic poisoned.
@@ -52,10 +55,14 @@ together at run time can contain a request's data, so it is left out. The
 guard counts panics for a metric. As a health probe it turns degraded after the
 first one, so `/status` shows it while `/readyz` stays ready.
 
-`azuniverse-store` reads through a spawner and writes on a thread of its own. A
-panic in that code goes to the ordinary panic hook instead: with its full message,
-without a request ID, and not counted. The request gets an error and the product
-goes on, as before this record.
+`azuniverse-store` reads through a spawner, writes on a thread of its own, and
+catches panics there. The request gets an error and the product goes on, as before
+this record. The store takes the guarded request along with `carry_request`, so such
+a panic is reported and counted like any other in that request. This makes the store
+depend on `azuniverse-runtime`. A setting for each product, or a field in
+`StoreOptions`, was rejected: products would forget the first, and the second breaks
+code that lists every field. Without a guard, the ordinary panic hook gets these
+panics.
 
 **Still fatal:** an accept loop, a background job, a task that a request spawns
 without a guard of its own, a second panic while the first one unwinds, a panic
@@ -115,5 +122,6 @@ without a guard costs nothing extra.
 
 ## Rollout and rollback
 
-This comes in 0.3.7. Each product opts in with its own change and
+This comes in 0.3.7, and `serve_admin_guarded` and `carry_request` in the version
+after 0.3.8. Each product opts in with its own change and
 its own evidence. To go back, a product calls `serve_arty` again.
