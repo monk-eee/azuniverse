@@ -5,6 +5,11 @@ a patch release never does.
 
 ## Unreleased
 
+**Many short jobs are fast again on Linux.** With 0.3.7, products with several busy
+clients could get slower there, because each short database call woke another
+thread. Short jobs now share a warm thread, and a slow job still holds up no other.
+Products that start with `boot` get this when they update, without code changes.
+
 ## [0.3.8] - 2026-12-24
 
 **Upgrading from 0.3.7:** Stop the host, replace the `azuniverse` binary and

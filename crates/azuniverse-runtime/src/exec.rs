@@ -157,8 +157,8 @@ pub fn spawn_balanced<T: Send + 'static>(
 
 /// Runs blocking `work` (SQLite, the file system) off the async threads. On
 /// `arty`, the work has the caller's Tokio reactor and scheduler in scope, so it
-/// may still spawn or use Tokio I/O. Under [`crate::boot`] it never waits for
-/// other blocking work, unless the thread limit is reached.
+/// may still spawn or use Tokio I/O. Under [`crate::boot`] it waits about
+/// 1 ms at most for a thread, unless the limit is reached.
 /// On Linux, new threads and processes inherit the launching thread's CPU
 /// mask. Under [`crate::boot`], launch them here instead of on a pinned worker.
 /// This doesn't widen the CPU allocation given to the parent process.
