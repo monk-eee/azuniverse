@@ -297,14 +297,17 @@ mod tests {
     }
 
     #[test]
-    fn stopping_lets_started_blocking_work_finish() -> Result<(), AppError> {
+    fn stopping_lets_started_blocking_work_finish_with_its_timers() -> Result<(), AppError> {
         let finished = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&finished);
         block_on(move |_| async move {
             let (started, running) = tokio::sync::oneshot::channel();
             drop(exec::spawn_blocking(move || {
                 let _ = started.send(());
-                std::thread::sleep(Duration::from_millis(50));
+                // Long enough that everything else has stopped.
+                std::thread::sleep(Duration::from_millis(300));
+                let timer = async { tokio::time::sleep(Duration::from_millis(1)).await };
+                tokio::runtime::Handle::current().block_on(timer);
                 flag.store(true, Ordering::SeqCst);
             }));
             let _ = running.await;
