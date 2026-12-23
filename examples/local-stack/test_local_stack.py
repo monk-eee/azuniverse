@@ -77,6 +77,11 @@ class LocalStackLauncherTests(unittest.TestCase):
             [r["name"] for r in azguard_regs], ["azguard", "azuifer", "azcipher", "azbus"]
         )
 
+    def test_registers_only_the_http_addresses_that_the_host_accepts(self) -> None:
+        for registration in up.build_registrations("azguard", with_azcrate=True, with_azforge=True):
+            for endpoint in registration["endpoints"]:
+                self.assertRegex(endpoint["url"], r"^https?://", registration["name"])
+
     def test_register_service_posts_ui_header_and_json_payload(self) -> None:
         received: list[tuple[str, str | None, dict[str, object]]] = []
 
