@@ -95,11 +95,9 @@ python -m unittest discover -s packaging -p "test_*.py"
 
 ## crates.io publishing
 
-The GitHub workflow above does not upload to crates.io. GitHub Release
-[`v0.3.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.0) (with
-six native host binary archives and `azuniverse.rb`) and all 15 workspace
-packages (fourteen libraries and the optional host binary) are published at
-`0.3.0` on [crates.io](https://crates.io/users/monk-eee) via GitHub OIDC
+The GitHub workflow above does not upload to crates.io. All 15 workspace
+packages (fourteen libraries and the optional host binary) are published
+on [crates.io](https://crates.io/users/monk-eee) via GitHub OIDC
 Trusted Publishing. The stage order below applies to every workspace release.
 Before approving a release, confirm the manifest, dependency graph, version
 pins and changelog at the selected commit.
@@ -181,9 +179,9 @@ Release for the same tag.
 - **Homebrew tap sync:** `release.yml` generates `azuniverse.rb` as a release
   asset, but `monk-eee/homebrew-tap` and an automated tap-sync workflow are not
   active yet.
-- **Optional container images:** Non-root multi-arch Azure Linux
-  `distroless/base` GHCR images labelled `MIT OR Apache-2.0` can be offered as
-  an optional distribution.
+- **Workbench image:** The [non-root host image](workbench-container.md)
+  uses a digest-pinned Debian slim base and the native Linux release
+  binaries. Product images are distributed separately.
 
 See [specification §10](specs/azuniverse.md#10-versioning-release-and-publishing)
 and [conventions](conventions.md#still-ahead).

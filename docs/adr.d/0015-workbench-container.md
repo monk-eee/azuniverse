@@ -20,10 +20,16 @@ The existing admin socket stays on loopback inside the shared network
 namespace. Leave the native defaults alone.
 
 The extra listener serves only the UI and the APIs its screens use.
-Keep the loopback Host check, same-origin policy, mutation header and
-loopback-only explorer targets. Keep registration, environment export,
-the token issuer and other admin routes off this listener. Reject requests
-that would proxy back to either host listener, even via a product alias.
+Use the [shared Host and Origin checks](0017-check-host-and-origin-on-admin-listeners.md).
+The browser port can be remapped, but it accepts only loopback names
+and addresses. Only the private admin listener accepts extra names from
+`--allow-admin-host`. It checks its bound port except for the runtime's
+health probes without an Origin.
+
+Keep the mutation header and loopback-only explorer targets. Keep
+registration, environment export, the token issuer and other admin
+routes off the browser listener. Reject requests that would proxy back
+to either host listener, even via a product alias.
 
 The container can't enforce the host's port mapping. Ship a loopback-only
 [Compose example](../workbench-container.md) and use a private network with
@@ -32,9 +38,11 @@ sharing the namespace can access the full admin API.
 
 ## Alternatives and consequences
 
-`--bind 0.0.0.0 --ui-allow-remote` accepts any Host and puts the admin
-listener on the network. That's too broad for a local browser.
-The separate Compose proxy works
+`--ui-allow-remote` lets the UI run on a non-loopback admin address.
+It does not disable Host or Origin checks. Pairing it with `--bind 0.0.0.0`
+would put the entire admin API on the container network, not just the
+routes the browser needs.
+The [Compose proxy](../../examples/git-explorer/README.md) works
 but needs another image and a second list of routes to maintain.
 An official image makes us responsible for rebuilding and signing it.
 

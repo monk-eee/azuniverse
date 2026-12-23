@@ -177,9 +177,9 @@ azuniverse ca export --format pem > azuniverse-ca.pem
 ```
 
 `azuniverse up` finds compatible product binaries on `PATH` and supervises
-them. It doesn't download or embed them. Azbus supports discovery registration;
-Azuifer, Azcipher, Azguard, and Azcrate run independently without host
-registration. The host's local issuer is separate from the Azguard Entra ID
+them. It doesn't download or embed them. Azuifer, Azcipher, Azbus, Azguard,
+Azcrate and Azforge support opt-in discovery through `AZUNIVERSE_ADMIN_URL`
+and shutdown on stdin EOF. The host's local issuer is separate from the Azguard Entra ID
 emulator.
 
 ---
@@ -197,7 +197,8 @@ One registry so products never collide. Every port can be overridden.
 | Azbus | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WebSockets, `10042` admin | Service Bus |
 | Azguard | `10050` OIDC/OAuth 2.0/managed identity, `10051` admin | Microsoft Entra ID |
 | Azcrate | `10060` OCI v2 / ACR registry, `10061` admin | Azure Container Registry |
-| Future products | `10070+` in blocks of 10 | Reserved |
+| Azforge | `10070` Git and provider APIs, `10071` admin | GitHub and Azure Repos |
+| Future products | `10080+` in blocks of 10 | Reserved |
 
 ---
 
