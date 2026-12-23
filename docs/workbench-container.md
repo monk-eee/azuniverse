@@ -31,7 +31,8 @@ admin port needs to be published.
 
 Set `WORKBENCH_IMAGE`, `AZFORGE_IMAGE` and `AZUIFER_IMAGE` to the verified
 images for your platform, for example `ghcr.io/monk-eee/azuniverse@sha256:<digest>`
-for the host once published. Use the same synthetic, base64-encoded
+for the host once published. Use Azforge 0.1.1 or newer.
+Use the same synthetic, base64-encoded
 `AZUIFER_ACCOUNT_KEY` for Azuifer and the host. For a disposable run,
 `export AZUIFER_ACCOUNT_KEY="$(openssl rand -base64 32)"`. Don't put a real
 account key in this stack. Save the following as `compose.yaml` and run

@@ -317,7 +317,8 @@ jobs:
           GIT_CONFIG_KEY_0: http.http://127.0.0.1:10070/.extraHeader
           GIT_CONFIG_VALUE_0: 'Authorization: Bearer azforge-writer'
           WORKBENCH_IMAGE: azuniverse-proof-host:smoke
-          AZFORGE_IMAGE: ghcr.io/monk-eee/azforge@sha256:cea30407dc1abf120ef44882d77906d702e6951696b960eef888639905a33ce4
+          # Azforge v0.1.1, Linux amd64 and arm64.
+          AZFORGE_IMAGE: ghcr.io/monk-eee/azforge@sha256:cf4e98183ff2c842cdda0bd4ceab559f544015867a112e72f34b629569007dbb
           AZUIFER_IMAGE: ghcr.io/monk-eee/azuifer@sha256:f5bfb22d00c3c3b7e1f45081a88b0b1a06b54a490c530d9828130dbad672d043
         run: |
           set -euo pipefail
