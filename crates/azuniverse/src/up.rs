@@ -9,6 +9,7 @@ use std::{
 };
 
 use azuniverse_runtime::{RuntimeConfig, exec, shutdown_on_signal};
+use futures_util::{StreamExt as _, stream};
 use ohno::{AppError, IntoAppError as _};
 use tokio::{
     process::{Child, ChildStdin, Command},
@@ -70,6 +71,70 @@ pub fn find_on_path(name: &str, path: Option<OsString>) -> Option<PathBuf> {
     })
 }
 
+fn controls(config: &RuntimeConfig) -> Vec<String> {
+    let mut flags = Vec::new();
+    if let Some(clock) = config.test_clock.to_clock() {
+        flags.push(if clock.is_frozen() {
+            format!("--test-clock={}", rfc3339_millis(clock.now_millis()))
+        } else {
+            "--test-clock".to_owned()
+        });
+    }
+    if config.fault_injection {
+        flags.push("--fault-injection".to_owned());
+    }
+    flags
+}
+
+async fn check_status(
+    name: &str,
+    flag: &str,
+    limit: Duration,
+    status: impl Future<Output = std::io::Result<ExitStatus>>,
+) -> Result<ExitStatus, AppError> {
+    tokio::time::timeout(limit, status)
+        .await
+        .map_err(|_| {
+            ohno::app_err!("timed out checking `{name}`; run `{name} serve {flag} --help` by hand")
+        })?
+        .into_app_err_with(|| format!("could not check `{name}` with `{flag}`"))
+}
+
+async fn preflight(programs: &[(String, PathBuf)], flags: &[String]) -> Result<(), AppError> {
+    // Check both options for the whole family concurrently, but bound larger PATH lists.
+    let probes = programs.iter().flat_map(|(name, program)| {
+        flags.iter().map(move |flag| async move {
+            // The released CLIs parse each preceding option before handling --help.
+            let mut command = Command::new(program);
+            command
+                .args(["serve", flag.as_str(), "--help"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true);
+            let status = check_status(name, flag, Duration::from_secs(30), command.status()).await;
+            (name, flag, status)
+        })
+    });
+    let mut checks = stream::iter(probes).buffered(16);
+    let mut problems = Vec::new();
+    while let Some((name, flag, status)) = checks.next().await {
+        let status = status?;
+        if !status.success() {
+            problems.push(format!(
+                "`{name}` rejected `{flag}` during --help ({status})"
+            ));
+        }
+    }
+    if !problems.is_empty() {
+        let details = problems.join("; ");
+        return Err(ohno::app_err!(
+            "cannot start stack: {details}. Remove unsupported options or start the affected products separately with AZUNIVERSE_ADMIN_URL"
+        ));
+    }
+    Ok(())
+}
+
 pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
     validate_names(&args.with)?;
     let mut programs = Vec::new();
@@ -79,6 +144,8 @@ pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
         programs.push((name.clone(), program));
     }
 
+    let flags = controls(&config);
+    preflight(&programs, &flags).await?;
     let running = host::start(&config, &args.host).await?;
     crate::announce(&running);
     // The watcher returns on its own once the host shuts down.
@@ -91,7 +158,7 @@ pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
     let mut products = Vec::new();
     let mut failure = None;
     for (name, program) in programs {
-        match launch(&name, &program, &config, &running).await {
+        match launch(&name, &program, &flags, &running).await {
             Ok(mut child) => {
                 let stdin = child.stdin.take();
                 let (kill, killed) = oneshot::channel();
@@ -127,7 +194,7 @@ pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
             () = running.shutdown.wait() => {}
             exit = exited.recv() => {
                 if let Some((name, status)) = exit {
-                    failure = Some(unexpected_exit(&name, status));
+                    failure = Some(unexpected_exit(&name, status, &running.state));
                     products.retain(|product| product.name != name);
                 }
             }
@@ -150,7 +217,7 @@ pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
 async fn launch(
     name: &str,
     program: &Path,
-    config: &RuntimeConfig,
+    flags: &[String],
     running: &host::Running,
 ) -> Result<Child, AppError> {
     let mut command = Command::new(program);
@@ -163,16 +230,7 @@ async fn launch(
             command.arg("--in-memory");
         }
     }
-    if let Some(clock) = running.state.clock.as_ref() {
-        command.arg(if clock.is_frozen() {
-            format!("--test-clock={}", rfc3339_millis(clock.now_millis()))
-        } else {
-            "--test-clock".to_owned()
-        });
-    }
-    if config.fault_injection {
-        command.arg("--fault-injection");
-    }
+    command.args(flags);
     command.env(ADMIN_URL_ENV, &running.admin_url);
     if let Some(identity) = &running.identity_url {
         command.env(IDENTITY_URL_ENV, identity);
@@ -193,9 +251,38 @@ async fn launch(
     Ok(child)
 }
 
-fn unexpected_exit(name: &str, status: std::io::Result<ExitStatus>) -> AppError {
+fn startup_hint(name: &str, state: &host::HostState) -> &'static str {
+    let hint = match name {
+        "azcipher" => "; check whether it needs a TLS option or --insecure-http",
+        "azcrate" => "; check whether it needs --registry <ORIGIN>",
+        _ => return "",
+    };
+    if state.registry.snapshot().is_ok_and(|snapshot| {
+        !snapshot
+            .services
+            .iter()
+            .any(|service| service.name.eq_ignore_ascii_case(name))
+    }) {
+        hint
+    } else {
+        ""
+    }
+}
+
+fn unexpected_exit(
+    name: &str,
+    status: std::io::Result<ExitStatus>,
+    state: &host::HostState,
+) -> AppError {
     match status {
-        Ok(status) => ohno::app_err!("product `{name}` exited unexpectedly ({status})"),
+        Ok(status) => {
+            let hint = if status.success() {
+                ""
+            } else {
+                startup_hint(name, state)
+            };
+            ohno::app_err!("product `{name}` exited unexpectedly ({status}){hint}")
+        }
         Err(problem) => ohno::app_err!("product `{name}` could not be watched: {problem}"),
     }
 }
@@ -256,6 +343,22 @@ fn report_stop(name: &str, status: &std::io::Result<ExitStatus>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn hanging_probe_names_the_command_to_run_by_hand() {
+        let result = check_status(
+            "limited",
+            "--test-clock",
+            Duration::from_millis(10),
+            std::future::pending(),
+        )
+        .await;
+        assert!(result.is_err_and(|error| {
+            error
+                .to_string()
+                .contains("limited serve --test-clock --help")
+        }));
+    }
 
     fn names(list: &[&str]) -> Vec<String> {
         list.iter().map(|name| (*name).to_owned()).collect()

@@ -73,7 +73,7 @@ pub struct HostArgs {
 pub struct UpArgs {
     #[command(flatten)]
     pub host: HostArgs,
-    /// Comma-separated product executables to launch from PATH, such as `azuifer,azcipher`.
+    /// Comma-separated product executables to launch from PATH, such as `azuifer,azbus`.
     #[arg(long, value_delimiter = ',', required = true)]
     pub with: Vec<String>,
     /// Seconds each product gets to exit after its standard input closes before it is killed.
