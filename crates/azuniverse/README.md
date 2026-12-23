@@ -75,11 +75,21 @@ the `AZUNIVERSE_ADMIN_URL` and `AZUNIVERSE_IDENTITY_URL` environment
 variables. It never downloads binaries. On Linux, products inherit the host's
 CPU allocation rather than the single CPU of an async worker.
 
-Azuifer, Azcipher, Azbus, Azguard, Azcrate and [Azforge](../../docs/local-stack.md#optional-local-git-with-azforge)
-support registration with the host and shutdown on stdin EOF.
+`up` can start Azuifer, Azbus, Azguard and [Azforge](../../docs/local-stack.md#optional-local-git-with-azforge).
 Run `azuniverse up --with azforge --in-memory` to try the sample Git repositories.
 To keep your changes, replace `--in-memory` with `--location <directory>`.
 Azforge doesn't support `--test-clock` or `--fault-injection`.
+
+Azcipher 0.2.2 needs a TLS choice and Azcrate 0.1.2 needs `--registry`.
+`up` can't pass those options, so adding either to `--with` stops the stack.
+To register them with a running host on the default port, run each command
+in a separate POSIX shell. Use HTTP only for loopback tests with synthetic
+data. Replace `http://127.0.0.1:5000` with your running local registry.
+
+```sh
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --registry http://127.0.0.1:5000
+```
 
 You can also launch products independently for the [local stack](../../docs/local-stack.md).
 Launching a product doesn't automatically switch its clients to the host issuer

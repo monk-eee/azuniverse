@@ -33,7 +33,7 @@ export async function renderRegistry(root, ctx) {
   ]));
 
   if (!running) {
-    root.append(emptyState("Azcrate is not registered with this host", "Start Azcrate with azuniverse up --with azcrate or run azcrate serve.", "azcrate serve"));
+    root.append(emptyState("Azcrate is not registered with this host", "Start Azcrate separately. This POSIX example uses the default host. Replace the registry URL with your running local registry.", "AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --registry http://127.0.0.1:5000"));
     return;
   }
 

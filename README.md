@@ -111,7 +111,7 @@ Your Service (unmodified Azure SDK / MISE 2.x / DefaultAzureCredential)
 </p>
 
 1. **Library crates (`azuniverse-*`)** for products to adopt with exact version pins.
-2. **Optional host binary (`azuniverse`)** that runs a local token issuer, CA, discovery, and optional admin UI. `up` launches compatible executables already on `PATH`. All six products below support opt-in discovery registration through `AZUNIVERSE_ADMIN_URL` and shutdown on stdin EOF. They can also run independently.
+2. **Optional host binary (`azuniverse`)** that runs a local token issuer, CA, discovery, and optional admin UI. `up` can start Azuifer, Azbus, Azguard and Azforge from `PATH`. All six products below support opt-in discovery registration through `AZUNIVERSE_ADMIN_URL` and shutdown on stdin EOF.
 3. **Shared CI and governance** — reusable workflows, `deny.toml`, `rustfmt.toml`, and multi-agent audit checks.
 
 The [platform contract](docs/specs/azuniverse.md#2-repository-layout) requires cross-product calls to use Azure protocols, not shared memory or private APIs. It defines loopback defaults and consistent CLI flags (`--in-memory`, `--location`, `--bind`, `--test-clock`, `--fault-injection`, `--seed`).
@@ -119,6 +119,17 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout) requires c
 ## The `az*` family
 
 Each product runs as a standalone Rust binary with loopback defaults. Storage and optional controls vary by product. Azforge uses native Git repositories rather than SQLite and does not implement `--test-clock` or `--fault-injection`.
+
+Start Azcipher 0.2.2 and Azcrate 0.1.2 separately. `up` can't pass the
+required TLS choice or registry address, so including either in `--with`
+stops the stack. With the host running on its default port, run each
+command in a separate POSIX shell. Use HTTP only for loopback tests with
+synthetic data. Replace `http://127.0.0.1:5000` with your running local registry.
+
+```sh
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --registry http://127.0.0.1:5000
+```
 
 | Subservice | Azure service emulated | Protocol & feature surface | Default ports | Azuniverse pins |
 | --- | --- | --- | --- | --- |

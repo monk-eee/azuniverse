@@ -18,7 +18,8 @@ add `--allow-admin-host NAME` for each name, for example
 `azuniverse serve --allow-admin-host host.docker.internal`.
 Omit the port from the flag, but use the host's
 actual admin port in `AZUNIVERSE_ADMIN_URL`, `Host` and `Origin`.
-Loopback needs no extra flag.
+This version refuses requests through a proxy or port mapping that changes
+the admin port. Loopback needs no extra flag.
 
 Run `azuniverse up --with azforge --in-memory` with Git and `azforge` on your `PATH`.
 In [Git Explorer](http://127.0.0.1:10010/ui/#azforge), type part of a GitHub or Azure Repos path to find a local repository, then browse branches, commits, files and diffs.
