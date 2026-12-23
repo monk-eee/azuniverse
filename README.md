@@ -122,7 +122,7 @@ Each product runs as a standalone Rust binary with loopback defaults. Storage an
 
 Start Azcipher 0.2.2 and Azcrate 0.1.2 separately. `up` can't pass the
 required TLS choice or registry address, so including either in `--with`
-prevents startup. With the host running on its default port, run each
+stops the stack. With the host running on its default port, run each
 command in a separate POSIX shell. Use HTTP only for loopback tests with
 synthetic data. Replace `http://127.0.0.1:5000` with your running local registry.
 

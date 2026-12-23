@@ -67,6 +67,7 @@ pub struct Running {
     pub identity_url: Option<String>,
     pub location: Option<std::path::PathBuf>,
     pub shutdown: Shutdown,
+    pub state: Arc<HostState>,
     servers: Vec<exec::JoinHandle<io::Result<()>>>,
     _data: ca::DataDir,
 }
@@ -276,6 +277,7 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
         identity_url,
         location: config.location.clone(),
         shutdown,
+        state,
         servers,
         _data: data,
     })

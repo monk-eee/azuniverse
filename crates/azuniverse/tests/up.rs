@@ -186,15 +186,13 @@ fn up_reports_incompatible_controls_before_starting() -> TestResult {
         "limited",
         "--test-clock=2026-01-01T00:00:00.000Z",
         "--fault-injection",
-        "azcipher",
-        "--insecure-http",
-        "azcrate",
-        "--registry",
     ] {
         assert!(error.contains(text), "{error}");
     }
     assert!(!location.exists());
     assert!(!log.exists());
+    assert!(!error.contains("azcipher"));
+    assert!(!error.contains("azcrate"));
     Ok(())
 }
 
@@ -231,6 +229,24 @@ fn up_fails_for_missing_or_crashing_products() -> TestResult {
     assert!(!crashed.status.success());
     assert!(String::from_utf8(crashed.stderr)?.contains("exited unexpectedly"));
     assert!(fs::read_to_string(&log)?.contains("exit 3"));
+    for (name, hint) in [("azcipher", "--insecure-http"), ("azcrate", "--registry")] {
+        fs::copy(
+            env::current_exe()?,
+            path.join(format!("{name}{}", env::consts::EXE_SUFFIX)),
+        )?;
+        let failed = Command::new(BIN)
+            .args(up)
+            .arg(name)
+            .env("PATH", &path)
+            .env("FAKE_PRODUCT_LOG", &log)
+            .env("FAKE_PRODUCT_EXIT_CODE", "2")
+            .stdin(Stdio::null())
+            .output()?;
+        assert!(!failed.status.success());
+        let error = String::from_utf8(failed.stderr)?;
+        assert!(error.contains(name) && error.contains(hint), "{error}");
+    }
+    assert_eq!(fs::read_to_string(&log)?.matches("exit 2").count(), 2);
     Ok(())
 }
 

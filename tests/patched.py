@@ -40,7 +40,12 @@ for ending in ('Z','.000Z'):
     reject('azuifer',[instant+ending],['azuifer',instant+'.000Z'])
 for flag in (clock,fault):
     reject(mixed,[flag],['azforge',flag])
-reject('azuifer,azcipher,azcrate',[],['azcipher','--insecure-http','azcrate','--registry'])
+for name, required in [('azcipher','--insecure-http'),('azcrate','--registry')]:
+    child=subprocess.Popen([host,'up','--with',name,'--in-memory','--shutdown-on-stdin-eof'], stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    status=child.wait(timeout=30)
+    out,err=child.communicate()
+    assert status and f'product {name}: started' in out and required in err and 'check whether it needs' in err, (out,err)
+    print('startup hint after launch',name,required,flush=True)
 
 def accept(names,flags):
     child=subprocess.Popen([host,'up','--with',names,'--in-memory','--shutdown-on-stdin-eof',*flags],stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
