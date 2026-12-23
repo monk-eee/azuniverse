@@ -48,7 +48,7 @@ The loopback examples below need no extra host names. If a custom name
 gets `403`, configure the product that receives the request, not just
 Azuniverse. Use only exact names you control, without a scheme or port.
 
-- For [Azguard 0.3.0](https://github.com/monk-eee/azguard/blob/v0.3.0/CHANGELOG.md)
+- For [Azguard 0.3.1](https://github.com/monk-eee/azguard/blob/v0.3.1/CHANGELOG.md)
   sign-in and token requests or the [Azcrate 0.1.5 registry](https://github.com/monk-eee/azcrate/blob/v0.1.5/README.md),
   add `--allow-host NAME` to the product's `serve` command.
 - For the admin port of either product or [Azcipher 0.2.4](https://github.com/monk-eee/azcipher/blob/v0.2.4/CHANGELOG.md),
@@ -78,7 +78,7 @@ Azguard mode).
 - **Azbus:** build from the [v0.2.0 source](https://github.com/monk-eee/azbus/tree/v0.2.0) with
   `cargo build --locked -p azbus --bin azbus` (use a build that includes
   `--jwks-url` / `--jwks-issuer` / `--jwks-audience` for Azguard mode).
-- **Azguard:** build from the [v0.3.0 source](https://github.com/monk-eee/azguard/tree/v0.3.0)
+- **Azguard:** build from the [v0.3.1 source](https://github.com/monk-eee/azguard/tree/v0.3.1)
   with `cargo build --locked -p azguard --bin azguard`.
 
 For source builds, put the resulting binary on `PATH` or substitute its full
