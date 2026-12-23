@@ -56,6 +56,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["a
 
 [dev-dependencies]
 future_assert.workspace = true
+hyper = { version = "1", default-features = false, features = ["client", "http2"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"

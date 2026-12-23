@@ -37,6 +37,9 @@ connections:
 - `serve_arty_guarded` uses it for each request, each answer's body and each
   connection. A request that panics gets a 500 if no answer has started.
   Otherwise the answer is cut off. Other requests and connections go on.
+- What is left of the work is dropped inside the guard too, also after a client has
+  cancelled an HTTP/2 request. Clean-up can panic as well, for example on a lock
+  that the first panic poisoned.
 - Products with a connection loop of their own (Azbus, Azforge and Azcipher) call
   `run` around the connection, and around each request if they can answer 500.
 - Blocking work that a guarded request starts through `exec::spawn_blocking` is
@@ -49,9 +52,15 @@ together at run time can contain a request's data, so it is left out. The
 guard counts panics for a metric. As a health probe it turns degraded after the
 first one, so `/status` shows it while `/readyz` stays ready.
 
+`azuniverse-store` reads through a spawner and writes on a thread of its own. A
+panic in that code goes to the ordinary panic hook instead: with its full message,
+without a request ID, and not counted. The request gets an error and the product
+goes on, as before this record.
+
 **Still fatal:** an accept loop, a background job, a task that a request spawns
-without a guard of its own, a second panic while the first one unwinds, and
-builds with `panic = "abort"`.
+without a guard of its own, a second panic while the first one unwinds, a panic
+that reaches C code, and builds with `panic = "abort"`. The log is written before
+the process ends, for up to a second, as for any other fatal panic.
 
 **Before a product opts in**, it checks that later requests don't depend on what a
 panicking one leaves behind:
@@ -60,6 +69,12 @@ panicking one leaves behind:
 - Changes are complete or not there at all. A transaction does this; a sequence of
   assignments doesn't.
 - Clean-up runs when a future is dropped, not after an `await`.
+- Clean-up that undoes work is switched off as soon as the commit succeeds, before
+  anything else that can panic or wait. Otherwise a panic right after the commit
+  deletes content that the database already refers to. Azuifer had this bug.
+- Child processes are stopped when the future is dropped, and what they leave
+  behind is removed: Azforge's `git receive-pack` can leave a lock file on a
+  branch.
 
 No product changes with this record.
 
@@ -86,6 +101,9 @@ without a guard costs nothing extra.
 - With a guard, a panic in a handler, halfway through an answer, in blocking work
   and in 16 requests at once fails only those requests. A connection that was
   open before still works, a new one is accepted, and shutdown ends normally.
+- Over HTTP/2, clean-up that panics after a panic, or after the client cancelled,
+  leaves the process and the connection working.
+- When guarded work ends the process, the log says why, and nobody has to read it.
 - The report has the location and the request ID, and doesn't have a message that
   was put together at run time.
 - A connection loop that calls `run` goes on, and what the connection held is

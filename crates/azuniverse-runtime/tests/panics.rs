@@ -19,6 +19,7 @@ use azuniverse_runtime::{
     CaughtPanic, PanicGuard, Panicked, Shutdown, exec, serve_arty, serve_arty_guarded,
     set_request_id,
 };
+use hyper_util::rt::{TokioExecutor, TokioIo};
 
 type TestResult = Result<(), Box<dyn Error>>;
 type Reports = Arc<Mutex<Vec<CaughtPanic>>>;
@@ -46,6 +47,29 @@ impl hyper::body::Body for BreaksOff {
             }
             _ => panic!("halfway"),
         }
+    }
+}
+
+/// Clean-up that fails too, for example on a lock that the first panic poisoned.
+struct FailsToCleanUp;
+
+impl Drop for FailsToCleanUp {
+    fn drop(&mut self) {
+        panic!("in the clean-up");
+    }
+}
+
+struct BreaksOffTwice(BreaksOff, FailsToCleanUp);
+
+impl hyper::body::Body for BreaksOffTwice {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<hyper::body::Frame<Bytes>, Infallible>>> {
+        Pin::new(&mut self.0).poll_frame(cx)
     }
 }
 
@@ -132,6 +156,7 @@ impl Client {
 /// Serves until `test` ends, and fails if the runtime didn't last that long.
 fn serve(
     guard: Option<PanicGuard>,
+    router: Router,
     test: impl FnOnce(SocketAddr) -> Result<(), String> + Send + 'static,
 ) -> Result<(), String> {
     block_on_with(&BootOptions::new("panics"), |_| async move {
@@ -143,8 +168,8 @@ fn serve(
         let stop = shutdown.clone();
         let server = exec::spawn(async move {
             match guard {
-                Some(guard) => serve_arty_guarded(listener, router(), stop, guard).await,
-                None => serve_arty(listener, router(), stop).await,
+                Some(guard) => serve_arty_guarded(listener, router, stop, guard).await,
+                None => serve_arty(listener, router, stop).await,
             }
         });
         // Not on the blocking pool: it starts with one thread, which this would
@@ -191,7 +216,7 @@ fn only_the_request_that_panics_fails() -> TestResult {
         assert!(Client::new(address)?.get("/")?.ends_with("fine"));
         Ok(())
     };
-    serve(Some(guard.clone()), move |address| {
+    serve(Some(guard.clone()), router(), move |address| {
         test(address).map_err(|error| error.to_string())
     })?;
 
@@ -212,6 +237,100 @@ fn only_the_request_that_panics_fails() -> TestResult {
     assert_eq!(reports[1].message, Some("in blocking work"));
     assert_eq!(guard.count(), 19);
     assert_eq!(guard.check().status, HealthStatus::Degraded);
+    Ok(())
+}
+
+/// Each request is a task of its own in HTTP/2, so the connection's guard doesn't
+/// cover it.
+#[test]
+fn over_http2_the_clean_up_of_a_request_is_guarded_too() -> TestResult {
+    static WAITING: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+    let (guard, reports) = guard();
+    let inner = guard.clone();
+    let router = router()
+        .route(
+            "/twice",
+            get(|| async {
+                set_request_id("twice");
+                Body::new(BreaksOffTwice(BreaksOff(0), FailsToCleanUp))
+            }),
+        )
+        .route(
+            "/cancelled",
+            get(|| async {
+                set_request_id("cancelled");
+                let _clean_up = FailsToCleanUp;
+                WAITING.notify_one();
+                std::future::pending::<()>().await;
+            }),
+        )
+        .route(
+            "/inner",
+            get(|| async move {
+                let answer = async {
+                    set_request_id("inner");
+                    Body::new(BreaksOff(0))
+                };
+                inner.run(answer).await.map_err(|error| error.to_string())
+            }),
+        );
+    let counted = guard.clone();
+    let test = async move |address: SocketAddr| -> Result<(), Box<dyn Error>> {
+        let stream = TokioIo::new(tokio::net::TcpStream::connect(address).await?);
+        let (client, connection) =
+            hyper::client::conn::http2::handshake(TokioExecutor::new(), stream).await?;
+        drop(tokio::spawn(connection));
+        let get = |path: &str| {
+            let request = hyper::Request::get(format!("http://{address}{path}"));
+            let request = request.body(Body::empty());
+            let mut client = client.clone();
+            async move { Ok::<_, Box<dyn Error>>(client.send_request(request?).await?) }
+        };
+        assert_eq!(get("/panic/two").await?.status(), 500);
+        for path in ["/twice", "/inner"] {
+            let answer = get(path).await?;
+            assert_eq!(answer.status(), 200, "{path}");
+            let body = axum::body::to_bytes(Body::new(answer.into_body()), 1024).await;
+            assert!(body.is_err(), "{path} looks complete");
+        }
+        tokio::select! {
+            answer = get("/cancelled") => return Err(format!("not cancelled: {answer:?}").into()),
+            () = WAITING.notified() => {}
+        }
+        while counted.count() < 5 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(get("/").await?.status(), 200);
+        Ok(())
+    };
+    serve(Some(guard), router, move |address| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?;
+        let limited = async { tokio::time::timeout(Duration::from_secs(20), test(address)).await };
+        match runtime.block_on(limited) {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(_) => Err("the server stopped answering".to_owned()),
+        }
+    })?;
+
+    let reports = reports.lock().unwrap_or_else(PoisonError::into_inner);
+    let seen: Vec<_> = reports
+        .iter()
+        .map(|panic| (panic.request_id.as_deref(), panic.message))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (Some("two"), None),
+            (Some("twice"), Some("halfway")),
+            (Some("twice"), Some("in the clean-up")),
+            (Some("inner"), Some("halfway")),
+            (Some("cancelled"), Some("in the clean-up")),
+        ]
+    );
     Ok(())
 }
 
@@ -240,7 +359,7 @@ fn a_connection_loop_of_ones_own_can_use_the_guard() -> TestResult {
 
 #[test]
 fn without_a_guard_a_panic_in_a_request_stops_the_process() {
-    let result = serve(None, |address| {
+    let result = serve(None, router(), |address| {
         let answer = Client::new(address).and_then(|mut client| client.get("/panic/one"));
         Err(format!("still running: {answer:?}"))
     });
