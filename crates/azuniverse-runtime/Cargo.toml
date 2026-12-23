@@ -22,7 +22,7 @@ name = "admin"
 required-features = ["axum"]
 
 [[test]]
-name = "main_thread_panic"
+name = "fatal_panics"
 harness = false
 
 [[test]]

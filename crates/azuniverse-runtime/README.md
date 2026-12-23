@@ -66,7 +66,11 @@ the lines, up to 20 ms later; errors are written at once. When a pipe is full
 or a disk is slow, up to 1 MiB of lines wait, and another 256 KiB of errors.
 Lines that don't fit are dropped, and a notice in the log says how many and
 how many of them were errors. When the log goes to standard error, panics go
-through it too.
+through it too, and the panicking thread waits up to a second for its message.
+
+When a log file can't be written, for example because the disk is full, those
+lines are counted too. Standard error says so once, and once more when writing
+works again.
 
 `boot::block_on` and `boot::block_on_with` write the last lines before they
 return, for up to a second. If your process ends any other way, such as with
@@ -74,7 +78,8 @@ return, for up to a second. If your process ends any other way, such as with
 20 ms. Use `print_error` instead of `eprintln!` to say why the process ends,
 because `eprintln!` can wait for ever.
 
-Products that don't use `tracing` can use `LogWriter` directly:
+Products that don't use `tracing` can use `LogWriter` directly, or
+`LogWriter::start_file` for a log file:
 
 ```rust,ignore
 let mut log = LogWriter::start(std::io::stderr(), |dropped| format!("{dropped}\n"))?;

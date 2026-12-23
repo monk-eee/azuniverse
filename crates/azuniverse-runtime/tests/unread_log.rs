@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::routing::{get, post};
 use azuniverse_runtime::boot::{BootOptions, block_on_with};
-use azuniverse_runtime::{LogSettings, Shutdown, exec, init_logging, serve_arty};
+use azuniverse_runtime::{LogSettings, Shutdown, drain_log, exec, init_logging, serve_arty};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -25,6 +25,17 @@ fn server() -> TestResult {
     let Some(mode) = std::env::var_os(SERVER) else {
         return Ok(());
     };
+    if mode == "full disk" {
+        init_logging(&LogSettings {
+            file: Some("/dev/full".into()),
+            ..LogSettings::default()
+        })?;
+        for number in 0..50 {
+            tracing::error!(number, "lost");
+            drain_log();
+        }
+        std::process::exit(0);
+    }
     init_logging(&LogSettings::default())?;
     let served = block_on_with(&BootOptions::new("unread"), move |_| async move {
         if mode == "fails" {
@@ -152,6 +163,19 @@ fn a_panic_in_a_task_still_ends_the_server() -> TestResult {
 #[test]
 fn a_failed_start_still_exits_with_its_code() -> TestResult {
     assert_eq!(exit_code(&mut start("fails")?)?, Some(3));
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_is_reported_once_on_standard_error() -> TestResult {
+    let mut server = start("full disk")?;
+    let mut text = String::new();
+    let mut stderr = server.0.stderr.take().ok_or("no stderr")?;
+    stderr.read_to_string(&mut text)?;
+    assert_eq!(exit_code(&mut server)?, Some(0));
+    assert_eq!(text.matches("could not write to the log file").count(), 1);
+    assert_eq!(text.lines().count(), 1, "{text}");
     Ok(())
 }
 

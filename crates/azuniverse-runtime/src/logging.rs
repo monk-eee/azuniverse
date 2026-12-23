@@ -64,7 +64,7 @@ pub fn init_logging(settings: &LogSettings) -> Result<(), LoggingError> {
     let format = settings.format;
     let notice = move |dropped: &DroppedLines| dropped_notice(dropped, format);
     let writer = match &settings.file {
-        Some(path) => LogWriter::start(
+        Some(path) => LogWriter::start_file(
             OpenOptions::new()
                 .create(true)
                 .append(true)
