@@ -29,11 +29,11 @@ cargo install azuniverse --locked
 azuniverse serve --in-memory
 ```
 
-**Upgrading from 0.3.2 or earlier?** Stop the host, run `brew update` and
-`brew upgrade monk-eee/tap/azuniverse`, then check `azuniverse --version`
-before restarting. [v0.3.3](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.3)
-adds checks that reject admin requests from other websites. Loopback needs
-no new flags. For containers or remote access, see the
+**Upgrading with Homebrew?** Stop the host, run `brew update` and
+`brew upgrade monk-eee/tap/azuniverse`, then compare `azuniverse --version`
+with the [latest release](https://github.com/monk-eee/azuniverse/releases/latest)
+before restarting. If the tap is behind, use the release archive to get the
+latest admin request checks. For containers or remote access, see the
 [admin host settings](docs/local-stack.md#connecting-to-the-host-admin-api).
 
 Export shell environment variables for registered services or export the local dev CA:
@@ -144,7 +144,7 @@ Upgrading the host does not change the libraries already compiled into a product
 
 | Subservice | Azure service emulated | Protocol & feature surface | Default ports | Azuniverse pins |
 | --- | --- | --- | --- | --- |
-| **[`azuniverse`](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.3)** *(this repo)* | Optional shared host & platform libraries | 14 `azuniverse-*` crates + optional `azuniverse` host (`serve`, `up`, `env`, `ca export`), local CA, dev token issuer, service discovery, loopback explorer proxy, and embedded `/ui` Workbench | `10010` admin/UI, `10011` identity | Host `v0.3.3`; no dependency on product crates |
+| **[`azuniverse`](https://github.com/monk-eee/azuniverse)** *(this repo)* | Optional shared host & platform libraries | 14 `azuniverse-*` crates + optional `azuniverse` host (`serve`, `up`, `env`, `ca export`), local CA, dev token issuer, service discovery, loopback explorer proxy, and embedded `/ui` Workbench | `10010` admin/UI, `10011` identity | [Latest host](https://github.com/monk-eee/azuniverse/releases/latest); no dependency on product crates |
 | **[`azuifer`](https://github.com/monk-eee/azuifer)** | **Azure Storage** | Blob (block/append/page, leases, snapshots, SAS, conditional headers), Queue (peek/enqueue/visibility TTL), Table (OData query/batch), DFS (ADLS Gen2), and Azure Files — drop-in Azurite-compatible replacement built on `arty` + SQLite WAL | `10000` Blob, `10001` Queue, `10002` Table, `10003` DFS, `10004` Files, `10005` admin | 10 crates at `=0.3.0` (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `testkit`, `tls`, `trace`) |
 | **[`azcipher`](https://github.com/monk-eee/azcipher)** | **Azure Key Vault** | Secrets (versioning, soft-delete, purge, expiry), Cryptographic Keys (RSA/EC generate, sign/verify, wrap/unwrap, encrypt/decrypt), and Certificates over HTTPS using the shared local dev CA | `10020` vault (HTTPS), `10021` admin | 9 crates at `=0.3.0` (`clock`, `discovery`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`) |
 | **[`azbus`](https://github.com/monk-eee/azbus)** | **Azure Service Bus** | Native AMQP 1.0 + HTTP/AtomPub management & WebSockets: queues, topics, subscriptions, SQL/correlation filter rules, sessions, PeekLock/ReceiveAndDelete, scheduled delivery, and Dead-Letter Queues (DLQ) with host discovery opt-in | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WS, `10042` admin | 9 crates at `=0.3.0` (`clock`, `events`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` (dev) |
