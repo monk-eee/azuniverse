@@ -13,7 +13,7 @@ use axum::{
 use azuniverse_clock::{parse_duration, parse_instant};
 use azuniverse_discovery::{EnvironmentOptions, ServiceAnnouncement};
 use azuniverse_faults::RuleSpec;
-use azuniverse_runtime::exec;
+use azuniverse_runtime::{discard_body, exec};
 use azuniverse_trace::Filter;
 use azuniverse_ui::{MUTATION_HEADER, is_loopback_host, paths};
 use serde::Deserialize;
@@ -73,6 +73,7 @@ async fn require_mutation_header(request: Request, next: Next) -> Response {
     if safe || request.headers().contains_key(MUTATION_HEADER) {
         next.run(request).await
     } else {
+        discard_body(request.into_body()).await;
         error(
             StatusCode::FORBIDDEN,
             format!("mutating admin requests need the {MUTATION_HEADER} header"),

@@ -37,7 +37,7 @@ export async function renderKeyVault(root, ctx) {
   );
 
   if (!running) {
-    root.append(emptyState("Azcipher is not registered with this host", "Start Azcipher separately. This POSIX example uses HTTP for loopback tests only.", `AZUNIVERSE_ADMIN_URL=${window.location.origin} azcipher serve --in-memory --insecure-http`));
+    root.append(emptyState("Azcipher is not registered with this host", "Start Azcipher separately. Use this POSIX command only on loopback: it serves plain HTTP without sign-in.", `AZUNIVERSE_ADMIN_URL=${window.location.origin} azcipher serve --in-memory --insecure-http --auth off`));
     return;
   }
 

@@ -1,5 +1,7 @@
 name: Release
 
+# A manual run is a preview: it builds and tests every file for one commit.
+# A version tag publishes the exact files of a successful preview of its commit.
 on:
   push:
     tags: ['v*']
@@ -12,7 +14,8 @@ env:
   IMAGE: ghcr.io/monk-eee/azuniverse
 
 concurrency:
-  group: release-${{ github.ref }}
+  # Previews don't wait for each other: one may be queued for a Mac for hours.
+  group: release-${{ github.ref_type == 'tag' && github.ref || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -36,6 +39,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   audits:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -52,34 +56,30 @@ jobs:
       - run: python -m unittest discover -s packaging -p "test_*.py"
 
   verify:
+    if: github.event_name == 'workflow_dispatch'
     needs: [metadata, audits]
     uses: ./.github/workflows/rust.yml
 
-  archives:
-    needs: [metadata, verify]
+  # The archives don't wait for a Mac to finish the checks. The bundle does.
+  # Ubuntu 22.04 keeps the Linux files working on systems as old as glibc 2.35.
+  linux:
+    if: github.event_name == 'workflow_dispatch'
+    needs: metadata
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-24.04
+          - runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-          - runner: macos-15
-            target: aarch64-apple-darwin
-          - runner: windows-2025
-            target: x86_64-pc-windows-msvc
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.runner }}
-    env:
+    env: &archive-env
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
       RELEASE_TARGET: ${{ matrix.target }}
       RELEASE_BINARY: ${{ format('target/{0}/release/azuniverse{1}', matrix.target, endsWith(matrix.target, '-windows-msvc') && '.exe' || '') }}
       RUSTFLAGS: -D warnings
-    steps:
+    steps: &archive-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -105,14 +105,61 @@ jobs:
           echo "verified: $actual"
       - name: Package native binary archive with license texts
         run: python packaging/release.py archive --target "${{ env.RELEASE_TARGET }}" --binary "${{ env.RELEASE_BINARY }}" --output dist
+      - name: Refuse a Linux archive that needs glibc newer than 2.35
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          mkdir extracted
+          tar -xzf dist/*.tar.gz -C extracted
+          needed=$(readelf --version-info extracted/azuniverse | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | cut -d_ -f2 | sort -V | tail -1)
+          echo "$RELEASE_TARGET needs glibc $needed"
+          test -n "$needed"
+          dpkg --compare-versions "$needed" le 2.35
+      - name: Run the packaged binary on Apple silicon
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: |
+          set -euo pipefail
+          uname -m
+          test "$(uname -m)" = arm64
+          test "$(sysctl -n sysctl.proc_translated)" = 0
+          shasum -a 256 dist/*
+          mkdir extracted
+          tar -xzf dist/*.tar.gz -C extracted
+          test "$(lipo -archs extracted/azuniverse)" = arm64
+          test "$(extracted/azuniverse --version)" = "azuniverse $RELEASE_VERSION"
+          extracted/azuniverse serve --in-memory &
+          server=$!
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:10010/readyz
+          kill "$server"
+          wait "$server"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: native-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
 
+  archives:
+    if: github.event_name == 'workflow_dispatch'
+    needs: metadata
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    env: *archive-env
+    steps: *archive-steps
+
   bundle:
-    needs: [metadata, archives]
+    if: github.event_name == 'workflow_dispatch'
+    needs: [metadata, audits, verify, linux, archives]
     runs-on: ubuntu-24.04
     env:
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
@@ -158,17 +205,15 @@ jobs:
           python3 scripts/extract-release-notes.py --version "$RELEASE_VERSION" --output release-notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: ${{ github.event_name == 'workflow_dispatch' && 'release-preview' || 'release-bundle' }}
+          name: release-preview
           path: dist/*
           if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: release-notes
-          path: release-notes.md
-          if-no-files-found: error
+          retention-days: 90
 
+  # The image needs only the two Linux archives.
   image:
-    needs: [metadata, bundle]
+    if: github.event_name == 'workflow_dispatch'
+    needs: [metadata, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -177,21 +222,20 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          name: ${{ github.event_name == 'workflow_dispatch' && 'release-preview' || 'release-bundle' }}
+          pattern: native-*-unknown-linux-gnu
           path: dist
-      - name: Stage the checksummed native binaries, not a second build
+          merge-multiple: true
+      - name: Stage the native binaries, not a second build
         working-directory: dist
         env:
           VERSION: ${{ needs.metadata.outputs.version }}
         run: |
           set -euo pipefail
-          sha256sum --strict --check SHA256SUMS
           mkdir -p image/{amd64,arm64}
-          cp LICENSE-APACHE LICENSE-MIT image/
-          cp ../packaging/workbench-ready image/
+          cp ../LICENSE-APACHE ../LICENSE-MIT ../packaging/workbench-ready image/
           for pair in amd64:x86_64 arm64:aarch64; do
             archive="azuniverse-$VERSION-${pair#*:}-unknown-linux-gnu.tar.gz"
-            grep -Fq "  $archive" SHA256SUMS
+            sha256sum "$archive"
             tar -xzf "$archive" -C "image/${pair%:*}" azuniverse
           done
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
@@ -214,8 +258,10 @@ jobs:
           path: azuniverse.oci.tar
           if-no-files-found: error
           compression-level: 0
+          retention-days: 90
 
   smoke:
+    if: github.event_name == 'workflow_dispatch'
     needs: [metadata, image]
     strategy:
       fail-fast: false
@@ -271,7 +317,8 @@ jobs:
           GIT_CONFIG_KEY_0: http.http://127.0.0.1:10070/.extraHeader
           GIT_CONFIG_VALUE_0: 'Authorization: Bearer azforge-writer'
           WORKBENCH_IMAGE: azuniverse-proof-host:smoke
-          AZFORGE_IMAGE: ghcr.io/monk-eee/azforge@sha256:cea30407dc1abf120ef44882d77906d702e6951696b960eef888639905a33ce4
+          # Azforge v0.1.1, Linux amd64 and arm64.
+          AZFORGE_IMAGE: ghcr.io/monk-eee/azforge@sha256:cf4e98183ff2c842cdda0bd4ceab559f544015867a112e72f34b629569007dbb
           AZUIFER_IMAGE: ghcr.io/monk-eee/azuifer@sha256:f5bfb22d00c3c3b7e1f45081a88b0b1a06b54a490c530d9828130dbad672d043
         run: |
           set -euo pipefail
@@ -300,10 +347,60 @@ jobs:
           id=$(curl -fsS "$repos?__endpoint=admin" | jq -er '.repos[] | select(.project=="site" and .name=="docs") | .id')
           curl -fsS "$repos/$id/diff?__endpoint=admin&sha=$sha" | jq -e '.diff | contains("+Workbench proof")'
 
+  tested:
+    name: Fetch the files that a preview of this commit tested
+    if: github.event_name == 'push'
+    needs: metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a commit on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_SHA is not on main"
+            exit 1
+          fi
+      - run: python3 packaging/preview.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --version "$RELEASE_VERSION" --output dist --image azuniverse.oci.tar | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - name: Check the version inside the binary
+        run: |
+          tar -xzf "dist/azuniverse-$RELEASE_VERSION-x86_64-unknown-linux-gnu.tar.gz" azuniverse
+          test "$(./azuniverse --version)" = "azuniverse $RELEASE_VERSION"
+      - run: python3 scripts/extract-release-notes.py --version "$RELEASE_VERSION" --output release-notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-bundle
+          path: dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: image-candidate
+          path: azuniverse.oci.tar
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
   publish:
-    needs: [metadata, bundle, smoke]
+    needs: [metadata, tested]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
     permissions:
       contents: write
       packages: write
@@ -330,12 +427,32 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - id: image
-        name: Publish the tested index under the version only
+      - name: Stop if this version is already published with other files
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y skopeo
+          # A failed lookup stops here too. A later preview of this commit is a different build.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name')
+          if grep -Fxq "$GITHUB_REF_NAME" <<< "$releases"; then
+            echo "::error::$GITHUB_REF_NAME is already released. Publish a new version instead"
+            exit 1
+          fi
+          tags=$(skopeo list-tags "docker://$IMAGE" | jq -r '.Tags[]')
+          if grep -Fxq "$RELEASE_VERSION" <<< "$tags"; then
+            published=$(skopeo inspect --raw "docker://$IMAGE:$RELEASE_VERSION" | sha256sum)
+            tested=$(skopeo inspect --raw oci-archive:azuniverse.oci.tar | sha256sum)
+            if [[ "$published" != "$tested" ]]; then
+              echo "::error::$IMAGE:$RELEASE_VERSION already exists with a different build"
+              exit 1
+            fi
+          fi
+      - id: image
+        name: Publish the tested index under the version only
+        run: |
+          set -euo pipefail
           skopeo copy --all --preserve-digests --digestfile digest.txt \
             oci-archive:azuniverse.oci.tar "docker://$IMAGE:$RELEASE_VERSION"
           echo "digest=$(cat digest.txt)" >> "$GITHUB_OUTPUT"
@@ -361,8 +478,39 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --notes "$notes" --generate-notes \
             --title "Azuniverse $RELEASE_VERSION" "${flags[@]}" dist/*
-      - name: Promote the same digest only after a stable GitHub Release
-        if: "!contains(env.RELEASE_VERSION, '-')"
+
+  # Its own job, so a failure here can be rerun. The publish job can't: the version is released.
+  latest:
+    needs: [metadata, publish]
+    if: ${{ !contains(needs.metadata.outputs.version, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DIGEST: ${{ needs.publish.outputs.digest }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Point latest at this image if it's the newest stable release
         run: |
-          skopeo copy --all --preserve-digests \
-            "docker://$IMAGE@$(cat digest.txt)" "docker://$IMAGE:latest"
+          set -euo pipefail
+          stable=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select((.draft or .prerelease) | not) | .tag_name' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$')
+          if ! grep -Fxq "$GITHUB_REF_NAME" <<< "$stable"; then
+            echo "::error::GitHub doesn't list $GITHUB_REF_NAME yet, rerun this job"
+            exit 1
+          fi
+          newest=$(sort -V <<< "$stable" | tail -1)
+          if [[ "$newest" != "$GITHUB_REF_NAME" ]]; then
+            echo "::notice::latest stays where it is: $newest is newer than $GITHUB_REF_NAME"
+            exit 0
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y skopeo
+          skopeo copy --all --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:latest"

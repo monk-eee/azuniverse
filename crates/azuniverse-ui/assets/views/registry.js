@@ -33,7 +33,7 @@ export async function renderRegistry(root, ctx) {
   ]));
 
   if (!running) {
-    root.append(emptyState("Azcrate is not registered with this host", "Start Azcrate separately. In this POSIX command, replace <registry-url> with your running local registry URL.", `AZUNIVERSE_ADMIN_URL=${window.location.origin} azcrate serve --in-memory --registry <registry-url>`));
+    root.append(emptyState("Azcrate is not registered with this host", "Start Azcrate separately. In this POSIX command, replace <registry-url> with your running local registry URL. Use it only on loopback: it serves plain HTTP without sign-in.", `AZUNIVERSE_ADMIN_URL=${window.location.origin} azcrate serve --in-memory --allow-insecure-http --registry <registry-url>`));
     return;
   }
 

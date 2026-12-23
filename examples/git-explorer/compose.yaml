@@ -22,8 +22,8 @@ services:
       - repositories:/data
 
   azforge:
-    # Azforge v0.1.0, Linux amd64 and arm64.
-    image: ghcr.io/monk-eee/azforge@sha256:cea30407dc1abf120ef44882d77906d702e6951696b960eef888639905a33ce4
+    # Azforge v0.1.1, Linux amd64 and arm64.
+    image: ghcr.io/monk-eee/azforge@sha256:cf4e98183ff2c842cdda0bd4ceab559f544015867a112e72f34b629569007dbb
     network_mode: service:azuniverse
     depends_on:
       azuniverse:

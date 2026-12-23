@@ -34,6 +34,9 @@ not checked. If you call `into_router` yourself, use
 `AdminAccess::for_listener`. Servers that don't use `axum` call
 `AdminAccess::check` before routing.
 
+Before you refuse a request yourself, pass its body to `discard_body`. Otherwise
+a caller on Windows can get a dropped connection instead of your reply.
+
 Data listeners need more names. `DataHosts::check` accepts IP addresses,
 single-label and private names, plus the names a product adds, and leaves the
 error format to the product. Nothing applies it for you.

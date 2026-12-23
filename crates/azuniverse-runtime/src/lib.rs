@@ -43,6 +43,7 @@ pub mod exec;
 pub mod health;
 mod logging;
 mod page_origin;
+mod refusal;
 #[cfg(feature = "axum")]
 mod serve_arty;
 mod shutdown;
@@ -63,6 +64,7 @@ pub use health::{
 };
 pub use logging::{LogFormat, LogSettings, LoggingError, init_logging};
 pub use page_origin::{InvalidOrigin, PageOrigin, WebOrigin};
+pub use refusal::discard_body;
 #[cfg(feature = "axum")]
 pub use serve_arty::{ConnectionDrain, Peer, serve_arty};
 pub use shutdown::{Shutdown, shutdown_on_signal};

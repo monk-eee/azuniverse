@@ -188,8 +188,9 @@ impl AdminAccess {
     }
 
     /// Checks every request to `router`, including unknown paths, upgrades
-    /// and streams, before it is routed or its body is read. Routes added to
-    /// the result afterwards are not checked.
+    /// and streams, before it is routed. The body of a refused request is read
+    /// and dropped first, see [`discard_body`](crate::discard_body). Routes added
+    /// to the result afterwards are not checked.
     #[cfg(feature = "axum")]
     pub fn protect(self, router: axum::Router) -> axum::Router {
         router.layer(axum::middleware::from_fn_with_state(
@@ -210,12 +211,15 @@ async fn guard(
 
     match access.check(request.uri(), request.headers()) {
         Ok(()) => next.run(request).await,
-        Err(refusal) => (
-            StatusCode::FORBIDDEN,
-            [(header::CONTENT_TYPE, "application/json")],
-            refusal.to_json(),
-        )
-            .into_response(),
+        Err(refusal) => {
+            crate::discard_body(request.into_body()).await;
+            (
+                StatusCode::FORBIDDEN,
+                [(header::CONTENT_TYPE, "application/json")],
+                refusal.to_json(),
+            )
+                .into_response()
+        }
     }
 }
 

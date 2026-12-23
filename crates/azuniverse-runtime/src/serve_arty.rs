@@ -10,6 +10,7 @@
 //! [`ConnectInfo<SocketAddr>`] to every request, and drains in-flight
 //! connections cleanly on [`Shutdown`].
 
+use std::any::Any;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::pin;
 use std::sync::{Arc, Weak};
@@ -22,6 +23,7 @@ use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::service::TowerToHyperService;
+use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tower::ServiceExt as _;
 
@@ -46,8 +48,21 @@ impl ConnectionDrain {
     }
 }
 
+/// Sends small writes at once when `io` is a plain TCP connection. Otherwise a
+/// reply in several small writes waits for the client's delayed acknowledgement,
+/// about 40 ms on Linux. A failure only costs speed.
+fn send_small_writes_at_once<T: 'static>(io: &T) {
+    if let Some(stream) = (io as &dyn Any).downcast_ref::<TcpStream>() {
+        let _ = stream.set_nodelay(true);
+    }
+}
+
 /// Serves `router` on `listener` across `arty` workers until `shutdown` is
 /// triggered and every in-flight connection has drained.
+///
+/// Sets `TCP_NODELAY` on the connections of a plain
+/// [`TcpListener`](tokio::net::TcpListener). A listener that wraps the stream,
+/// for example for TLS, sets it before the handshake.
 pub async fn serve_arty<L>(mut listener: L, router: Router, shutdown: Shutdown)
 where
     L: Listener<Addr = SocketAddr>,
@@ -58,6 +73,7 @@ where
             accepted = listener.accept() => accepted,
             () = shutdown.wait() => break,
         };
+        send_small_writes_at_once(&io);
         let peer = Peer(remote.ip());
         let streams = Arc::new(());
         let drain = ConnectionDrain(Arc::downgrade(&streams));
@@ -122,6 +138,87 @@ mod tests {
             .nth(1)
             .unwrap_or_default()
             .to_owned())
+    }
+
+    #[tokio::test]
+    async fn plain_tcp_connections_get_nodelay() -> TestResult {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let _client = TcpStream::connect(listener.local_addr()?).await?;
+        let (accepted, _) = listener.accept().await?;
+        assert!(!accepted.nodelay()?);
+        send_small_writes_at_once(&accepted);
+        assert!(accepted.nodelay()?);
+        Ok(())
+    }
+
+    /// A body whose second frame is ready only after the first one is flushed.
+    #[cfg(target_os = "linux")]
+    struct TwoWrites(u8);
+
+    #[cfg(target_os = "linux")]
+    impl hyper::body::Body for TwoWrites {
+        type Data = axum::body::Bytes;
+        type Error = std::convert::Infallible;
+
+        fn poll_frame(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+            use std::task::Poll;
+            self.0 += 1;
+            let part = match self.0 {
+                1 => "one,",
+                2 => {
+                    cx.waker().wake_by_ref();
+                    return Poll::Pending;
+                }
+                3 => "two;",
+                _ => return Poll::Ready(None),
+            };
+            let part = axum::body::Bytes::from_static(part.as_bytes());
+            Poll::Ready(Some(Ok(hyper::body::Frame::data(part))))
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reply_in_two_small_writes_is_not_held_back() -> TestResult {
+        use std::time::{Duration, Instant};
+
+        let mut times = block_on_with(&BootOptions::new("nodelay-test"), |_| async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.ok()?;
+            let address = listener.local_addr().ok()?;
+            let router = Router::new().route("/", get(|| async { Body::new(TwoWrites(0)) }));
+            let shutdown = Shutdown::new();
+            let server = exec::spawn(serve_arty(listener, router, shutdown.clone()));
+            let mut client = TcpStream::connect(address).await.ok()?;
+            client.set_nodelay(true).ok()?;
+            // The kernel acknowledges a new connection's first packets at once,
+            // so keep one connection busy and look at the typical request.
+            let mut times = Vec::new();
+            for _ in 0..41 {
+                let started = Instant::now();
+                let request = b"GET / HTTP/1.1\r\nHost: test\r\n\r\n";
+                client.write_all(request).await.ok()?;
+                let mut reply = Vec::new();
+                while !reply.ends_with(b"0\r\n\r\n") {
+                    if client.read_buf(&mut reply).await.ok()? == 0 {
+                        return None;
+                    }
+                }
+                times.push(started.elapsed());
+            }
+            drop(client);
+            shutdown.trigger();
+            server.await.ok()?;
+            Some(times)
+        })
+        .map_err(|error| error.to_string())?
+        .ok_or("two-write test failed")?;
+        times.sort_unstable();
+        let typical = times[times.len() / 2];
+        assert!(typical < Duration::from_millis(20), "{typical:?} per reply");
+        Ok(())
     }
 
     #[test]

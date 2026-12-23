@@ -6,38 +6,58 @@ SPDX SBOM, and signed build-provenance conventions.
 
 ## Preview and publish
 
-1. **Preview first:** Run **Release** manually (`workflow_dispatch`) from
-   `main` to build a `release-preview` artifact bundle without creating a GitHub
-   Release. The workflow runs the docs, file-size, package, script, and
-   packaging unit tests, the full 3-OS
-   [reusable Rust gate](../.github/workflows/rust.yml), and the 6-target native
-   host binary matrix first. The shared gate uses an Intel Mac; the
-   `aarch64-apple-darwin` job runs the full Rust tests on Apple silicon before
-   it packages that archive. The `image-candidate` artifact contains the
-   [Workbench](workbench-container.md) OCI index built from the two verified
-   Linux archives. Each architecture runs its own read-only, non-root smoke
-   test. A manual run never logs into GHCR or publishes an image.
-2. **Check the version:** Confirm `[workspace.package].version` in
+1. **Check the version:** Confirm `[workspace.package].version` in
    [Cargo.toml](../Cargo.toml), internal `azuniverse-*` path dependency pins
    across all 15 crates, [Cargo.lock](../Cargo.lock), and
    [CHANGELOG.md](../CHANGELOG.md). Run `python packaging/release.py version` to
    verify the workspace version and internal pins offline.
-3. **Tag and publish:** Push a tag matching the workspace version (such as
-   `v0.2.0`). A tag/manifest mismatch fails the workflow immediately. On a valid
-   tag, the workflow builds and smoke-tests the `azuniverse` host binary across
-   six native targets, packages each binary with `LICENSE-MIT` and
-   `LICENSE-APACHE`, packages the workspace source tarball, copies both license
-   texts, generates a Cargo SPDX 2.3 SBOM verified against every registry crate
-   in `Cargo.lock`, writes `SHA256SUMS`, renders `azuniverse.rb` for Homebrew,
-   signs GitHub build provenance for every artifact, and publishes the GitHub
-   Release. Versions with a prerelease suffix (such as `0.2.0-rc.1`) publish as
-   prereleases. Only a tag push after both image smoke tests can copy the
-   tested OCI index (including BuildKit SBOM and provenance) to GHCR as
-   `ghcr.io/monk-eee/azuniverse:<version>`. The workflow attests that
-   digest and promotes it to `latest` only after a stable GitHub Release.
-   For the first release, check package visibility and anonymous pulls on
-   both platforms before announcing it. Verify the published index with
+2. **Run a preview of the commit you will tag:** Once it's on `main`, run
+   **Release** manually (`gh workflow run release.yml --ref main`). This builds and
+   tests every file of the release and publishes nothing. It runs:
+   - the docs, file-size, package, script and packaging checks, and the 3-OS
+     [reusable Rust gate](../.github/workflows/rust.yml), which uses an Intel Mac
+   - a build and smoke test of the `azuniverse` host binary on six native targets,
+     each packaged with `LICENSE-MIT` and `LICENSE-APACHE`
+   - a check that both Linux archives run on glibc 2.35
+   - the full Rust tests on Apple silicon, and the binary from the finished
+     Apple silicon archive
+   - the [Workbench](workbench-container.md) image built from the two Linux
+     archives, with a read-only, non-root smoke test on each architecture
+
+   The `release-preview` bundle adds the workspace source, a Cargo SPDX 2.3 SBOM
+   verified against every registry crate in `Cargo.lock`, `SHA256SUMS`, and
+   `azuniverse.rb` for Homebrew. The image is in `image-candidate`.
+
+   GitHub sometimes has no Apple silicon Mac free for hours. That holds up only
+   this preview. If a job is dropped, rerun the failed jobs; the finished ones are
+   kept. If `main` moves on, you can still tag the previewed commit.
+3. **Tag that commit:** Push a tag matching the workspace version (such as
+   `v0.2.0`). The tag builds nothing. It fetches the bundle and the image from the
+   preview, checks them, signs GitHub build provenance for every file and
+   publishes the GitHub Release. It needs no Mac. Versions with a prerelease
+   suffix (such as `0.2.0-rc.1`) publish as prereleases.
+
+   It copies the tested OCI index (including BuildKit SBOM and provenance) to GHCR
+   as `ghcr.io/monk-eee/azuniverse:<version>`, attests that digest, and promotes it
+   to `latest` only after a stable GitHub Release. For the first release, check
+   package visibility and anonymous pulls on both platforms before announcing it.
+   Verify the published index with
    `gh attestation verify oci://ghcr.io/monk-eee/azuniverse@sha256:<digest> --repo monk-eee/azuniverse`.
+
+The tag's run fails without publishing if:
+
+- the tag doesn't match `Cargo.toml`, or the commit isn't on `main`
+- no preview of that exact commit passed; pull requests and forks don't count
+- a file doesn't match the SHA-256 digest GitHub recorded for it, `SHA256SUMS`, or
+  the version
+- the version is already released, or its image exists with a different build.
+  Rerunning a tag that stopped between the image and the release still works. If
+  only the `latest` job failed, rerun the failed jobs. It never moves `latest` back
+  to an older version
+- the preview's files have expired. GitHub keeps them for 90 days. Run a new
+  preview of that commit, then rerun the failed job:
+  `gh workflow run release.yml --ref vX.Y.Z` previews a commit that is already
+  tagged.
 
 Verify any downloaded release artifact from the public repository:
 
@@ -48,6 +68,8 @@ gh attestation verify azuniverse-<version>-src.tar.gz --repo monk-eee/azuniverse
 ```
 
 GitHub build-provenance attestations are not operating-system code signatures.
+They name the release workflow, the tag and its commit. The files were compiled by
+the preview of that same commit; the release run's summary links to it.
 
 ## Host binary distribution
 
@@ -57,8 +79,8 @@ targets using [packaging/release.py](../packaging/release.py):
 
 | Target triple | Runner | Archive format | Notes |
 | --- | --- | --- | --- |
-| `x86_64-unknown-linux-gnu` | `ubuntu-24.04` | `.tar.gz` | Linux glibc required by `seismograph`'s `libc::backtrace` |
-| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` | `.tar.gz` | Linux glibc required by `seismograph`'s `libc::backtrace` |
+| `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | `.tar.gz` | glibc 2.35 or newer, such as Ubuntu 22.04 or Debian 12; `seismograph`'s `libc::backtrace` needs glibc |
+| `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` | `.tar.gz` | The same as x86-64 |
 | `x86_64-apple-darwin` | `macos-15-intel` | `.tar.gz` | macOS Intel |
 | `aarch64-apple-darwin` | `macos-15` | `.tar.gz` | macOS Apple Silicon |
 | `x86_64-pc-windows-msvc` | `windows-2025` | `.zip` | Windows x64 |

@@ -84,20 +84,24 @@ clock and fault option with `<name> serve <option> --help`. Checks run in
 parallel (up to 16 at once) with a 30-second timeout per check. It reports the
 product and rejected option rather than silently dropping the control.
 Azuifer 0.5.3 accepts `--test-clock` and `--fault-injection` but not a
-timestamp. Azforge 0.1.0 accepts neither. To use the controls with Azuifer,
+timestamp. Azforge 0.1.1 accepts neither. To use the controls with Azuifer,
 start Azforge separately with `AZUNIVERSE_ADMIN_URL` set to the host URL.
 
-Azcipher 0.2.2 needs a TLS choice and Azcrate 0.1.2 needs `--registry`.
+Azcipher 0.2.3 needs a TLS choice and Azcrate 0.1.3 needs `--registry`.
 `up` can't pass those options. It tries to launch both products and suggests
 the missing option if one exits unsuccessfully before registration.
 To register them with a running host on the default port, run each command
-in a separate POSIX shell. Use HTTP only for loopback tests with synthetic
-data. Replace `http://127.0.0.1:5000` with your running local registry.
+in a separate POSIX shell.
+Replace `http://127.0.0.1:5000` with your running local registry.
 
 ```sh
-AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http
-AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --registry http://127.0.0.1:5000
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http --auth off
+AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --allow-insecure-http --registry http://127.0.0.1:5000
 ```
+
+Use these only on loopback with synthetic data: both serve plain HTTP without sign-in.
+SDKs that insist on HTTPS need each product's own HTTPS setup, which the
+Workbench can't open yet.
 
 You can also launch products independently for the [local stack](../../docs/local-stack.md).
 Launching a product doesn't automatically switch its clients to the host issuer

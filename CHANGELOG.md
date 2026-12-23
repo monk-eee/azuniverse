@@ -5,6 +5,36 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.3.5] - 2026-12-23
+
+**Upgrading from 0.3.4:** Stop the host, replace the `azuniverse` binary and
+restart it with the same options.
+
+**Linux on Arm:** the arm64 download starts on Ubuntu 22.04, Debian 12 and other
+systems with glibc 2.35 or newer. In 0.3.4 it needed glibc 2.39, for example
+Ubuntu 24.04. The x86-64 download already worked on those systems.
+
+**Faster replies over plain HTTP on Linux:** a reply sent in several small writes
+no longer waits about 40 ms. In our tests, Azcrate answered two to four times as
+many small requests a second. Products get this when they update to this version,
+without code changes. Listeners with their own accept loop or TLS wrapper must
+set `TCP_NODELAY` themselves (#105).
+
+**Refusals arrive on Windows:** when the admin listener refused a POST because of
+its host name or `Origin`, or because the host's required header was missing, the
+caller could get a dropped connection instead of the 403 that explains it. The
+body is now read first, for up to two seconds and 1 MiB. Products that use
+`serve_admin` get this when they update. Products that check requests themselves
+can call the new `azuniverse_runtime::discard_body` before they refuse (#104).
+
+**Release files:** every download, and the container image, is now the exact file
+we tested before tagging, including on an Apple silicon Mac.
+`gh attestation verify` works as before.
+
+**Azcipher and Azcrate in the Workbench:** the start commands shown in the Workbench
+and the README now work. Before, both products registered but their pages failed
+to load.
+
 ## [0.3.4] - 2026-12-23
 
 **Upgrading from 0.3.3:** Stop the host, replace the `azuniverse` binary and
