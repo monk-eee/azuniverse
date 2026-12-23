@@ -52,7 +52,8 @@ The tag's run fails without publishing if:
   the version
 - the version is already released, or its image exists with a different build.
   Rerunning a tag that stopped between the image and the release still works. If
-  only the `latest` job failed, rerun the failed jobs
+  only the `latest` job failed, rerun the failed jobs. It never moves `latest` back
+  to an older version
 - the preview's files have expired. GitHub keeps them for 90 days. Run a new
   preview of that commit, then rerun the failed job:
   `gh workflow run release.yml --ref vX.Y.Z` previews a commit that is already
