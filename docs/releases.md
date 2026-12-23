@@ -29,8 +29,9 @@ SPDX SBOM, and signed build-provenance conventions.
    `azuniverse.rb` for Homebrew. The image is in `image-candidate`.
 
    GitHub sometimes has no Apple silicon Mac free for hours. That holds up only
-   this preview. If a job is dropped, rerun the failed jobs; the finished ones are
-   kept. If `main` moves on, you can still tag the previewed commit.
+   this preview. If a job is dropped, choose **Re-run failed jobs**; the finished
+   ones are kept. After **Re-run all jobs** it's unclear which files were tested,
+   so a tag refuses them. If `main` moves on, you can still tag the previewed commit.
 3. **Tag that commit:** Push a tag matching the workspace version (such as
    `v0.2.0`). The tag builds nothing. It fetches the bundle and the image from the
    preview, checks them, signs GitHub build provenance for every file and
@@ -48,6 +49,7 @@ The tag's run fails without publishing if:
 
 - the tag doesn't match `Cargo.toml`, or the commit isn't on `main`
 - no preview of that exact commit passed; pull requests and forks don't count
+- all jobs of the preview were rerun after it had uploaded its files
 - a file doesn't match the SHA-256 digest GitHub recorded for it, `SHA256SUMS`, or
   the version
 - the version is already released, or its image exists with a different build.
@@ -69,7 +71,7 @@ gh attestation verify azuniverse-<version>-src.tar.gz --repo monk-eee/azuniverse
 
 GitHub build-provenance attestations are not operating-system code signatures.
 They name the release workflow, the tag and its commit. The files were compiled by
-the preview of that same commit; the release run's summary links to it.
+the preview of that same commit, which the release page links to.
 
 ## Host binary distribution
 

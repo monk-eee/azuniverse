@@ -355,6 +355,8 @@ jobs:
     needs: metadata
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      by: ${{ steps.fetch.outputs.by }}
     permissions:
       actions: read
       contents: read
@@ -373,8 +375,13 @@ jobs:
             echo "::error::$GITHUB_SHA is not on main"
             exit 1
           fi
-      - run: python3 packaging/preview.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" --version "$RELEASE_VERSION" --output dist --image azuniverse.oci.tar | tee -a "$GITHUB_STEP_SUMMARY"
-        shell: bash
+      - id: fetch
+        run: |
+          set -euo pipefail
+          by=$(python3 scripts/preview.py --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+            --version "$RELEASE_VERSION" --output dist --image azuniverse.oci.tar --unlisted azuniverse.rb)
+          echo "$by" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "by=$by" >> "$GITHUB_OUTPUT"
       - name: Check the version inside the binary
         run: |
           tar -xzf "dist/azuniverse-$RELEASE_VERSION-x86_64-unknown-linux-gnu.tar.gz" azuniverse
@@ -469,6 +476,7 @@ jobs:
       - name: Publish tagged GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          TESTED_BY: ${{ needs.tested.outputs.by }}
         shell: bash
         run: |
           set -euo pipefail
@@ -476,7 +484,7 @@ jobs:
           if [[ "$RELEASE_VERSION" == *-* ]]; then
             flags+=(--prerelease)
           fi
-          notes=$(cat release-notes/release-notes.md)
+          notes=$(cat release-notes/release-notes.md; printf '\n%s\n' "$TESTED_BY")
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --notes "$notes" --generate-notes \
             --title "Azuniverse $RELEASE_VERSION" "${flags[@]}" dist/*

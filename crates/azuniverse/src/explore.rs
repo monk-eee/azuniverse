@@ -617,10 +617,7 @@ const LOCAL_DEFAULT_SPECS: &[LocalDefaultSpec] = &[
     LocalDefaultSpec {
         service: "azbus",
         admin_port: 10042,
-        endpoints: &[
-            ("amqp", "amqp://127.0.0.1:10040", 10040),
-            ("servicebus-http", "http://127.0.0.1:10041", 10041),
-        ],
+        endpoints: &[("servicebus-http", "http://127.0.0.1:10041", 10041)],
     },
     LocalDefaultSpec {
         service: "azguard",
@@ -738,9 +735,13 @@ fn probe_local_default(
         return None;
     }
 
-    Some(ServiceAnnouncement {
+    Some(announce(spec))
+}
+
+fn announce(spec: &LocalDefaultSpec) -> ServiceAnnouncement {
+    ServiceAnnouncement {
         name: spec.service.to_owned(),
-        admin_url,
+        admin_url: format!("http://127.0.0.1:{}", spec.admin_port),
         endpoints: spec
             .endpoints
             .iter()
@@ -751,7 +752,7 @@ fn probe_local_default(
             })
             .collect(),
         connection_strings: Vec::new(),
-    })
+    }
 }
 
 fn probe_service(service: ServiceSnapshot, ca_bundle: &std::path::Path) -> Value {
@@ -1007,4 +1008,23 @@ fn matches_trace_filter(entry: &Value, query: &TraceQuery) -> bool {
 
 fn string_field<'a>(obj: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     obj.get(key).and_then(Value::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    use azuniverse_discovery::ServiceRegistry;
+
+    use super::{LOCAL_DEFAULT_SPECS, announce};
+
+    #[test]
+    fn every_product_that_discover_local_looks_for_can_be_registered() {
+        let registry = ServiceRegistry::new();
+        for spec in LOCAL_DEFAULT_SPECS {
+            assert!(
+                registry.register(announce(spec)).is_ok(),
+                "{}",
+                spec.service
+            );
+        }
+    }
 }
