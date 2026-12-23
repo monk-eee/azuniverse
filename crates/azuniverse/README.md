@@ -78,10 +78,18 @@ CPU allocation rather than the single CPU of an async worker.
 `up` can start Azuifer, Azbus, Azguard and [Azforge](../../docs/local-stack.md#optional-local-git-with-azforge).
 Run `azuniverse up --with azforge --in-memory` to try the sample Git repositories.
 To keep your changes, replace `--in-memory` with `--location <directory>`.
-Azforge doesn't support `--test-clock` or `--fault-injection`.
+
+Before opening listeners or creating host data, `up` checks each requested
+clock and fault option with `<name> serve <option> --help`. Checks run in
+parallel (up to 16 at once) with a 30-second timeout per check. It reports the
+product and rejected option rather than silently dropping the control.
+Azuifer 0.5.3 accepts `--test-clock` and `--fault-injection` but not a
+timestamp. Azforge 0.1.0 accepts neither. To use the controls with Azuifer,
+start Azforge separately with `AZUNIVERSE_ADMIN_URL` set to the host URL.
 
 Azcipher 0.2.2 needs a TLS choice and Azcrate 0.1.2 needs `--registry`.
-`up` can't pass those options, so adding either to `--with` stops the stack.
+`up` can't pass those options. It tries to launch both products and suggests
+the missing option if one exits unsuccessfully before registration.
 To register them with a running host on the default port, run each command
 in a separate POSIX shell. Use HTTP only for loopback tests with synthetic
 data. Replace `http://127.0.0.1:5000` with your running local registry.

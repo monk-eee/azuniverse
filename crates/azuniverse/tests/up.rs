@@ -37,7 +37,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    let tests: [Case; 2] = [
+    let tests: [Case; 3] = [
         (
             "up_launches_products_fans_out_the_clock_and_stops_them",
             up_launches_products_fans_out_the_clock_and_stops_them,
@@ -45,6 +45,10 @@ fn main() -> ExitCode {
         (
             "up_fails_for_missing_or_crashing_products",
             up_fails_for_missing_or_crashing_products,
+        ),
+        (
+            "up_reports_incompatible_controls_before_starting",
+            up_reports_incompatible_controls_before_starting,
         ),
     ];
     let mut failed = 0;
@@ -101,6 +105,7 @@ fn up_launches_products_fans_out_the_clock_and_stops_them() -> TestResult {
             "--identity-port",
             "0",
             "--test-clock=2026-01-01T00:00:00Z",
+            "--fault-injection",
             "--shutdown-on-stdin-eof",
         ],
         &[
@@ -134,7 +139,7 @@ fn up_launches_products_fans_out_the_clock_and_stops_them() -> TestResult {
     }
     assert!(
         lines.contains(
-            "args serve --shutdown-on-stdin-eof --in-memory --test-clock=2026-01-01T00:00:00.000Z"
+            "args serve --shutdown-on-stdin-eof --in-memory --test-clock=2026-01-01T00:00:00.000Z --fault-injection"
         ),
         "{lines}"
     );
@@ -147,6 +152,47 @@ fn up_launches_products_fans_out_the_clock_and_stops_them() -> TestResult {
         lines.trim_end().ends_with("stopped"),
         "graceful stop: {lines}"
     );
+    Ok(())
+}
+
+fn up_reports_incompatible_controls_before_starting() -> TestResult {
+    let (_bin, path) = product_path()?;
+    let data = tempfile::tempdir()?;
+    let log = data.path().join("product.log");
+    let location = data.path().join("host");
+    for name in ["azcipher", "azcrate", "limited"] {
+        fs::copy(
+            env::current_exe()?,
+            path.join(format!("{name}{}", env::consts::EXE_SUFFIX)),
+        )?;
+    }
+    let result = Command::new(BIN)
+        .args([
+            "up",
+            "--with",
+            "fake-product,limited,azcipher,azcrate",
+            "--test-clock=2026-01-01T00:00:00Z",
+            "--fault-injection",
+            "--location",
+        ])
+        .arg(&location)
+        .env("PATH", path)
+        .env("FAKE_PRODUCT_LOG", &log)
+        .stdin(Stdio::null())
+        .output()?;
+    assert!(!result.status.success());
+    let error = String::from_utf8(result.stderr)?;
+    for text in [
+        "limited",
+        "--test-clock=2026-01-01T00:00:00.000Z",
+        "--fault-injection",
+    ] {
+        assert!(error.contains(text), "{error}");
+    }
+    assert!(!location.exists());
+    assert!(!log.exists());
+    assert!(!error.contains("azcipher"));
+    assert!(!error.contains("azcrate"));
     Ok(())
 }
 
@@ -183,6 +229,24 @@ fn up_fails_for_missing_or_crashing_products() -> TestResult {
     assert!(!crashed.status.success());
     assert!(String::from_utf8(crashed.stderr)?.contains("exited unexpectedly"));
     assert!(fs::read_to_string(&log)?.contains("exit 3"));
+    for (name, hint) in [("azcipher", "--insecure-http"), ("azcrate", "--registry")] {
+        fs::copy(
+            env::current_exe()?,
+            path.join(format!("{name}{}", env::consts::EXE_SUFFIX)),
+        )?;
+        let failed = Command::new(BIN)
+            .args(up)
+            .arg(name)
+            .env("PATH", &path)
+            .env("FAKE_PRODUCT_LOG", &log)
+            .env("FAKE_PRODUCT_EXIT_CODE", "2")
+            .stdin(Stdio::null())
+            .output()?;
+        assert!(!failed.status.success());
+        let error = String::from_utf8(failed.stderr)?;
+        assert!(error.contains(name) && error.contains(hint), "{error}");
+    }
+    assert_eq!(fs::read_to_string(&log)?.matches("exit 2").count(), 2);
     Ok(())
 }
 
@@ -198,6 +262,12 @@ fn allowed_cpus() -> io::Result<String> {
 }
 
 fn product(log: &str) -> io::Result<ExitCode> {
+    if env::args().any(|arg| arg == "--help") {
+        let limited = env::current_exe()?
+            .file_stem()
+            .is_some_and(|name| name == "limited");
+        return Ok(ExitCode::from(if limited { 2 } else { 0 }));
+    }
     let log = Arc::new(Mutex::new(
         OpenOptions::new().create(true).append(true).open(log)?,
     ));
