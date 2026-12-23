@@ -56,6 +56,23 @@ pub enum Settings {
 }
 
 impl Settings {
+    /// DNS names in the leaf certificate the operator supplied, so a listener can
+    /// answer them. Empty for [`Self::Generate`], whose names the caller chose.
+    ///
+    /// Reads the files with the same rules as [`Self::build`]. Call it off async
+    /// executor threads.
+    ///
+    /// # Errors
+    ///
+    /// Returns the loading or decoding error.
+    pub fn certificate_names(&self) -> Result<Vec<String>, TlsError> {
+        match self {
+            Self::Pem { cert, key } => Identity::load_pem(cert, key)?.dns_names(),
+            Self::Pfx { path, password } => Identity::load_pfx(path, password)?.dns_names(),
+            Self::Generate => Ok(Vec::new()),
+        }
+    }
+
     /// CLI values take precedence field by field. `None` means TLS is disabled.
     pub fn resolve(cli: TlsOptions, file: TlsOptions) -> Result<Option<Self>, TlsError> {
         let cert = cli.cert.or(file.cert);

@@ -174,7 +174,13 @@ fn names_come_from_the_flag_and_the_environment() -> TestResult {
         );
     }
     assert_eq!(args.resolve(Some("https://azguard")), Err(InvalidHost));
-    for bad in ["", "*", "*.local", "a:1", "a/b", "-a", "a-", "a..b", "a b"] {
+    assert_eq!(
+        "0:0:0:0:0:0:0:1".parse::<AllowedHost>(),
+        "::1".parse::<AllowedHost>()
+    );
+    for bad in [
+        "[::1]", "", "*", "*.local", "a:1", "a/b", "-a", "a-", "a..b", "a b",
+    ] {
         assert_eq!(bad.parse::<AllowedHost>(), Err(InvalidHost), "{bad}");
     }
     Ok(())

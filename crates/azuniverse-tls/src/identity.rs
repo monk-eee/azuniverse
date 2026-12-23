@@ -8,6 +8,7 @@ use rustls::{
     crypto::{CryptoProvider, ring},
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, pem::PemObject as _},
 };
+use x509_parser::{extensions::GeneralName, prelude::parse_x509_certificate};
 use zeroize::Zeroizing;
 
 use crate::{FileLoadPolicy, TlsError, files};
@@ -45,6 +46,29 @@ impl Drop for Identity {
 }
 
 impl Identity {
+    /// DNS names the leaf certificate is valid for, such as `login.example.com`
+    /// or `*.example.com`. IP addresses and the subject are not included.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TlsError::InvalidCertificate`] if the leaf can't be decoded.
+    pub fn dns_names(&self) -> Result<Vec<String>, TlsError> {
+        let leaf = self.chain.first().ok_or(TlsError::InvalidCertificate)?;
+        let (_, leaf) =
+            parse_x509_certificate(leaf.as_ref()).map_err(|_| TlsError::InvalidCertificate)?;
+        let names = leaf
+            .subject_alternative_name()
+            .map_err(|_| TlsError::InvalidCertificate)?;
+        Ok(names
+            .iter()
+            .flat_map(|extension| &extension.value.general_names)
+            .filter_map(|name| match name {
+                GeneralName::DNSName(name) => Some((*name).to_owned()),
+                _ => None,
+            })
+            .collect())
+    }
+
     pub fn load_pem(cert: &Path, key: &Path) -> Result<Self, TlsError> {
         Self::load_pem_with_policy(cert, key, SelectionPolicy::StrictSingle)
     }

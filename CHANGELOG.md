@@ -47,8 +47,9 @@ Flatten `AdminAccessArgs` into `serve` and pass the result to
 router that `Admin::into_router` returns are not checked. If you call
 `into_router` yourself, use `AdminAccess::for_listener`. Servers that don't use
 `axum` call `AdminAccess::check`. `DataHosts` offers the same private names,
-plus names you add, for data listeners. Nothing applies it until a product
-calls it.
+plus names you add, for data listeners. `PageOrigin` says which web page sent a
+request, and `azuniverse_tls::Settings::certificate_names` returns the names in
+a supplied certificate. Nothing applies these until a product calls them.
 
 - Package the host and explorer as a non-root Linux image for amd64 and
   arm64. The optional `--workbench-listen` socket keeps registration and

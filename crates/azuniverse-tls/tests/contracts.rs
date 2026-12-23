@@ -149,7 +149,7 @@ fn restarts_keep_root_identity_and_issue_verifiable_leaves() {
 fn pem_and_pkcs12_round_trip_through_server_loader() {
     let (_temp, path) = directory();
     let ca = LocalCa::load_or_create(&path, now()).unwrap();
-    let leaf = ca.issue_server(&[], now()).unwrap();
+    let leaf = ca.issue_server(&["*.example.com"], now()).unwrap();
     let cert = path.join("server.pem");
     let key = path.join("server.key");
     let pfx = path.join("server.pfx");
@@ -168,6 +168,12 @@ fn pem_and_pkcs12_round_trip_through_server_loader() {
         },
         Settings::Generate,
     ] {
+        let mut names = settings.certificate_names().unwrap();
+        names.sort();
+        match settings {
+            Settings::Generate => assert!(names.is_empty()),
+            _ => assert_eq!(names, ["*.example.com", "localhost"]),
+        }
         let tls = settings.build(&path, &[], now()).unwrap();
         handshake(
             tls.config,
