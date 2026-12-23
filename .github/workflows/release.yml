@@ -399,6 +399,8 @@ jobs:
     needs: [metadata, tested]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
     permissions:
       contents: write
       packages: write
@@ -433,7 +435,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y skopeo
           # A failed lookup stops here too. A later preview of this commit is a different build.
-          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name')
           if grep -Fxq "$GITHUB_REF_NAME" <<< "$releases"; then
             echo "::error::$GITHUB_REF_NAME is already released. Publish a new version instead"
             exit 1
@@ -476,8 +478,26 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --notes "$notes" --generate-notes \
             --title "Azuniverse $RELEASE_VERSION" "${flags[@]}" dist/*
+
+  # Its own job, so a failure here can be rerun. The publish job can't: the version is released.
+  latest:
+    needs: [metadata, publish]
+    if: ${{ !contains(needs.metadata.outputs.version, '-') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    env:
+      DIGEST: ${{ needs.publish.outputs.digest }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Promote the same digest only after a stable GitHub Release
-        if: "!contains(env.RELEASE_VERSION, '-')"
         run: |
-          skopeo copy --all --preserve-digests \
-            "docker://$IMAGE@$(cat digest.txt)" "docker://$IMAGE:latest"
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y skopeo
+          skopeo copy --all --preserve-digests "docker://$IMAGE@$DIGEST" "docker://$IMAGE:latest"

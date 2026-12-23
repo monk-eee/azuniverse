@@ -51,7 +51,8 @@ The tag's run fails without publishing if:
 - a file doesn't match the SHA-256 digest GitHub recorded for it, `SHA256SUMS`, or
   the version
 - the version is already released, or its image exists with a different build.
-  Rerunning a tag that stopped between the image and the release still works
+  Rerunning a tag that stopped between the image and the release still works. If
+  only the `latest` job failed, rerun the failed jobs
 - the preview's files have expired. GitHub keeps them for 90 days. Run a new
   preview of that commit, then rerun the failed job:
   `gh workflow run release.yml --ref vX.Y.Z` previews a commit that is already
