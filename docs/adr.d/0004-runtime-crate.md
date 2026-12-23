@@ -54,7 +54,10 @@ Add `crates/azuniverse-runtime`, depending on the exact `=0.1.0` release of
   `shutdown_on_signal`, which handles Ctrl+C, SIGTERM on Unix and optional
   stdin EOF.
 - `init_logging`, which installs a JSON or text subscriber through `try_init`
-  and returns errors instead of panicking.
+  and returns errors instead of panicking. Since 0.3.6 it writes through
+  `LogWriter`, so a pipe that nobody reads can't stop a server
+  ([#103](https://github.com/monk-eee/azuniverse/issues/103)). `LogWriter` is
+  public and doesn't need `tracing`, because Azforge and Azcipher don't use it.
 - `admin_get` and `format_uptime`, Azuifer's blocking HTTP/1.0 status client.
   Its response body is now capped at 1 MiB.
 
@@ -71,6 +74,11 @@ product is changed by this record.
   their environment prefix with `mut_arg`.
 - `tokio-util` `CancellationToken`: it works, but adds a dependency for a
   one-bit latch that `tokio::sync::watch` already provides.
+- Logging straight to standard error: simple, but every thread that logs then
+  waits for whoever reads the pipe. A non-blocking pipe isn't portable without
+  `unsafe`. `tracing-appender` has a thread of its own too, but its limit counts
+  lines rather than bytes, it treats errors like any other line, and it doesn't
+  write how many it dropped to the log.
 - An HTTP client such as `reqwest` for `status` and tests: a larger
   dependency surface. The extracted std-only client is reused by the
   integration tests.
@@ -116,6 +124,9 @@ already used by Azuifer and pass [deny.toml](../../deny.toml).
 - A logging test shows a JSON line appended to a file, DEBUG filtered at the
   default level, an unopenable file returned as an error, and a second
   initialization returned as an error.
+- A server that logs to a pipe nobody reads answers every request, stops when
+  asked, and exits with the right code after a failed start or a panic. A late
+  reader gets the errors and the number of dropped lines.
 - No public type names a Storage, Key Vault or other service concept.
 - Evidenced downstream at `=0.2.0`: `monk-eee/azuifer` (ADR-0083 Track I, PR
   `#269`) and `monk-eee/azcipher` (`default-features = false`, PR `#32`) both

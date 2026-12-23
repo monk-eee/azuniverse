@@ -23,6 +23,18 @@ up to 5 seconds for queued writes. The directory stays locked until those writes
 saved. Products get this when they update, without code changes. `close()` is still the
 better choice: it doesn't block the thread, and it reports a failed writer (#109).
 
+**A log that nobody reads no longer stops a server:** if a script started
+`azuniverse`, or a product that uses `init_logging`, with a pipe for standard error
+and never read it, the server stopped answering once the pipe was full. Lines
+that nobody takes are now dropped, errors last, and the log says how many.
+Products get this when they update to this version, without code changes. Lines
+are written up to 20 ms later, so a killed process can lose the last 20 ms;
+errors are written at once.
+
+Products that end with `std::process::exit` should call the new
+`azuniverse_runtime::drain_log` first, and use `print_error` instead of `eprintln!` to
+say why they stop. `LogWriter` does the same without `tracing` (#103).
+
 ## [0.3.5] - 2026-12-23
 
 **Upgrading from 0.3.4:** Stop the host, replace the `azuniverse` binary and
