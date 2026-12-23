@@ -5,7 +5,8 @@
 //!   test-clock and fault-injection features on loopback.
 //! - [`AdminAccess`]: which `Host` and `Origin` an admin listener answers,
 //!   with the shared `--allow-admin-host` flag in [`AdminAccessArgs`].
-//! - [`DataHosts`]: which `Host` names a data listener answers. Products opt in.
+//! - [`DataHosts`] and [`PageOrigin`]: which `Host` names a data listener
+//!   answers, and which web page a request came from. Products opt in.
 //! - [`Shutdown`] and [`shutdown_on_signal`]: graceful, testable shutdown.
 //! - [`init_logging`]: JSON or text `tracing` output to stderr or a file.
 //! - [`admin_get`]: the blocking client a `status` command uses.
@@ -41,6 +42,7 @@ mod data_hosts;
 pub mod exec;
 pub mod health;
 mod logging;
+mod page_origin;
 #[cfg(feature = "axum")]
 mod serve_arty;
 mod shutdown;
@@ -60,6 +62,7 @@ pub use health::{
     ComponentReport, HealthProbe, HealthRegistry, HealthReport, HealthStatus, Readiness,
 };
 pub use logging::{LogFormat, LogSettings, LoggingError, init_logging};
+pub use page_origin::{InvalidOrigin, PageOrigin, WebOrigin};
 #[cfg(feature = "axum")]
 pub use serve_arty::{ConnectionDrain, Peer, serve_arty};
 pub use shutdown::{Shutdown, shutdown_on_signal};

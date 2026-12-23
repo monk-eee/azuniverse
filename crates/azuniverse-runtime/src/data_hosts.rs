@@ -11,7 +11,7 @@ use hyper::Uri;
 use hyper::header::HeaderMap;
 
 use crate::AllowedHost;
-use crate::admin_access::{is_private, target};
+use crate::admin_access::{is_private, normal_host, target};
 
 /// Decides whether a data request is addressed to a name that only this
 /// machine, its networks or the operator can point here.
@@ -67,16 +67,23 @@ impl DataHosts {
         }
     }
 
-    fn knows(&self, name: &str) -> bool {
-        is_private(name)
-            || self.exact.iter().any(|h| h.0.eq_ignore_ascii_case(name))
-            || name.split_once('.').is_some_and(|(label, parent)| {
-                label.parse::<AllowedHost>().is_ok()
-                    && self
-                        .parents
+    /// Whether `host` is one of the names added to this rule. Unlike
+    /// [`Self::check`], private names don't count unless they were added, so this
+    /// suits deciding which other web pages to trust. IPv6 addresses may have
+    /// brackets.
+    pub fn is_added(&self, host: &str) -> bool {
+        normal_host(host).is_some_and(|name| {
+            self.exact.iter().any(|h| h.0.eq_ignore_ascii_case(&name))
+                || name.split_once('.').is_some_and(|(_, parent)| {
+                    self.parents
                         .iter()
                         .any(|h| h.0.eq_ignore_ascii_case(parent))
-            })
+                })
+        })
+    }
+
+    fn knows(&self, name: &str) -> bool {
+        is_private(name) || self.is_added(name)
     }
 }
 
@@ -182,6 +189,37 @@ mod tests {
             "account.blob.core.windows.net.example",
         ] {
             assert!(!answers(&hosts, "/", &[host])?, "{host}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn added_names_exclude_private_ones_nobody_added() -> TestResult {
+        let hosts = DataHosts::new()
+            .allow_hosts(["localhost".parse()?, "::1".parse()?, "10.0.0.7".parse()?])
+            .allow_certificate_names(["*.example.com"]);
+        for host in [
+            "LOCALHOST",
+            "::1",
+            "[::1]",
+            "[0:0:0:0:0:0:0:1]",
+            "10.0.0.7",
+            "web.example.com",
+        ] {
+            assert!(hosts.is_added(host), "{host}");
+        }
+        for host in [
+            "",
+            "azcrate",
+            "127.0.0.1",
+            "[::2]",
+            "[localhost]",
+            "web.internal",
+            "example.com",
+            "a.b.example.com",
+            "localhost:8080",
+        ] {
+            assert!(!hosts.is_added(host), "{host}");
         }
         Ok(())
     }

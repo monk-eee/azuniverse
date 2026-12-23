@@ -38,6 +38,11 @@ Data listeners need more names. `DataHosts::check` accepts IP addresses,
 single-label and private names, plus the names a product adds, and leaves the
 error format to the product. Nothing applies it for you.
 
+`PageOrigin::of` says whether a request has no `Origin`, comes from a page at
+the same address, or comes from another one, so a product can apply its own
+rule. To match another page against names the operator added, use
+`DataHosts::is_added`, not `check`, which also accepts every private name.
+
 ## CPU affinity on Linux
 
 An `arty` async worker can be pinned to one CPU. `exec::spawn_balanced`
