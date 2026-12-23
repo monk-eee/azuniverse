@@ -3,7 +3,7 @@ name: Nightly docs test
 # Follows the documented instructions with the released products they name.
 on:
   schedule:
-    - cron: '41 4 * * *'
+    - cron: '5 11 * * *'
   workflow_dispatch:
 
 permissions:

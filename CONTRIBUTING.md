@@ -42,7 +42,7 @@ python -m unittest discover -s scripts -p "test_*.py"
 ```
 
 No packages are needed for these checks. They run on Linux and Windows for
-pull requests, and on macOS too after merging, in [CI](.github/workflows/ci.yml). The docs audit checks local links, heading
+pull requests, and on [macOS at night](#mac-checks), in [CI](.github/workflows/ci.yml). The docs audit checks local links, heading
 anchors, case-sensitive paths and ADR index/status consistency, not external
 URL availability or the truth of every architectural claim.
 
@@ -68,7 +68,7 @@ cargo deny --all-features --locked check
 ```
 
 [CI](.github/workflows/ci.yml) runs formatting, Clippy, and tests on Linux
-and Windows, and on [macOS after merging](#mac-checks), plus `cargo-deny` and LLVM coverage (`coverage.lcov`) on
+and Windows, and on [macOS at night](#mac-checks), plus `cargo-deny` and LLVM coverage (`coverage.lcov`) on
 Linux through the [reusable Rust workflow](.github/workflows/rust.yml). Run
 `cargo llvm-cov --workspace --all-features --locked` locally to inspect
 coverage. A newer push to a PR cancels that PR's older checks only. [Nightly quality](.github/workflows/quality.yml) runs scoped
@@ -79,10 +79,15 @@ Rust installation.
 
 ## Mac checks
 
-Macs are scarce, so pull requests skip the Mac checks. They run on `main` after
-every merge, and a release needs them to pass on its exact commit. If they fail,
-hang or never get a Mac on `main`, an issue opens automatically. Cancelling a run
-by hand doesn't open one. Run them before merging if you change:
+Macs are scarce, so neither pull requests nor merges run the Mac checks. A change
+that breaks macOS shows up the next night or in a release preview:
+
+- **Every night** they run on `main`, but only if its newest commit hasn't passed them
+  yet. If they fail, hang or never get a Mac, an issue opens automatically.
+  Cancelling a run by hand doesn't open one.
+- **A release preview** runs the Rust checks on the exact commit to release.
+
+Run them before merging if you change:
 
 - how files or folders are read, written, renamed, locked or deleted
 - paths, links or temporary folders
