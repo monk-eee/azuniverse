@@ -148,18 +148,20 @@ jobs:
             azuniverse-faults
             azuniverse-http
             azuniverse-seed
-            azuniverse-store
             azuniverse-testkit
-            azuniverse-tls
             azuniverse-trace
             azuniverse-ui
           )
           stage2=(
             azuniverse-runtime
+          )
+          stage3=(
+            azuniverse-store
+            azuniverse-tls
             azuniverse-identity
             azuniverse-events
           )
-          stage3=(
+          stage4=(
             azuniverse
           )
 
@@ -291,6 +293,7 @@ jobs:
           run_stage "Stage 1" "${stage1[@]}"
           run_stage "Stage 2" "${stage2[@]}"
           run_stage "Stage 3" "${stage3[@]}"
+          run_stage "Stage 4" "${stage4[@]}"
 
           if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
             {

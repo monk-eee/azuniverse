@@ -8,8 +8,8 @@ a patch release never does.
 **For product owners: the admin listener can survive a panic too.**
 `serve_admin_guarded` is `serve_admin` with a `PanicGuard`. Pass a clone of the
 guard your other listener uses, and both share one count.
-Call `azuniverse_store::set_caller_scope(azuniverse_runtime::carry_request)` once, so
-that a panic in store work is reported with its request ID and counted as well.
+A panic in the work of `azuniverse-store` is now reported with its request and counted
+as well. The store depends on `azuniverse-runtime` for that.
 
 **A failing `/metrics` says so.** If the code that writes the metrics panicked, the
 answer was an empty page with status 200. Now it's a 500.

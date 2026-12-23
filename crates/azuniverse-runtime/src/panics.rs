@@ -179,12 +179,8 @@ pub type CarriedRequest = Box<dyn FnOnce(&mut dyn FnMut()) + Send>;
 /// Takes the current guarded request along to a thread that the runtime didn't start.
 /// What it returns runs work there, and a panic in it is reported and counted like one in
 /// the request itself. It doesn't catch the panic: whoever runs the thread does.
-///
-/// `azuniverse-store` works on threads of its own. Tell it once, at the start:
-///
-/// ```ignore
-/// azuniverse_store::set_caller_scope(azuniverse_runtime::carry_request);
-/// ```
+/// `azuniverse-store` does this for its reads and writes. Outside a [`PanicGuard`] it only
+/// runs the work.
 pub fn carry_request() -> CarriedRequest {
     let request = current();
     Box::new(move |work| within(request, work))

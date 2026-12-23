@@ -58,5 +58,5 @@ pub use open::{
     inspect_with_options, lock_directory,
 };
 pub use schema::{Migration, Schema, user_version};
-pub use store::{CallerScope, Location, PostCommit, Store, StoreOptions, set_caller_scope};
+pub use store::{Location, PostCommit, Store, StoreOptions};
 pub use {anyspawn, rusqlite};

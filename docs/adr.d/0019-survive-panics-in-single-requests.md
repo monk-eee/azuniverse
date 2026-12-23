@@ -55,14 +55,14 @@ together at run time can contain a request's data, so it is left out. The
 guard counts panics for a metric. As a health probe it turns degraded after the
 first one, so `/status` shows it while `/readyz` stays ready.
 
-`azuniverse-store` reads through a spawner and writes on a thread of its own, and
+`azuniverse-store` reads through a spawner, writes on a thread of its own, and
 catches panics there. The request gets an error and the product goes on, as before
-this record. By itself, such a panic goes to the ordinary panic hook: with its full
-message, without a request ID, not counted, and not in a log file. A product that
-opts in therefore calls `azuniverse_store::set_caller_scope(carry_request)` once,
-and the store reports it like any other panic of that request. The setting is for
-the whole process, like the panic hook. A field in `StoreOptions` would have broken
-code that lists every field.
+this record. The store takes the guarded request along with `carry_request`, so such
+a panic is reported and counted like any other in that request. This makes the store
+depend on `azuniverse-runtime`. A setting for each product, or a field in
+`StoreOptions`, was rejected: products would forget the first, and the second breaks
+code that lists every field. Without a guard, the ordinary panic hook gets these
+panics.
 
 **Still fatal:** an accept loop, a background job, a task that a request spawns
 without a guard of its own, a second panic while the first one unwinds, a panic
