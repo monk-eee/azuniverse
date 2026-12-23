@@ -11,6 +11,7 @@
 //! connections cleanly on [`Shutdown`].
 
 use std::any::Any;
+use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::pin;
 use std::sync::{Arc, Weak};
@@ -23,12 +24,13 @@ use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::service::TowerToHyperService;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tower::ServiceExt as _;
 
-use crate::Shutdown;
 use crate::exec::{ArtyExecutor, spawn_balanced};
+use crate::{PanicGuard, Shutdown};
 
 /// The remote peer IP address inserted as [`ConnectInfo<Peer>`] on every
 /// request served by [`serve_arty`] and [`crate::serve_admin`].
@@ -63,7 +65,36 @@ fn send_small_writes_at_once<T: 'static>(io: &T) {
 /// Sets `TCP_NODELAY` on the connections of a plain
 /// [`TcpListener`](tokio::net::TcpListener). A listener that wraps the stream,
 /// for example for TLS, sets it before the handshake.
-pub async fn serve_arty<L>(mut listener: L, router: Router, shutdown: Shutdown)
+///
+/// A panic in a request stops the process. See [`serve_arty_guarded`].
+pub async fn serve_arty<L>(listener: L, router: Router, shutdown: Shutdown)
+where
+    L: Listener<Addr = SocketAddr>,
+{
+    serve(listener, router, shutdown, None).await;
+}
+
+/// Like [`serve_arty`], but a panic in a request ends only that request.
+///
+/// It answers 500 with a short text if no answer has started, and otherwise cuts
+/// the answer off. To answer in the product's own format, let the router call
+/// [`PanicGuard::run`] and turn [`Panicked`](crate::Panicked) into a response.
+/// Call [`set_request_id`](crate::set_request_id) once the ID is known.
+///
+/// Only use this if later requests don't depend on what a panicking one leaves
+/// behind: a poisoned lock, a half-done change, or clean-up after an `await`.
+pub async fn serve_arty_guarded<L>(
+    listener: L,
+    router: Router,
+    shutdown: Shutdown,
+    guard: PanicGuard,
+) where
+    L: Listener<Addr = SocketAddr>,
+{
+    serve(listener, router, shutdown, Some(guard)).await;
+}
+
+async fn serve<L>(mut listener: L, router: Router, shutdown: Shutdown, guard: Option<PanicGuard>)
 where
     L: Listener<Addr = SocketAddr>,
 {
@@ -77,43 +108,70 @@ where
         let peer = Peer(remote.ip());
         let streams = Arc::new(());
         let drain = ConnectionDrain(Arc::downgrade(&streams));
-        let service = TowerToHyperService::new(router.clone().map_request(
-            move |request: hyper::Request<Incoming>| {
+        let router = router
+            .clone()
+            .map_request(move |request: hyper::Request<Incoming>| {
                 let mut request = request.map(Body::new);
                 request.extensions_mut().insert(ConnectInfo(peer));
                 request.extensions_mut().insert(ConnectInfo(remote));
                 request.extensions_mut().insert(drain.clone());
                 request
-            },
-        ));
+            });
         let (shutdown, open) = (shutdown.clone(), open.clone());
+        let Some(guard) = guard.clone() else {
+            let service = TowerToHyperService::new(router);
+            drop(spawn_balanced(async move {
+                connection(io, service, streams, shutdown).await;
+                drop(open);
+            }));
+            continue;
+        };
+        let requests = guard.clone();
+        let service = TowerToHyperService::new(tower::service_fn(move |request| {
+            let (router, guard) = (router.clone(), requests.clone());
+            async move { guard.respond(router.oneshot(request)).await }
+        }));
         drop(spawn_balanced(async move {
-            let mut builder = Builder::new(ArtyExecutor);
-            builder.http2().enable_connect_protocol();
-            let mut connection =
-                pin!(builder.serve_connection_with_upgrades(TokioIo::new(io), service));
-            let mut stopping = pin!(shutdown.wait());
-            let mut draining = false;
-            loop {
-                tokio::select! {
-                    _ = connection.as_mut() => break,
-                    () = &mut stopping, if !draining => {
-                        // A backpressured socket may never poll its response
-                        // body again. Cancel at the connection, not just the body.
-                        if Arc::strong_count(&streams) > 1 {
-                            break;
-                        }
-                        draining = true;
-                        connection.as_mut().graceful_shutdown();
-                    }
-                }
-            }
+            // Already reported, and the connection is closed by now.
+            let _ = guard.run(connection(io, service, streams, shutdown)).await;
             drop(open);
         }));
     }
     drop(open);
     drop(listener);
     closed.closed().await;
+}
+
+async fn connection<IO, S>(io: IO, service: S, streams: Arc<()>, shutdown: Shutdown)
+where
+    IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    S: hyper::service::Service<
+            hyper::Request<Incoming>,
+            Response = axum::response::Response,
+            Error = Infallible,
+            Future: Send + 'static,
+        > + Send
+        + 'static,
+{
+    let mut builder = Builder::new(ArtyExecutor);
+    builder.http2().enable_connect_protocol();
+    let mut connection = pin!(builder.serve_connection_with_upgrades(TokioIo::new(io), service));
+    let mut stopping = pin!(shutdown.wait());
+    let mut draining = false;
+    loop {
+        tokio::select! {
+            _ = connection.as_mut() => break,
+            () = &mut stopping, if !draining => {
+                // A backpressured socket may never poll its response
+                // body again. Cancel at the connection, not just the body.
+                if Arc::strong_count(&streams) > 1 {
+                    break;
+                }
+                draining = true;
+                connection.as_mut().graceful_shutdown();
+            }
+        }
+    }
 }
 
 #[cfg(test)]

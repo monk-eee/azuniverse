@@ -171,10 +171,11 @@ where
         return Spawner::new_tokio(None).spawn_blocking(work);
     };
     let reactor = tokio::runtime::Handle::try_current().ok();
+    let request = crate::panics::current();
     Spawner::new_arty(ambient.scheduler.clone()).spawn_blocking(move || {
         let _reactor = reactor.as_ref().map(tokio::runtime::Handle::enter);
         let _ambient = enter(ambient);
-        work()
+        crate::panics::within(request, work)
     })
 }
 

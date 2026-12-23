@@ -5,6 +5,11 @@ a patch release never does.
 
 ## Unreleased
 
+**For product owners: surviving a panic in one request.** A panic in any task
+still stops the process. `serve_arty_guarded` and `PanicGuard` let a product fail
+only the request or connection that panicked, once its locks and clean-up are
+safe. See [ADR-0019](docs/adr.d/0019-survive-panics-in-single-requests.md).
+
 ## [0.3.6] - 2026-12-24
 
 **Upgrading from 0.3.5:** Stop the host, replace the `azuniverse` binary and

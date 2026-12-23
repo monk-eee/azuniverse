@@ -89,6 +89,27 @@ log.for_errors().write_all(b"could not save\n")?;
 log.drain(); // before the process ends
 ```
 
+## Panics in a single request
+
+A panic in any task stops the process. That is right for an accept loop or a
+background job, but it also means that one faulty request ends everyone's work.
+To survive those, wrap single requests and connections:
+
+```rust,ignore
+// After init_logging.
+let guard = PanicGuard::new(|panic| tracing::error!("{panic}"));
+health.register(Arc::new(guard.clone())); // degraded after the first panic
+serve_arty_guarded(listener, router, shutdown, guard).await;
+```
+
+Call `set_request_id` once a request has its ID, so the log line can be matched
+with what the client saw. With a connection loop of your own, call
+`guard.run(connection)`. Tasks that a request spawns need their own `run`.
+
+Only opt in once later requests don't depend on what a panicking one leaves
+behind: no poisoned lock, no half-done change, and no clean-up after an `await`.
+[ADR-0019](../../docs/adr.d/0019-survive-panics-in-single-requests.md) has the list.
+
 ## CPU affinity on Linux
 
 An `arty` async worker can be pinned to one CPU. `exec::spawn_balanced`

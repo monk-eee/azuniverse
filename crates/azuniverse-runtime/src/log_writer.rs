@@ -424,6 +424,9 @@ impl LogWriter {
     pub fn catch_panics(&self) {
         let log = self.for_errors();
         std::panic::set_hook(Box::new(move |panic| {
+            if crate::panics::report_guarded(panic) {
+                return;
+            }
             let thread = std::thread::current();
             let name = thread.name().unwrap_or("<unnamed>");
             let trace = Backtrace::capture();
