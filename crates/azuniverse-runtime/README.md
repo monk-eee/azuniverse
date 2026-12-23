@@ -107,7 +107,8 @@ with what the client saw. With a connection loop of your own, call
 `guard.run(connection)`. Tasks that a request spawns need their own `run`.
 
 Only opt in once later requests don't depend on what a panicking one leaves
-behind: no poisoned lock, no half-done change, and no clean-up after an `await`.
+behind: no poisoned lock, no half-done change, no clean-up after an `await` or
+that undoes a finished commit, and no child process that goes on.
 [ADR-0019](../../docs/adr.d/0019-survive-panics-in-single-requests.md) has the list.
 
 ## CPU affinity on Linux

@@ -6,7 +6,7 @@ use std::io::Read as _;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use azuniverse_runtime::{LogSettings, init_logging};
+use azuniverse_runtime::{LogSettings, PanicGuard, init_logging};
 
 const CHILD: &str = "FATAL_PANIC";
 
@@ -28,7 +28,8 @@ fn child(kind: &str) -> Result<(), Box<dyn Error>> {
     for number in 0..6000 {
         tracing::info!(number, padding = "x".repeat(300), "before");
     }
-    let end: fn() = match kind {
+    let guarded = kind.strip_prefix("guarded ");
+    let end: fn() = match guarded.unwrap_or(kind) {
         "main" => || panic!("the last words"),
         "cleanup" => || {
             let _again = PanicsAgain;
@@ -39,8 +40,14 @@ fn child(kind: &str) -> Result<(), Box<dyn Error>> {
     if kind == "main" {
         end();
     }
+    let guard = guarded.map(|_| PanicGuard::new(|panic| tracing::error!("{panic}")));
+    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+    let work = move || match guard {
+        Some(guard) => drop(runtime.block_on(guard.run(async { end() }))),
+        None => end(),
+    };
     let thread = std::thread::Builder::new().name("worker".into());
-    let _ = thread.spawn(end)?.join();
+    let _ = thread.spawn(work)?.join();
     Err("the panic did not end the process".into())
 }
 
@@ -48,10 +55,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Ok(kind) = std::env::var(CHILD) {
         return child(&kind);
     }
-    for (kind, thread, last) in [
-        ("main", "main", "the last words"),
-        ("cleanup", "worker", "another during cleanup"),
-        ("foreign", "worker", "the last words"),
+    for (kind, first, last) in [
+        ("main", "thread 'main' panicked at ", "the last words"),
+        (
+            "cleanup",
+            "thread 'worker' panicked at ",
+            "another during cleanup",
+        ),
+        ("foreign", "thread 'worker' panicked at ", "the last words"),
+        // A guard can't catch these, so they must not count on it either.
+        (
+            "guarded cleanup",
+            "a request panicked at ",
+            "another during cleanup",
+        ),
+        ("guarded foreign", "a request panicked at ", "cannot unwind"),
     ] {
         let mut unread = start(kind)?;
         let started = Instant::now();
@@ -73,7 +91,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         assert!(!status.success(), "{kind}");
         assert!(!text.contains("did not end the process"), "{kind}");
         let (_, end) = text
-            .split_once(&format!("thread '{thread}' panicked at "))
+            .split_once(first)
             .ok_or_else(|| format!("{kind}: the panic is missing"))?;
         assert!(end.contains("the last words"), "{kind}: {end}");
         assert!(end.contains(last), "{kind}: {end}");
