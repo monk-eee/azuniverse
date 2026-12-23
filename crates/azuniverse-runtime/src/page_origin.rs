@@ -11,8 +11,8 @@ use crate::admin_access::{normal_host, requested, split_host_port};
 /// Where the page that sent a request lives, from its `Origin` header.
 ///
 /// Products decide what to accept. A listener without browser users typically
-/// accepts [`Self::Absent`] and [`Self::Same`], and an [`Self::Other`] the
-/// operator named.
+/// accepts [`Self::Absent`] and [`Self::Same`], and an [`Self::Other`] that
+/// equals a [`WebOrigin`] the user listed as trusted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageOrigin {
     /// No `Origin`: a command line, an SDK or a simple page load.

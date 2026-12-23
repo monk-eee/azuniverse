@@ -67,10 +67,16 @@ impl DataHosts {
         }
     }
 
-    /// Whether `host` is one of the names added to this rule. Unlike
-    /// [`Self::check`], private names don't count unless they were added, so this
-    /// suits deciding which other web pages to trust. IPv6 addresses may have
-    /// brackets.
+    /// Whether `host` was added to this rule, by the operator or by the product.
+    /// Unlike [`Self::check`], private names don't count unless they were added.
+    /// IPv6 addresses may have brackets.
+    ///
+    /// Don't use a listener's own rule to decide which other web pages to
+    /// trust. It can hold Azure suffixes such as `*.blob.core.windows.net`,
+    /// where anyone can publish a page, and certificate names, which often
+    /// include `localhost`. Compare exact [`crate::WebOrigin`] values instead. If
+    /// you must match by name, build a separate `DataHosts` that holds only the
+    /// names the user trusts as web pages.
     pub fn is_added(&self, host: &str) -> bool {
         normal_host(host).is_some_and(|name| {
             self.exact.iter().any(|h| h.0.eq_ignore_ascii_case(&name))
