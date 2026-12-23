@@ -15,6 +15,29 @@ You can run the stack in **two modes**:
 Jump straight to the [end-to-end order example](../examples/local-stack/README.md)
 for copy-paste commands and a runnable script covering both modes.
 
+## Connecting to the host admin API
+
+Use `http://127.0.0.1:10010` or the URL printed by `azuniverse serve` or
+`azuniverse up`. The host checks the `Host` header on every admin and
+explorer route, even with `--no-ui`. Use a loopback address or `localhost`
+and the actual admin port. Browsers must send the same HTTP origin when
+they send an `Origin` header. `curl` and product registrations don't need
+an Origin. The explorer cannot forward requests to the host's own listeners.
+
+For a trusted product container that already has a route to the host,
+start the host with `--allow-admin-host host.docker.internal` and set
+`AZUNIVERSE_ADMIN_URL=http://host.docker.internal:10010` in that container.
+For Podman, use `host.containers.internal` instead. Repeat the flag for
+each exact name, without a scheme, port or wildcard. It doesn't change the
+bind address or set up networking. `--ui-allow-remote` doesn't disable the
+admin checks.
+
+Only opt in to names you control. An allowed name is trusted for the
+whole admin API, including environment export and writes. These checks
+aren't authentication. Keep the listener on loopback and don't expose it
+to a LAN or to untrusted containers. If a reverse proxy is required, keep
+the port unchanged and preserve the original Host and Origin.
+
 ## Get the binaries
 
 Put `azuifer`, `azcipher`, and `azbus` on `PATH` (plus `azguard` if you want
@@ -104,10 +127,66 @@ them in **one command**, use the [end-to-end order example](../examples/local-st
 - `python3 examples/local-stack/up.py --mode azguard --run-example` adds **Azguard** so Azcipher,
   Azuifer, and Azbus all auto-refresh Azguard's live JWKS URL and enforce RS256 Entra ID tokens and RBAC roles.
 - Append `--with-ui` to either command to also start `azuniverse serve --in-memory --no-identity` and register the running emulators into the [Workbench UI](http://127.0.0.1:10010/ui).
-- Append `--with-azforge` with a local Azforge development build on `PATH` to start disposable Git fixtures (Git `10070`, admin `10071`). Combine with `--with-ui` to use the [Git Explorer](../crates/azuniverse-ui/README.md#azforge-implementation-requirement). This does not change the order flow or configure an upstream provider.
+- Add `--with-azforge --with-ui` to browse [Azforge's sample repositories](#optional-local-git-with-azforge) alongside the order example.
 - Append `--with-azcrate` (with `--azcrate-registry <origin>`, default `http://127.0.0.1:5000`) to include **Azcrate** (`v0.1.2+`, wired to Azguard's live `--jwks-url` in `azguard` mode and registered into the Workbench UI Registry Explorer when combined with `--with-ui`).
 
 The Event Grid emulator is still planned.
+
+## Optional local Git with Azforge
+
+Azforge lets you test a build or script that uses GitHub or Azure Repos
+without an account. Push a commit with Git, then look at it in Azuniverse.
+
+If you can't run downloaded programs on your PC, [use Compose](#run-git-explorer-in-containers).
+To run natively, put Git and [Azforge v0.1.0](https://github.com/monk-eee/azforge/releases/tag/v0.1.0)
+on your `PATH`. Use Git for Windows 2.48.1 or newer and a local NTFS drive
+on Windows, Git 2.34.1 or newer on Linux, or Git 2.39.5 or newer on macOS.
+Then run:
+
+```sh
+azuniverse up --with azforge --in-memory
+```
+
+Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge) and pick `octo/docs`
+or `acme/site/docs`. Choose **Copy clone URL** to get the address for Git.
+See [Connecting a client](https://github.com/monk-eee/azforge/blob/v0.1.0/docs/clients.md)
+for the sample logins. They're the same for everyone, so keep the server on
+`127.0.0.1` and don't use real code or credentials.
+
+Stopping the server discards your changes. To keep them, replace `--in-memory`
+with `--location ./git-demo`. Start with an empty directory, not a checkout.
+
+### If Azforge is already running
+
+Start `azuniverse serve --in-memory` and choose **Discover Local** in
+**Fleet Overview**. By default, Git and the APIs use port `10070` and the
+admin service uses `10071`. For other ports, set `AZUNIVERSE_ADMIN_URL`
+to the admin URL Azuniverse prints before you start `azforge serve`.
+
+### Connecting your own service
+
+You can set `azforge serve` options with `AZFORGE_*` environment variables.
+For example, `--admin-port` overrides `AZFORGE_ADMIN_PORT`.
+
+- **Different clone addresses:** Set `AZFORGE_GITHUB_PUBLIC_URL` and
+  `AZFORGE_AZURE_PUBLIC_URL` to the addresses your client uses. Both default
+  to `AZFORGE_PUBLIC_URL` or, if unset, the local Git address.
+- **Signed Azure tokens:** To use a local issuer such as Azguard instead of
+  the sample Azure logins, set `--azure-issuer` and `--azure-jwks`. Give at
+  least one test identity access with `--azure-member`. A valid token alone
+  doesn't grant access. The example launcher doesn't set this up for you.
+
+Use Git for writes. Azforge doesn't
+support `az devops`, `az repos`, pull requests, commit statuses or REST
+repository writes.
+
+### Run Git Explorer in containers
+
+In [examples/git-explorer](../examples/git-explorer/README.md), run `docker compose up` or `podman compose up`.
+Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge). Your repositories survive restarts.
+If you use [Azforge's FSTOP provider pack](https://github.com/monk-eee/azforge/blob/v0.1.0/fstop/README.md),
+put Azuniverse, Azforge and the proxy in one `loopbackGroup` under
+`loopbackGroups:` in `slice.yaml`. Publish only the UI and Git ports.
 
 ## Optional: add the host
 
@@ -121,9 +200,10 @@ azuniverse up --with azbus --in-memory
 
 `up` launches the installed Azbus binary and Azbus registers with the host.
 It doesn't pass the standalone example's `--queue orders` flag, so the queue
-lookup above applies only to the standalone command. Don't use the UI as a
-readiness check for the other three products: it won't list products that
-don't register. The host token issuer is not Azguard.
+lookup above applies only to the standalone command. For the other products,
+set `AZUNIVERSE_ADMIN_URL` to the running host's admin URL before starting
+them, or use **Discover Local** for products already running on their default
+ports. The host token issuer is not Azguard.
 
 When you're finished, press Ctrl-C in each terminal. Remove the demo vault
 directory if you no longer need its local CA.

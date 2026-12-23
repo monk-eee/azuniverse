@@ -26,14 +26,17 @@ use tokio::{
 };
 use tokio_rustls::TlsConnector;
 
-use crate::client::{self, ClientError};
+use crate::{
+    client::{self, ClientError},
+    host::HostState,
+};
 
 const IDLE: Duration = Duration::from_secs(30);
 
 pub(super) async fn send(
     tls: bool,
     authority: &str,
-    ca: PathBuf,
+    host: &HostState,
     request: Request,
 ) -> Result<Response, ClientError> {
     let target = if client::has_port(authority) {
@@ -46,12 +49,17 @@ pub(super) async fn send(
         .map_err(io::Error::other)??
         .find(|addr| addr.ip().is_loopback())
         .ok_or(ClientError::NonLoopback)?;
+    // Discovery names and loopback addresses can alias the host's own sockets.
+    if host.listener_ports.contains(&address.port()) {
+        return Err(ClientError::HostListener);
+    }
     let tcp = timeout(IDLE, TcpStream::connect(address))
         .await
         .map_err(io::Error::other)??;
     if !tls {
         return transfer(tcp, request).await;
     }
+    let ca = PathBuf::from(&host.ca_bundle);
     let config = exec::spawn_blocking(move || client::build_tls_client_config(Some(&ca)))
         .await
         .map_err(io::Error::other)??;

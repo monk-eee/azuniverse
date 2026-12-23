@@ -5,6 +5,7 @@
 //! product code or Azure service behavior.
 
 mod admin_api;
+mod admin_guard;
 mod ca;
 mod cli;
 mod client;

@@ -4,7 +4,7 @@ mod common;
 
 use std::fs;
 
-use common::{Host, SERVE, TestResult, UI, get, http, post, run};
+use common::{Host, SERVE, TestResult, UI, get, http, post, raw_http, run};
 use serde_json::Value;
 #[test]
 fn health_status_ui_and_discovery_are_served_until_stdin_closes() -> TestResult {
@@ -41,6 +41,135 @@ fn health_status_ui_and_discovery_are_served_until_stdin_closes() -> TestResult 
     assert_eq!(get(&host.admin, "/faults")?.status, 404);
 
     assert!(host.stop()?.success());
+    Ok(())
+}
+
+#[test]
+fn native_listener_checks_host_and_origin_before_routing() -> TestResult {
+    let host = Host::start(SERVE, &[])?;
+    let authority = host.admin.trim_start_matches("http://");
+    let port = authority.rsplit_once(':').ok_or("missing port")?.1;
+    for name in ["localhost", "127.0.0.1", "[::1]"] {
+        let value = format!("{name}:{port}");
+        let headers = [
+            ("Host", value.as_str()),
+            ("Origin", &format!("http://{value}")),
+        ];
+        assert_eq!(
+            raw_http(&host.admin, "GET", "/status", &headers, "")?.status,
+            200
+        );
+    }
+    let valid = ("Host", authority);
+    let origin = ("Origin", host.admin.as_str());
+    let foreign = format!("other.invalid:{port}");
+    for fields in [
+        vec![],
+        vec![valid, valid],
+        vec![("Host", "")],
+        vec![("Host", "localhost:0")],
+        vec![("Host", "localhost:bad")],
+        vec![("Host", &foreign)],
+        vec![valid, origin, origin],
+        vec![valid, ("Origin", "null")],
+        vec![valid, ("Origin", "http://other.invalid")],
+        vec![valid, ("Origin", "http://127.0.0.1:0")],
+    ] {
+        let reply = raw_http(&host.admin, "GET", "/readyz", &fields, "")?;
+        assert_eq!(reply.status, 403, "{fields:?}");
+        assert!(reply.body.contains("127.0.0.1"));
+    }
+    for path in [
+        "/ui/",
+        "/env",
+        "/discovery/register",
+        "/ui/api/fleet",
+        "/ui/api/explore/sample",
+    ] {
+        assert_eq!(
+            raw_http(&host.admin, "POST", path, &[("Host", &foreign), UI], "")?.status,
+            403,
+            "{path}"
+        );
+        assert_eq!(
+            http(&host.admin, "POST", path, &[("Origin", "null"), UI], "")?.status,
+            403,
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn extra_admin_names_require_explicit_opt_in_even_without_ui() -> TestResult {
+    let mut args = SERVE.to_vec();
+    args.push("--no-ui");
+    for allowed in [false, true] {
+        if allowed {
+            args.extend([
+                "--allow-admin-host",
+                "host.docker.internal",
+                "--allow-admin-host",
+                "host.containers.internal",
+            ]);
+        }
+        let host = Host::start(&args, &[])?;
+        let port = host.admin.rsplit_once(':').ok_or("missing port")?.1;
+        for name in [
+            "host.docker.internal",
+            "host.containers.internal",
+            "unlisted.invalid",
+        ] {
+            let value = format!("{name}:{port}");
+            let reply = raw_http(&host.admin, "GET", "/readyz", &[("Host", &value)], "")?;
+            assert_eq!(
+                reply.status,
+                if allowed && name != "unlisted.invalid" {
+                    200
+                } else {
+                    403
+                }
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn explorer_refuses_host_listeners_even_under_discovery_aliases() -> TestResult {
+    let host = Host::start(SERVE, &[])?;
+    let port = |url: &str| -> TestResult<u16> {
+        Ok(url.rsplit_once(':').ok_or("missing port")?.1.parse()?)
+    };
+    let admin = port(&host.admin)?;
+    let identity = port(host.identity.as_deref().ok_or("missing identity")?)?;
+    let alias = serde_json::json!({
+        "name": "sample", "admin_url": host.admin,
+        "endpoints": [
+            {"name":"dns", "url":format!("http://localhost:{admin}"), "port":admin},
+            {"name":"ipv6", "url":format!("http://[::1]:{admin}"), "port":admin},
+            {"name":"ipv4", "url":format!("http://127.0.0.5:{admin}"), "port":admin},
+            {"name":"issuer", "url":host.identity, "port":identity}
+        ]
+    });
+    assert_eq!(
+        post(&host.admin, "/discovery/register", &alias.to_string())?.status,
+        200
+    );
+    for (name, endpoint) in [
+        ("azuniverse", "admin"),
+        ("AZUNIVERSE", "identity"),
+        ("sample", "admin"),
+        ("sample", "dns"),
+        ("sample", "ipv6"),
+        ("sample", "ipv4"),
+        ("sample", "issuer"),
+    ] {
+        let path = format!("/ui/api/explore/{name}/readyz?__endpoint={endpoint}");
+        assert_eq!(get(&host.admin, &path)?.status, 403, "{path}");
+        assert_eq!(post(&host.admin, &path, "{}")?.status, 403, "{path}");
+    }
+    assert_eq!(get(&host.admin, "/readyz")?.status, 200);
     Ok(())
 }
 

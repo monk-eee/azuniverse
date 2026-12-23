@@ -11,9 +11,9 @@ The workspace has 15 packages on `main`: fourteen platform libraries
 `azuniverse-testkit`, `azuniverse-http`, `azuniverse-identity`, `azuniverse-tls`,
 `azuniverse-bench`, `azuniverse-discovery`, `azuniverse-events` and `azuniverse-ui`)
 and the optional [`azuniverse` host binary](crates/azuniverse).
-GitHub Release [`v0.3.0`](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.0)
-(with 6 native host binary archives and `azuniverse.rb`) and all 15 packages
-at `0.3.0` on crates.io are published via GitHub OIDC Trusted Publishing
+[GitHub Releases](https://github.com/monk-eee/azuniverse/releases/latest)
+provides the six native host archives and `azuniverse.rb`. All 15 packages
+are published on crates.io via GitHub OIDC Trusted Publishing
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md),
 [ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md)). The
 five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,

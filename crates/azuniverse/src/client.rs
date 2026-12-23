@@ -37,6 +37,7 @@ pub enum ClientError {
     InvalidUrl,
     /// Target host is not a loopback address (`127.0.0.1`, `[::1]`, or `localhost`).
     NonLoopback,
+    HostListener,
     Io(io::Error),
     Malformed,
     TooLarge,
@@ -47,6 +48,7 @@ impl fmt::Display for ClientError {
         match self {
             Self::InvalidUrl => f.write_str("expected an http(s)://host:port URL"),
             Self::NonLoopback => f.write_str("refusing non-loopback target URL"),
+            Self::HostListener => f.write_str("refusing to explore a host listener"),
             Self::Io(error) => write!(f, "{error}"),
             Self::Malformed => f.write_str("malformed HTTP response"),
             Self::TooLarge => f.write_str("HTTP response is too large"),
