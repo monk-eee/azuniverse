@@ -19,7 +19,7 @@ use axum::{
     routing::{any, get, post},
 };
 use azuniverse_discovery::{EndpointEntry, ServiceAnnouncement, ServiceSnapshot};
-use azuniverse_runtime::{ConnectionDrain, exec};
+use azuniverse_runtime::{ConnectionDrain, discard_body, exec};
 use azuniverse_trace::Filter;
 use azuniverse_ui::{MUTATION_HEADER, is_loopback_host, paths};
 use futures_util::StreamExt as _;
@@ -143,6 +143,7 @@ async fn require_explore_mutation_header(request: Request, next: Next) -> Respon
             }))
         })
     } else {
+        discard_body(request.into_body()).await;
         json_error(
             StatusCode::FORBIDDEN,
             format!("mutating explorer requests need the {MUTATION_HEADER} header"),

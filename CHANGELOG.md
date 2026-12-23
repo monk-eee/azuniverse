@@ -20,6 +20,13 @@ many small requests a second. Products get this when they update to this version
 without code changes. Listeners with their own accept loop or TLS wrapper must
 set `TCP_NODELAY` themselves (#105).
 
+**Refusals arrive on Windows:** when the admin listener refused a POST because of
+its host name or `Origin`, or because the host's required header was missing, the
+caller could get a dropped connection instead of the 403 that explains it. The
+body is now read first, for up to two seconds and 1 MiB. Products that use
+`serve_admin` get this when they update. Products that check requests themselves
+can call the new `azuniverse_runtime::discard_body` before they refuse (#104).
+
 **Release files:** every download, and the container image, is now the exact file
 we tested before tagging, including on an Apple silicon Mac.
 `gh attestation verify` works as before.

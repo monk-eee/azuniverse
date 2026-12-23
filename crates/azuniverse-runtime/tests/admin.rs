@@ -283,6 +283,77 @@ async fn admin_without_a_registry_reports_no_health_object() -> TestResult {
     server.stop().await
 }
 
+/// POSTs that `Running`'s listener refuses, and part of each reason.
+fn refused_posts(address: &str) -> [(String, &'static str); 2] {
+    [
+        ("Host: other.example\r\n".to_owned(), "--allow-admin-host"),
+        (
+            format!("Host: {address}\r\nOrigin: https://other.example\r\n"),
+            "forbidden",
+        ),
+    ]
+}
+
+/// Sends only the head of a POST that announces `size` body bytes.
+fn send_head(address: &str, headers: &str, size: usize) -> std::io::Result<TcpStream> {
+    let mut stream = TcpStream::connect(address)?;
+    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+    let head = format!("POST /status HTTP/1.1\r\n{headers}Content-Length: {size}\r\n\r\n");
+    stream.write_all(head.as_bytes())?;
+    Ok(stream)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_post_gets_its_reason_when_the_body_comes_later() -> TestResult {
+    let server = Running::start(Admin::new("demo", "1")).await?;
+    let address = server.url.trim_start_matches("http://").to_owned();
+    tokio::task::spawn_blocking(move || -> TestResult {
+        for (headers, reason) in refused_posts(&address) {
+            for size in [4, 1_000_000] {
+                let mut stream = send_head(&address, &headers, size)?;
+                // Long enough for a server that answers early to close the connection.
+                std::thread::sleep(Duration::from_millis(200));
+                stream.write_all(&vec![b'x'; size])?;
+                let next = format!(
+                    "GET /healthz HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n"
+                );
+                stream.write_all(next.as_bytes())?;
+                let mut replies = String::new();
+                stream.read_to_string(&mut replies)?;
+                assert!(replies.starts_with("HTTP/1.1 403"), "{size}: {replies}");
+                assert!(replies.contains(reason), "{size}: {replies}");
+                assert!(replies.contains("HTTP/1.1 200"), "{size}: {replies}");
+            }
+        }
+        Ok(())
+    })
+    .await??;
+    server.stop().await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_post_without_its_body_is_answered_and_does_not_block_shutdown() -> TestResult {
+    let server = Running::start(Admin::new("demo", "1")).await?;
+    let address = server.url.trim_start_matches("http://").to_owned();
+    let refused = refused_posts(&address);
+    let mut waiting = Vec::new();
+    for (headers, reason) in &refused {
+        waiting.push((send_head(&address, headers, 4)?, *reason));
+    }
+    tokio::task::spawn_blocking(move || -> TestResult {
+        for (mut stream, reason) in waiting {
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply)?;
+            assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+            assert!(reply.contains(reason), "{reply}");
+        }
+        Ok(())
+    })
+    .await??;
+    let _still_silent = send_head(&address, &refused[0].0, 4)?;
+    tokio::time::timeout(Duration::from_secs(20), server.stop()).await?
+}
+
 #[test]
 fn admin_requests_run_on_arty_worker_threads_not_tokio() -> TestResult {
     let options = azuniverse_runtime::BootOptions::new("admin-arty");
