@@ -1,10 +1,14 @@
 //! Real SQLite stores on disk (WAL) and in shared-cache memory. No test sleeps.
 
+use std::cell::RefCell;
+use std::convert::Infallible;
 use std::error::Error;
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::pin::pin;
+use std::sync::mpsc;
 use std::task::Poll;
+use std::time::{Duration, Instant};
 
 use future_assert::{FutureTestExt as _, poll_once};
 
@@ -381,6 +385,101 @@ async fn close_waits_for_queued_writes_to_commit() -> TestResult {
     let db = rusqlite::Connection::open(layout.database_path())?;
     let rows: i64 = db.query_row("SELECT COUNT(*) FROM items", [], |row| row.get(0))?;
     assert_eq!(rows, 50);
+    Ok(())
+}
+
+thread_local! {
+    static WRITER_EXIT: RefCell<Option<mpsc::Sender<()>>> = const { RefCell::new(None) };
+}
+
+/// Disconnects when the store's writer thread ends.
+async fn watch_writer(store: &Store) -> Result<mpsc::Receiver<()>, StoreError> {
+    let (alive, ended) = mpsc::channel();
+    store
+        .with_writer(move |_| {
+            WRITER_EXIT.with(|slot| slot.replace(Some(alive)));
+            Ok::<_, Infallible>(())
+        })
+        .await?
+        .unwrap_or_else(|never| match never {});
+    Ok(ended)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dropping_the_last_clone_ends_the_writer_thread() -> TestResult {
+    let root = tempfile::tempdir()?;
+    for location in [Location::Memory, Location::Disk(layout(root.path()))] {
+        let store = Store::open(location, SCHEMA, options(2, 8)).await?;
+        let ended = watch_writer(&store).await?;
+        let clone = store.clone();
+        drop(store);
+        insert(&clone, 1, 1).await?;
+        drop(clone);
+        assert_eq!(
+            ended.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_write_can_hold_the_last_clone() -> TestResult {
+    let store = Store::open(Location::Memory, SCHEMA, options(2, 8)).await?;
+    let ended = watch_writer(&store).await?;
+    let (release, held) = mpsc::channel::<()>();
+    let clone = store.clone();
+    {
+        let mut write = pin!(store.with_writer(move |_| {
+            let _ = held.recv();
+            drop(clone);
+            Ok::<_, Infallible>(())
+        }));
+        assert!(poll_once(&mut write).is_pending());
+    }
+    drop(store);
+    drop(release);
+    // Less than the 5 seconds a drop may wait: the writer must not wait for itself.
+    assert_eq!(
+        ended.recv_timeout(Duration::from_secs(4)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_store_keeps_its_directory_until_queued_writes_are_saved() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let layout = layout(root.path());
+    let store = Store::open(Location::Disk(layout.clone()), SCHEMA, options(2, 8)).await?;
+    let (release, held) = mpsc::channel::<()>();
+    {
+        let mut gate = pin!(store.with_writer(move |_| {
+            let _ = held.recv();
+            Ok::<_, Infallible>(())
+        }));
+        assert!(poll_once(&mut gate).is_pending());
+        for step in 0..5 {
+            let mut write = pin!(insert(&store, 1, step));
+            assert!(poll_once(&mut write).is_pending());
+        }
+    }
+    let dropping = std::thread::spawn(move || drop(store));
+    let lock_file = layout.directory.join(&layout.lock);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(200) {
+        assert!(matches!(
+            lock_directory(&lock_file),
+            Err(StoreError::Locked { .. })
+        ));
+        std::thread::yield_now();
+    }
+    drop(release);
+    dropping.join().map_err(|_| "dropping the store panicked")?;
+
+    let reopened = Store::open(Location::Disk(layout), SCHEMA, options(2, 8)).await?;
+    assert_eq!(count(&reopened, Some(1)).await?, 5);
+    reopened.close().await?;
     Ok(())
 }
 

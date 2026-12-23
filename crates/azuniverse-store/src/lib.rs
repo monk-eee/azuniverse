@@ -34,7 +34,7 @@
 //! holds a table it needs, and the writer waits for readers of that table to
 //! finish. The crate builds SQLite with unlock notification so these waits
 //! block instead of failing with `SQLITE_LOCKED`. The database lives until
-//! the store closes.
+//! the store closes or its last clone is dropped.
 //!
 //! Guards, schema checks and connection settings are extracted from Azuifer's
 //! `sqlite.rs`, `store/guard.rs` and `store/schema.rs` (`MIT OR Apache-2.0`);

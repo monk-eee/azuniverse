@@ -470,6 +470,14 @@ impl ReaderPool {
         }
     }
 
+    /// Closes the pool without waiting. Reads still running close their own
+    /// connection when they finish.
+    pub(crate) fn close_idle(&self) -> Vec<Connection> {
+        let mut state = lock(&self.state);
+        state.closed = true;
+        std::mem::take(&mut state.idle)
+    }
+
     pub(crate) fn close_and_drain(self: &Arc<Self>) -> ClosePoolFuture {
         let read_wakers = {
             let mut state = lock(&self.state);
