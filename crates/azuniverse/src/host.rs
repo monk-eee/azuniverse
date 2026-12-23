@@ -267,36 +267,32 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
         launch("identity", listener, app);
     }
 
-    let mut admin = Admin::new(PRODUCT, env!("CARGO_PKG_VERSION"))
-        .with_health(health.clone())
-        .with_readiness(readiness.clone())
-        .with_clock(clock)
-        .with_status_fields(status_fields(
-            &state,
-            identity_url.clone(),
-            ui_routes.is_some(),
-        ))
-        .with_routes(admin_api::router(Arc::clone(&state)));
+    let fields = status_fields(&state, identity_url.clone(), ui_routes.is_some());
+    let mut routes = admin_api::router(Arc::clone(&state));
     if let Some(ui) = ui_routes {
-        admin = admin.with_routes(ui);
+        routes = routes.merge(ui);
     }
-    let access = AdminAccess::new().allow_hosts(args.access.allow_admin_host.clone());
-    let native = access
-        .clone()
+    let router = |access| {
+        Admin::new(PRODUCT, env!("CARGO_PKG_VERSION"))
+            .with_health(health.clone())
+            .with_readiness(readiness.clone())
+            .with_clock(Arc::clone(&clock))
+            .with_status_fields(Arc::clone(&fields))
+            .with_routes(routes.clone())
+            .with_access(access)
+            .into_router(&admin_url)
+    };
+    if let Some(listener) = workbench {
+        // Container forwarding changes the browser port. Never inherit extra admin names.
+        let browser =
+            router(AdminAccess::new()).layer(axum::middleware::from_fn(crate::workbench::guard));
+        launch("workbench", listener, browser);
+    }
+    let native = AdminAccess::new()
+        .allow_hosts(args.access.allow_admin_host.clone())
         .require_port(admin_addr.port())
         .for_listener(admin_addr);
-    let router = if let Some(listener) = workbench {
-        // Only the browser port is remapped, and it never trusts extra admin names.
-        let router = admin.with_access(access).into_router(&admin_url);
-        let browser = router
-            .clone()
-            .layer(axum::middleware::from_fn(crate::workbench::guard));
-        launch("workbench", listener, AdminAccess::new().protect(browser));
-        native.protect(router)
-    } else {
-        admin.with_access(native).into_router(&admin_url)
-    };
-    launch("admin", admin_listener, router);
+    launch("admin", admin_listener, router(native));
     readiness.set_ready(true);
 
     Ok(Running {

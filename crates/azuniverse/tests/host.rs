@@ -186,7 +186,15 @@ fn only_the_browser_listener_accepts_a_remapped_loopback_port() -> TestResult {
     ]);
     let host = Host::start(&args, &[])?;
     let ui = host.workbench.as_deref().ok_or("missing Workbench URL")?;
-    let remapped = [("Host", "localhost:1"), ("Origin", "http://localhost:1")];
+    let remapped = [
+        ("Host", "localhost:18080"),
+        ("Origin", "http://localhost:18080"),
+    ];
+    let page = raw_http(ui, "GET", "/ui/", &remapped, "")?;
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("Azuniverse admin"));
+    let mismatched = [remapped[0], ("Origin", "http://localhost:18010")];
+    assert_eq!(raw_http(ui, "GET", "/status", &mismatched, "")?.status, 403);
     let port = host.admin.rsplit_once(':').ok_or("missing port")?.1;
     let alias = format!("host.containers.internal:{port}");
     for (base, expected, extra) in [(ui, 200, 403), (&host.admin, 403, 200)] {

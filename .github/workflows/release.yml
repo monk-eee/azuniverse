@@ -245,10 +245,10 @@ jobs:
           test "$(docker inspect --format '{{.Architecture}} {{.Config.User}}' "$image")" = "$ARCH 65534:65534"
           test "$(docker run --rm --network none "$image" --version)" = "azuniverse $VERSION"
           id=$(docker run -d --name azuniverse-proof-host --read-only --tmpfs /tmp:size=16m,mode=1777 \
-            --cap-drop ALL -p 127.0.0.1::18010 "$image")
+            --cap-drop ALL -p 127.0.0.1:18080:18010 "$image")
           trap 'docker rm -f "$id"' EXIT
           addr=$(docker port "$id" 18010/tcp)
-          [[ "$addr" == 127.0.0.1:* ]]
+          test "$addr" = 127.0.0.1:18080
           for i in {1..30}; do
             [[ $(docker inspect --format '{{.State.Health.Status}}' "$id") == healthy ]] && break
             sleep 1
@@ -256,8 +256,9 @@ jobs:
           test "$(docker inspect --format '{{.State.Health.Status}}' "$id")" = healthy
           curl -fsS "http://$addr/ui/" -o ui.html
           grep -Fq 'Azuniverse admin' ui.html
-          curl -fsS "http://$addr/ui/api/fleet" | jq -e '.product == "azuniverse"'
+          curl -fsS -H "Origin: http://$addr" "http://$addr/ui/api/fleet" | jq -e '.product == "azuniverse"'
           code() { curl -sS -o /dev/null -w '%{http_code}' "$@"; }
+          test "$(code -H 'Origin: http://127.0.0.1:18010' "http://$addr/status")" = 403
           test "$(code -H 'Host: foreign.invalid' "http://$addr/status")" = 403
           test "$(code -X POST "http://$addr/checkpoints")" = 403
           for path in env discovery/register; do
