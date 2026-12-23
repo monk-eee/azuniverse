@@ -28,8 +28,10 @@ let admin = Admin::new("myproduct", "1.0.0")
     .with_access(serve.access.resolve(names.as_deref())?);
 ```
 
-`serve_admin` fits the policy to the bound address. If you call `into_router`
-yourself, use `AdminAccess::for_listener`. Servers that don't use `axum` call
+`serve_admin` fits the policy to the bound address. Add routes with
+`Admin::with_routes`: routes added to the router that `into_router` returns are
+not checked. If you call `into_router` yourself, use
+`AdminAccess::for_listener`. Servers that don't use `axum` call
 `AdminAccess::check` before routing.
 
 ## CPU affinity on Linux

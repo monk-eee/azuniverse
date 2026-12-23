@@ -38,10 +38,10 @@ sharing the namespace can access the full admin API.
 
 ## Alternatives and consequences
 
-`--ui-allow-remote` lets the UI run on a non-loopback admin address.
-It does not disable Host or Origin checks. Pairing it with `--bind 0.0.0.0`
-would put the entire admin API on the container network, not just the
-routes the browser needs.
+`--ui-allow-remote` permits a non-loopback UI bind and relaxes the UI
+assets' own Host check. It does not disable the shared admin Host or
+Origin checks. Pairing it with `--bind 0.0.0.0` would put the entire admin
+API on the container network, not just the routes the browser needs.
 The [Compose proxy](../../examples/git-explorer/README.md) works
 but needs another image and a second list of routes to maintain.
 An official image makes us responsible for rebuilding and signing it.

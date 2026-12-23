@@ -20,8 +20,9 @@ before the body is read. It is on by default and has no switch to turn it off.
   operator added with `--allow-admin-host NAME`. HTTP/2 `:authority` and
   absolute-form URIs count too, and must agree with `Host`.
 - A listener that isn't bound to loopback also answers IP addresses,
-  single-label names and names under `.localhost`, `.internal`, `.local` or
-  `.invalid`. Compose services and FSTOP packs call their peers that way.
+  single-label names and names under `.localhost`, `.internal`, `.local`,
+  `.invalid` or `.test`. Public DNS never serves those. Compose services and
+  FSTOP packs call their peers that way.
 - `Origin`, when present, must be `http://` plus the same name and port.
 - The `Host` port may differ from the bound port, because containers publish
   listeners on other ports. The `azuniverse` host still requires its own port
@@ -30,6 +31,15 @@ before the body is read. It is on by default and has no switch to turn it off.
   Container probes send a service name or an IP address, and the answer
   is one word.
 - Refusals are 403 with a JSON body whose text names the flag.
+
+The policy covers the routes given to `Admin::with_routes`. Routes added to
+the router that `into_router` returns are not checked. A wrapper type would
+prevent that mistake, but would break the public API in a patch release.
+Products that call `serve_admin` never hold that router.
+
+The host's `/ui` pages keep their own loopback-only `Host` check. A name added
+with `--allow-admin-host` reaches the API; the pages also need
+`--ui-allow-remote`.
 
 `AdminAccess::check` doesn't need `axum`, so a product with its own server
 uses the same rule. `AdminAccessArgs` gives products the same flag. A product
@@ -54,8 +64,14 @@ and registry names that only the product knows.
   scripts, and doesn't cover reads.
 
 An internet site can't point a private name at this machine. Someone on the
-same local network who answers name lookups might, but only for a listener
-published from a container. We accept that. A caller that uses a public name,
+same local network who answers name lookups might. That applies to every
+listener that isn't on loopback, whether it is published from a container or
+started with `--bind 0.0.0.0`. The whole admin API is at stake, which in
+Azguard includes minting tokens. We accept this because such a listener has no
+login either: anyone who can reach it can already call it. Bind to loopback, or
+publish container ports on `127.0.0.1` only.
+
+A caller that uses a public name,
 or reaches a loopback listener as `host.docker.internal`, gets 403 until the
 operator adds the name. This changes behavior in a patch release because it
 closes a security gap; no Rust API changes incompatibly.
@@ -68,11 +84,14 @@ closes a security gap; no Rust API changes incompatibly.
 - Loopback names work on any port with no `Origin` or the same one.
 - `/healthz` and `/readyz` answer any `Host` without an `Origin`.
 - A service name reaches a non-loopback listener without a flag, and is refused
-  on a loopback listener.
+  on a loopback listener, including `::ffff:127.0.0.1`.
 - `--allow-admin-host` accepts exactly the listed names.
 - The host binary still refuses another port.
 
 ## Rollout and rollback
 
-Ships in v0.3.4. Products get the rule when they update their pin, and add
-the flag in the same change. To roll back, pin the previous version.
+Ships in v0.3.4. Products that call `serve_admin` (Azguard, Azbus and Azcrate)
+get the rule when they update their pin. Azcipher, Azuifer and Azforge run
+their own admin server, so each has to call `AdminAccess::check` or an
+equivalent of its own. Every product adds the flag in the same change. To roll
+back, pin the previous version.

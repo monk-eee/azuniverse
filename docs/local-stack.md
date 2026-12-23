@@ -33,7 +33,8 @@ start the host with `--allow-admin-host host.docker.internal` and set
 For Podman, use `host.containers.internal` instead. Repeat the flag for
 each exact name, without a scheme, port or wildcard. It doesn't change the
 bind address or set up networking. `--ui-allow-remote` doesn't disable the
-admin checks.
+admin checks. An added name reaches the API, but the `/ui` pages answer it only
+with `--ui-allow-remote` as well.
 
 Only opt in to names you control. An allowed name is trusted for the
 whole admin API, including environment export and writes. These checks

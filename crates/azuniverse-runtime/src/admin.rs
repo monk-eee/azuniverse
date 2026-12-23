@@ -97,7 +97,8 @@ impl Admin {
         self
     }
 
-    /// Adds product admin routes, such as clock or fault controls. They serve
+    /// Adds product admin routes, such as clock or fault controls, behind the
+    /// [`AdminAccess`] policy. They serve
     /// every request the shared routes do not match, so they can neither
     /// replace nor collide with the shared routes.
     pub fn with_routes(mut self, routes: Router) -> Self {
@@ -117,6 +118,11 @@ impl Admin {
 
     /// Builds the router; `admin_url` is reported by `/status`. Requests the
     /// [`AdminAccess`] policy refuses get 403 before routing.
+    ///
+    /// Add every route with [`Self::with_routes`] first. The policy covers the
+    /// routes that exist when this is called, so anything added to the returned
+    /// router with `route`, `merge` or `nest` is **not** checked. Wrap the final
+    /// router with [`AdminAccess::protect`] if you can't avoid that.
     pub fn into_router(self, admin_url: impl Into<String>) -> Router {
         let state = Arc::new(AdminState {
             product: self.product,

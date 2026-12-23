@@ -5,10 +5,12 @@ a patch release never does.
 
 ## Unreleased
 
-**Security:** Every product built on `azuniverse-runtime` now refuses admin
-requests from other websites, as the `azuniverse` host does from v0.3.3.
-A product gets this when it updates to this version. Upgrade the products
-you run as they release.
+**Security:** Products that serve their admin API with `serve_admin` now
+refuse requests from other websites, as the `azuniverse` host does from
+v0.3.3. Azguard, Azbus and Azcrate get this when they update to this version.
+Azcipher, Azuifer and Azforge run their own admin server, so updating isn't
+enough: each has to add the check itself. Read each product's release notes
+and upgrade the ones you run.
 
 **Most scripts and containers need no change.** What the admin listener
 answers depends on where it listens:
@@ -16,7 +18,7 @@ answers depends on where it listens:
 - On loopback, the default: `localhost`, `127.0.0.1` and `[::1]`.
 - On any other address, as in a container: those, plus IP addresses,
   single-label names such as `http://azguard:10051`, and names ending in
-  `.localhost`, `.internal`, `.local` or `.invalid`.
+  `.localhost`, `.internal`, `.local`, `.invalid` or `.test`.
 
 Any published port works. For another name, start that product with
 `--allow-admin-host NAME`, without a port, and repeat the flag for each name.
@@ -24,12 +26,19 @@ You need it, for example, when a container calls a product running outside
 containers as `host.docker.internal`. Refusals are 403 with a JSON body that
 names the flag. `/healthz` and `/readyz` answer any name.
 
+This isn't a login. Anyone who can reach a listener that isn't on loopback can
+use its whole admin API, so publish container ports on `127.0.0.1` only.
+
 The `azuniverse` host follows the same rules but still requires its own port.
+Its `/ui` pages keep a stricter check of their own. A name added with
+`--allow-admin-host` reaches the API, but the pages answer it only with
+`--ui-allow-remote` as well.
 
 For product authors: `serve_admin` applies the new `AdminAccess` policy.
 Flatten `AdminAccessArgs` into `serve` and pass the result to
-`Admin::with_access`. If you call `Admin::into_router` yourself, use
-`AdminAccess::for_listener`. Servers that don't use `axum` call
+`Admin::with_access`. Add routes with `Admin::with_routes`: routes added to the
+router that `Admin::into_router` returns are not checked. If you call
+`into_router` yourself, use `AdminAccess::for_listener`. Servers that don't use `axum` call
 `AdminAccess::check`.
 
 - Package the host and explorer as a non-root Linux image for amd64 and

@@ -192,6 +192,7 @@ fn private_names_are_answered_only_when_not_on_loopback() -> TestResult {
         "0.0.0.0:10051",
         "identity.fstop.internal:10051",
         "azguard.default.svc.cluster.LOCAL",
+        "azguard.test:10051",
     ] {
         let headers = [("Host", host)];
         assert_eq!(check(&container, "/status", &headers)?, Ok(()), "{host}");
@@ -203,8 +204,9 @@ fn private_names_are_answered_only_when_not_on_loopback() -> TestResult {
     }
     for host in [
         "other.example:10051",
-        "azguard.example.test",
-        "internal.example.test",
+        "azguard.example",
+        "internal.example",
+        "test.example",
         "127.1",
         "azguard.",
         "user@azguard",
@@ -216,6 +218,18 @@ fn private_names_are_answered_only_when_not_on_loopback() -> TestResult {
             Err(AdminRefusal::Host),
             "{host}"
         );
+    }
+    for (address, answers) in [
+        ("127.0.0.2:10051", false),
+        ("[::1]:10051", false),
+        ("[::ffff:127.0.0.1]:10051", false),
+        ("[::]:10051", true),
+        ("[::ffff:10.0.0.7]:10051", true),
+        ("10.0.0.7:10051", true),
+    ] {
+        let access = AdminAccess::new().for_listener(address.parse()?);
+        let result = check(&access, "/status", &[("Host", "azguard:10051")])?;
+        assert_eq!(result.is_ok(), answers, "{address}");
     }
     let page = [("Host", "azguard:10051"), ("Origin", "http://azguard:3000")];
     assert_eq!(
