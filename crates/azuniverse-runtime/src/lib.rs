@@ -47,6 +47,8 @@ mod refusal;
 #[cfg(feature = "axum")]
 mod serve_arty;
 mod shutdown;
+#[cfg(feature = "tls")]
+mod tls_listener;
 
 #[cfg(feature = "axum")]
 pub use admin::{Admin, MetricsRenderer, StatusFields, bind_admin, serve_admin};
@@ -68,5 +70,7 @@ pub use refusal::discard_body;
 #[cfg(feature = "axum")]
 pub use serve_arty::{ConnectionDrain, Peer, serve_arty};
 pub use shutdown::{Shutdown, shutdown_on_signal};
+#[cfg(feature = "tls")]
+pub use tls_listener::{TlsConnection, TlsListener};
 pub use tracing_subscriber::filter::LevelFilter;
 pub use {anyspawn, arty, fundle, ohno, rallocator, seismograph};

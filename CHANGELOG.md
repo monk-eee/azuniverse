@@ -5,6 +5,12 @@ a patch release never does.
 
 ## Unreleased
 
+**HTTPS connections no longer hold each other up:** `azuniverse-runtime` has a
+new `TlsListener`, behind the `tls` feature. A slow or silent client no longer
+delays the next one, and a dropped connection, such as a WebSocket, ends cleanly
+for the client. Products get this when they replace their own TLS listener with
+it.
+
 ## [0.3.5] - 2026-12-23
 
 **Upgrading from 0.3.4:** Stop the host, replace the `azuniverse` binary and

@@ -49,6 +49,16 @@ name, and may hold Azure suffixes where anyone can publish a page. If you must
 match by name, use `is_added` on a separate `DataHosts` that holds only the names
 the user trusts as web pages.
 
+## HTTPS listeners
+
+With the `tls` feature, `TlsListener::new(tcp, acceptor)` terminates TLS for
+`serve_arty`. Each handshake runs in its own task, so a client that connects and
+sends nothing doesn't hold up others. A handshake may take 10 seconds, and at
+most 128 run at once. When that many are waiting, the oldest is dropped after its
+first second to let a new client in. A server with its own accept loop calls
+`next()`; it doesn't need the `axum` feature. Dropping a connection tells the
+client that it ended, so a closed WebSocket doesn't look cut off.
+
 ## CPU affinity on Linux
 
 An `arty` async worker can be pinned to one CPU. `exec::spawn_balanced`
