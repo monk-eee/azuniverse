@@ -75,7 +75,7 @@ Azguard mode).
   or build with `cargo build --locked --bin azuifer` from its checkout.
 - **Azcipher:** see [the v0.2.3 release and install guide](https://github.com/monk-eee/azcipher/blob/v0.2.3/docs/releases.md)
   or run `cargo build --locked -p azcipher-server --bin azcipher` from its checkout.
-- **Azbus:** build from the [v0.1.3 source](https://github.com/monk-eee/azbus/tree/v0.1.3) with
+- **Azbus:** build from the [v0.1.4 source](https://github.com/monk-eee/azbus/tree/v0.1.4) with
   `cargo build --locked -p azbus --bin azbus` (use a build that includes
   `--jwks-url` / `--jwks-issuer` / `--jwks-audience` for Azguard mode).
 - **Azguard:** build from the [v0.2.1 source](https://github.com/monk-eee/azguard/tree/v0.2.1)

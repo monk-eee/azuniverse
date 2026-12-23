@@ -8,7 +8,8 @@
 //! - [`DataHosts`] and [`PageOrigin`]: which `Host` names a data listener
 //!   answers, and which web page a request came from. Products opt in.
 //! - [`Shutdown`] and [`shutdown_on_signal`]: graceful, testable shutdown.
-//! - [`init_logging`]: JSON or text `tracing` output to stderr or a file.
+//! - [`init_logging`]: JSON or text `tracing` output to stderr or a file, which
+//!   never waits for whoever reads it. [`LogWriter`] is the same without `tracing`.
 //! - [`admin_get`]: the blocking client a `status` command uses.
 //! - [`boot`], [`exec`], [`ArtyExecutor`], [`health`] and [`Readiness`]:
 //!   thread-per-core `arty` execution with a 1-thread passive Tokio reactor
@@ -41,12 +42,15 @@ mod client;
 mod data_hosts;
 pub mod exec;
 pub mod health;
+mod log_writer;
 mod logging;
 mod page_origin;
 mod refusal;
 #[cfg(feature = "axum")]
 mod serve_arty;
 mod shutdown;
+#[cfg(feature = "tls")]
+mod tls_listener;
 
 #[cfg(feature = "axum")]
 pub use admin::{Admin, MetricsRenderer, StatusFields, bind_admin, serve_admin};
@@ -62,11 +66,14 @@ pub use exec::ArtyExecutor;
 pub use health::{
     ComponentReport, HealthProbe, HealthRegistry, HealthReport, HealthStatus, Readiness,
 };
-pub use logging::{LogFormat, LogSettings, LoggingError, init_logging};
+pub use log_writer::{DroppedLines, LogWriter};
+pub use logging::{LogFormat, LogSettings, LoggingError, drain_log, init_logging, print_error};
 pub use page_origin::{InvalidOrigin, PageOrigin, WebOrigin};
 pub use refusal::discard_body;
 #[cfg(feature = "axum")]
 pub use serve_arty::{ConnectionDrain, Peer, serve_arty};
 pub use shutdown::{Shutdown, shutdown_on_signal};
+#[cfg(feature = "tls")]
+pub use tls_listener::{TlsConnection, TlsListener};
 pub use tracing_subscriber::filter::LevelFilter;
 pub use {anyspawn, arty, fundle, ohno, rallocator, seismograph};

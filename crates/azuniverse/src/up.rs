@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use azuniverse_runtime::{RuntimeConfig, exec, shutdown_on_signal};
+use azuniverse_runtime::{RuntimeConfig, exec, print_error, shutdown_on_signal};
 use futures_util::{StreamExt as _, stream};
 use ohno::{AppError, IntoAppError as _};
 use tokio::{
@@ -314,10 +314,10 @@ async fn stop(mut products: Vec<Product>, exited: &mut mpsc::Receiver<Exit>, gra
         if remaining.contains(&product.name)
             && let Some(kill) = product.kill.take()
         {
-            eprintln!(
+            print_error(format_args!(
                 "azuniverse: product `{}` did not stop in time; killing it",
                 product.name
-            );
+            ));
             let _ = kill.send(());
         }
     }
@@ -335,8 +335,12 @@ async fn stop(mut products: Vec<Product>, exited: &mut mpsc::Receiver<Exit>, gra
 fn report_stop(name: &str, status: &std::io::Result<ExitStatus>) {
     match status {
         Ok(status) if status.success() => println!("product {name}: stopped"),
-        Ok(status) => eprintln!("azuniverse: product `{name}` stopped with {status}"),
-        Err(problem) => eprintln!("azuniverse: product `{name}` could not be watched: {problem}"),
+        Ok(status) => print_error(format_args!(
+            "azuniverse: product `{name}` stopped with {status}"
+        )),
+        Err(problem) => print_error(format_args!(
+            "azuniverse: product `{name}` could not be watched: {problem}"
+        )),
     }
 }
 

@@ -5,6 +5,43 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.3.6] - 2026-12-24
+
+**Upgrading from 0.3.5:** Stop the host, replace the `azuniverse` binary and
+restart it with the same options.
+
+**HTTPS connections no longer hold each other up:** `azuniverse-runtime` has a
+new `TlsListener`, behind the `tls` feature. A slow or silent client no longer
+delays the next one, and a dropped connection, such as a WebSocket, ends cleanly
+for the client. Products get this when they replace their own TLS listener with
+it (#108).
+
+**Dropped stores close:** a `Store` that was dropped without `close()` kept its
+writer thread, memory and database until the process ended. This mostly affected
+test suites that open many stores. Dropping the last clone now closes it and waits
+up to 5 seconds for queued writes. Later ones are still saved if the process keeps
+running, and the directory stays locked until they are. Products get this when they
+update, without code changes. `close()` is still the better choice: it doesn't block
+the thread, and it reports a failed writer (#109).
+
+**A log that nobody reads no longer stops a server:** if a script started
+`azuniverse`, or a product that uses `init_logging`, with a pipe for standard error
+and never read it, the server stopped answering once the pipe was full. Lines
+that nobody takes are now dropped, errors last, and the log says how many.
+Products get this when they update to this version, without code changes. Lines
+are written up to 20 ms later, so a killed process can lose the last 20 ms;
+errors are written at once.
+
+**A log file that can't be written** no longer loses lines without a trace, for
+example on a full disk. They are counted in the log, and standard error says once
+that writing fails and once when it works again.
+
+**For product owners:** one change is needed in your code. Replace `eprintln!`
+with the new `azuniverse_runtime::print_error` where you say why a start failed
+or the process ends; `eprintln!` still waits for ever when nobody reads. Azguard,
+Azcrate and Azbus do this after `boot` returns. If you call `std::process::exit`,
+call `drain_log` first. `LogWriter` does all this without `tracing` (#103).
+
 ## [0.3.5] - 2026-12-23
 
 **Upgrading from 0.3.4:** Stop the host, replace the `azuniverse` binary and

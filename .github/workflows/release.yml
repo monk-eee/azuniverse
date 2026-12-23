@@ -74,6 +74,7 @@ jobs:
           - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     env: &archive-env
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
       RELEASE_TARGET: ${{ matrix.target }}
@@ -154,6 +155,7 @@ jobs:
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     env: *archive-env
     steps: *archive-steps
 

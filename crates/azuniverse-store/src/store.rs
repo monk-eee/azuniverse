@@ -1,6 +1,6 @@
 use std::num::NonZeroUsize;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -72,6 +72,9 @@ impl<T, P> PostCommit<T, P> {
     }
 }
 
+/// How long dropping a store waits for the writer to finish queued writes.
+const DROP_WAIT: Duration = Duration::from_secs(5);
+
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
 type ReaderFactory = Arc<dyn Fn() -> Result<Connection, StoreError> + Send + Sync>;
 
@@ -82,6 +85,12 @@ type ReaderFactory = Arc<dyn Fn() -> Result<Connection, StoreError> + Send + Syn
 /// configured [`anyspawn::Spawner`]'s blocking pool, each in its own read
 /// transaction, so once a write returns `Ok` every later read observes it.
 /// Clones share the store.
+///
+/// Prefer [`Self::close`], which waits without blocking the thread and reports
+/// a failed writer. Dropping the last clone also closes the store: it blocks
+/// for up to 5 seconds while queued writes finish. Writes that take longer still
+/// finish if the process keeps running, and the directory stays locked until
+/// they have. If the process ends first, they are lost.
 #[derive(Clone)]
 pub struct Store {
     inner: Arc<Inner>,
@@ -89,11 +98,36 @@ pub struct Store {
 
 struct Inner {
     queue: Arc<WriteQueue<Job>>,
-    writer: Mutex<Option<JoinHandle<()>>>,
+    writer: Mutex<Option<Writer>>,
     readers: Arc<ReaderPool>,
     open_reader: ReaderFactory,
-    lock: Mutex<Option<DirectoryLock>>,
+    lock: Mutex<Option<Arc<DirectoryLock>>>,
     spawner: Spawner,
+}
+
+struct Writer {
+    thread: JoinHandle<()>,
+    /// Disconnects once the thread has closed its database and let go of the lock.
+    done: mpsc::Receiver<()>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // As in `Store::close`, readers go first so the writer checkpoints the WAL.
+        drop(self.readers.close_idle());
+        self.queue.finish_writer();
+        let writer = self
+            .writer
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        // A queued write can hold the last clone, and the writer can't wait for itself.
+        if let Some(writer) = writer
+            && writer.thread.thread().id() != std::thread::current().id()
+        {
+            let _ = writer.done.recv_timeout(DROP_WAIT);
+        }
+    }
 }
 
 impl Store {
@@ -490,7 +524,7 @@ impl Store {
         if let Some(writer) = writer {
             inner
                 .spawner
-                .spawn_blocking(move || writer.join().is_ok())
+                .spawn_blocking(move || writer.thread.join().is_ok())
                 .await
                 .map_err(|_| StoreError::Panicked)?
                 .then_some(())
@@ -536,39 +570,47 @@ fn open_blocking(
         },
         NonZeroUsize::get,
     );
-    let (lock_guard, mut writer, open_reader): (Option<DirectoryLock>, Connection, ReaderFactory) =
-        match location {
-            Location::Disk(layout) => {
-                let lock_guard = lock_layout(&layout)?;
-                let path = layout.database_path();
-                let writer = open_disk_writer(&path, options.synchronous, options.busy_timeout)?;
-                let timeout = options.busy_timeout;
-                (
-                    Some(lock_guard),
-                    writer,
-                    Arc::new(move || open_disk_reader(&path, timeout)),
-                )
-            }
-            Location::Memory => {
-                let uri = memory_uri();
-                let writer = open_memory(&uri, options.busy_timeout, false)?;
-                let timeout = options.busy_timeout;
-                (
-                    None,
-                    writer,
-                    Arc::new(move || open_memory(&uri, timeout, true)),
-                )
-            }
-        };
+    let (lock_guard, mut writer, open_reader): (
+        Option<Arc<DirectoryLock>>,
+        Connection,
+        ReaderFactory,
+    ) = match location {
+        Location::Disk(layout) => {
+            let lock_guard = Arc::new(lock_layout(&layout)?);
+            let path = layout.database_path();
+            let writer = open_disk_writer(&path, options.synchronous, options.busy_timeout)?;
+            let timeout = options.busy_timeout;
+            (
+                Some(lock_guard),
+                writer,
+                Arc::new(move || open_disk_reader(&path, timeout)),
+            )
+        }
+        Location::Memory => {
+            let uri = memory_uri();
+            let writer = open_memory(&uri, options.busy_timeout, false)?;
+            let timeout = options.busy_timeout;
+            (
+                None,
+                writer,
+                Arc::new(move || open_memory(&uri, timeout, true)),
+            )
+        }
+    };
     schema.migrate(&mut writer)?;
     let readers = (0..reader_count)
         .map(|_| open_reader())
         .collect::<Result<Vec<_>, _>>()?;
     let queue = WriteQueue::<Job>::new(options.write_queue.get());
     let writer_queue = Arc::clone(&queue);
-    let writer = std::thread::Builder::new()
+    let writer_lock = lock_guard.clone();
+    let (closed, done) = mpsc::channel();
+    let thread = std::thread::Builder::new()
         .name("azuniverse-store-writer".into())
         .spawn(move || {
+            // Dropped in reverse: the database closes, then the lock goes, then `done` hears.
+            let _closed: mpsc::Sender<()> = closed;
+            let _lock = writer_lock;
             let mut db = writer;
             while let Some(job) = writer_queue.recv_blocking() {
                 job(&mut db);
@@ -578,7 +620,7 @@ fn open_blocking(
     Ok(Store {
         inner: Arc::new(Inner {
             queue,
-            writer: Mutex::new(Some(writer)),
+            writer: Mutex::new(Some(Writer { thread, done })),
             readers: ReaderPool::new(readers),
             open_reader,
             lock: Mutex::new(lock_guard),
