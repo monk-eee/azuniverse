@@ -6,29 +6,43 @@ SPDX SBOM, and signed build-provenance conventions.
 
 ## Preview and publish
 
-1. **Preview first:** Run **Release** manually (`workflow_dispatch`) from
-   `main` to build a `release-preview` artifact bundle without creating a GitHub
-   Release. The workflow runs the docs, file-size, package, script, and
-   packaging unit tests, the full 3-OS
-   [reusable Rust gate](../.github/workflows/rust.yml), and the 6-target native
-   host binary matrix first. The shared gate uses an Intel Mac; the
-   `aarch64-apple-darwin` job runs the full Rust tests on Apple silicon before
-   it packages that archive.
-2. **Check the version:** Confirm `[workspace.package].version` in
+1. **Check the version:** Confirm `[workspace.package].version` in
    [Cargo.toml](../Cargo.toml), internal `azuniverse-*` path dependency pins
    across all 15 crates, [Cargo.lock](../Cargo.lock), and
    [CHANGELOG.md](../CHANGELOG.md). Run `python packaging/release.py version` to
    verify the workspace version and internal pins offline.
-3. **Tag and publish:** Push a tag matching the workspace version (such as
-   `v0.2.0`). A tag/manifest mismatch fails the workflow immediately. On a valid
-   tag, the workflow builds and smoke-tests the `azuniverse` host binary across
-   six native targets, packages each binary with `LICENSE-MIT` and
-   `LICENSE-APACHE`, packages the workspace source tarball, copies both license
-   texts, generates a Cargo SPDX 2.3 SBOM verified against every registry crate
-   in `Cargo.lock`, writes `SHA256SUMS`, renders `azuniverse.rb` for Homebrew,
-   signs GitHub build provenance for every artifact, and publishes the GitHub
-   Release. Versions with a prerelease suffix (such as `0.2.0-rc.1`) publish as
-   prereleases.
+2. **Run a preview of the commit you will tag:** Once it's on `main`, run
+   **Release** manually (`gh workflow run release.yml --ref main`). This builds and
+   tests every file of the release and publishes nothing. It runs:
+   - the docs, file-size, package, script and packaging checks, and the 3-OS
+     [reusable Rust gate](../.github/workflows/rust.yml), which uses an Intel Mac
+   - a build and smoke test of the `azuniverse` host binary on six native targets,
+     each packaged with `LICENSE-MIT` and `LICENSE-APACHE`
+   - the full Rust tests on Apple silicon, and the binary from the finished
+     Apple silicon archive
+
+   The `release-preview` bundle adds the workspace source, a Cargo SPDX 2.3 SBOM
+   verified against every registry crate in `Cargo.lock`, `SHA256SUMS`, and
+   `azuniverse.rb` for Homebrew.
+
+   GitHub sometimes has no Apple silicon Mac free for hours. That holds up only
+   this preview. If a job is dropped, rerun the failed jobs; the finished ones are
+   kept. If `main` moves on, you can still tag the previewed commit.
+3. **Tag that commit:** Push a tag matching the workspace version (such as
+   `v0.2.0`). The tag builds nothing. It fetches the bundle from the preview,
+   checks it, signs GitHub build provenance for every file and publishes the
+   GitHub Release. It needs no Mac. Versions with a prerelease suffix (such as
+   `0.2.0-rc.1`) publish as prereleases.
+
+The tag's run fails without publishing if:
+
+- the tag doesn't match `Cargo.toml`, or the commit isn't on `main`
+- no preview of that exact commit passed; pull requests and forks don't count
+- the bundle doesn't match the SHA-256 digest GitHub recorded for it, its
+  `SHA256SUMS`, or the version
+- the bundle has expired. GitHub keeps it for 90 days. Run a new preview of that
+  commit, then rerun the failed job: `gh workflow run release.yml --ref vX.Y.Z`
+  previews a commit that is already tagged.
 
 Verify any downloaded release artifact from the public repository:
 
@@ -39,6 +53,8 @@ gh attestation verify azuniverse-<version>-src.tar.gz --repo monk-eee/azuniverse
 ```
 
 GitHub build-provenance attestations are not operating-system code signatures.
+They name the release workflow, the tag and its commit. The files were compiled by
+the preview of that same commit; the release run's summary links to it.
 
 ## Host binary distribution
 

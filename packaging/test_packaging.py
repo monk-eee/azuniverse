@@ -18,9 +18,10 @@ import unittest
 import zipfile
 
 if __package__:
-    from . import homebrew, release
+    from . import homebrew, preview, release
 else:
     import homebrew
+    import preview
     import release
 
 
@@ -550,6 +551,85 @@ class HomebrewFormulaTests(unittest.TestCase):
                 homebrew.main(["--version", "v0.2.0", "--checksums", str(sums)])
             self.assertEqual(exited.exception.code, 1)
             self.assertIn("missing required Homebrew checksums", stderr.getvalue())
+
+
+class PreviewTests(unittest.TestCase):
+    REPO = "monk-eee/azuniverse"
+    COMMIT = "a" * 40
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.output = Path(directory.name) / "dist"
+        self.files = {name: name.encode() for name in release.expected_assets("1.2.3")}
+        self.files["SHA256SUMS"] = "".join(
+            f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in self.files.items()
+        ).encode()
+        self.files["azuniverse.rb"] = b"formula"
+        self.run = {
+            "id": 7,
+            "html_url": "https://example.invalid/runs/7",
+            "path": preview.WORKFLOW,
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "conclusion": "success",
+            "head_sha": self.COMMIT,
+            "head_repository": {"full_name": self.REPO},
+        }
+        self.artifact = {"id": 9, "name": preview.BUNDLE, "expired": False, "expires_at": "2027-01-01"}
+
+    def fetch(self, version="1.2.3"):
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            for name, data in self.files.items():
+                archive.writestr(name, data)
+        digest = "sha256:" + hashlib.sha256(packed.getvalue()).hexdigest()
+        artifact = {"digest": digest, **self.artifact}
+
+        def api(path):
+            if path.endswith("/artifacts/9/zip"):
+                return packed.getvalue()
+            if "/runs/7/artifacts?" in path:
+                return json.dumps({"artifacts": [artifact]}).encode()
+            self.assertIn(f"head_sha={self.COMMIT}", path)
+            return json.dumps({"workflow_runs": [self.run]}).encode()
+
+        return preview.fetch(api, self.REPO, self.COMMIT, version, self.output)
+
+    def test_returns_the_tested_files_unchanged(self):
+        self.assertEqual(self.fetch(), self.run["html_url"])
+        self.assertEqual({p.name: p.read_bytes() for p in self.output.iterdir()}, self.files)
+
+    def test_refuses_every_other_run(self):
+        for key, value in {
+            "path": ".github/workflows/ci.yml",
+            "event": "pull_request",
+            "status": "in_progress",
+            "conclusion": "failure",
+            "head_sha": "b" * 40,
+            "head_repository": {"full_name": "someone/azuniverse"},
+        }.items():
+            with self.subTest(key), self.assertRaisesRegex(ValueError, "no successful preview"):
+                good, self.run = self.run, {**self.run, key: value}
+                try:
+                    self.fetch()
+                finally:
+                    self.run = good
+
+    def test_refuses_expired_altered_or_mismatched_files(self):
+        self.artifact["expired"] = True
+        with self.assertRaisesRegex(ValueError, "expired on 2027-01-01. Run a new preview"):
+            self.fetch()
+        self.artifact.update(expired=False, digest="sha256:" + "0" * 64)
+        with self.assertRaisesRegex(ValueError, "digest"):
+            self.fetch()
+        del self.artifact["digest"]
+        with self.assertRaisesRegex(ValueError, "not a complete 1.2.4 release"):
+            self.fetch("1.2.4")
+        self.output = self.output.with_name("altered")
+        self.files["LICENSE-MIT"] = b"altered"
+        with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
+            self.fetch()
 
 
 class ReleaseWorkflowAlignmentTests(unittest.TestCase):
