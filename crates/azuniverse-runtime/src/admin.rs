@@ -12,8 +12,8 @@ use azuniverse_clock::Clock;
 use serde_json::{Map, Value};
 use tokio::net::TcpListener;
 
-use crate::Shutdown;
 use crate::health::{HealthRegistry, Readiness};
+use crate::{AdminAccess, Shutdown};
 
 const PROMETHEUS_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -25,7 +25,8 @@ pub type StatusFields = Arc<dyn Fn() -> Map<String, Value> + Send + Sync>;
 pub type MetricsRenderer = Arc<dyn Fn(Duration) -> String + Send + Sync>;
 
 /// Builder for the admin router: `/healthz`, `/readyz`, `/status`, optional
-/// `/metrics`, and product extension routes.
+/// `/metrics`, and product extension routes. Every route is behind
+/// [`AdminAccess`].
 pub struct Admin {
     product: String,
     version: String,
@@ -35,6 +36,7 @@ pub struct Admin {
     clock: Option<Arc<dyn Clock>>,
     health: Option<HealthRegistry>,
     extension: Option<Router>,
+    access: AdminAccess,
 }
 
 impl Admin {
@@ -50,6 +52,7 @@ impl Admin {
             clock: None,
             health: None,
             extension: None,
+            access: AdminAccess::new(),
         }
     }
 
@@ -94,7 +97,8 @@ impl Admin {
         self
     }
 
-    /// Adds product admin routes, such as clock or fault controls. They serve
+    /// Adds product admin routes, such as clock or fault controls, behind the
+    /// [`AdminAccess`] policy. They serve
     /// every request the shared routes do not match, so they can neither
     /// replace nor collide with the shared routes.
     pub fn with_routes(mut self, routes: Router) -> Self {
@@ -105,7 +109,20 @@ impl Admin {
         self
     }
 
-    /// Builds the router; `admin_url` is reported by `/status`.
+    /// Replaces the default policy, which answers loopback names only, for
+    /// example to add the names given with `--allow-admin-host`.
+    pub fn with_access(mut self, access: AdminAccess) -> Self {
+        self.access = access;
+        self
+    }
+
+    /// Builds the router; `admin_url` is reported by `/status`. Requests the
+    /// [`AdminAccess`] policy refuses get 403 before routing.
+    ///
+    /// Add every route with [`Self::with_routes`] first. The policy covers the
+    /// routes that exist when this is called, so anything added to the returned
+    /// router with `route`, `merge` or `nest` is **not** checked. Wrap the final
+    /// router with [`AdminAccess::protect`] if you can't avoid that.
     pub fn into_router(self, admin_url: impl Into<String>) -> Router {
         let state = Arc::new(AdminState {
             product: self.product,
@@ -128,10 +145,11 @@ impl Admin {
             core
         };
         let core = core.with_state(state);
-        match self.extension {
+        let router = match self.extension {
             Some(extension) => core.fallback_service(extension),
             None => core,
-        }
+        };
+        self.access.protect(router)
     }
 }
 
@@ -182,17 +200,20 @@ pub async fn bind_admin(addr: SocketAddr) -> io::Result<TcpListener> {
 }
 
 /// Serves `admin` on `listener` across `arty` workers until `shutdown` is
-/// triggered, then finishes in-flight requests and returns.
+/// triggered, then finishes in-flight requests and returns. The access policy
+/// is fitted to the address with [`AdminAccess::for_listener`].
 ///
 /// # Errors
 ///
 /// Returns the I/O error if the listener address cannot be read.
 pub async fn serve_admin(
     listener: TcpListener,
-    admin: Admin,
+    mut admin: Admin,
     shutdown: Shutdown,
 ) -> io::Result<()> {
-    let admin_url = format!("http://{}", listener.local_addr()?);
+    let address = listener.local_addr()?;
+    admin.access = admin.access.for_listener(address);
+    let admin_url = format!("http://{address}");
     crate::serve_arty::serve_arty(listener, admin.into_router(admin_url), shutdown).await;
     Ok(())
 }

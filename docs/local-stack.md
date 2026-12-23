@@ -22,7 +22,10 @@ Use `http://127.0.0.1:10010` or the URL printed by `azuniverse serve` or
 explorer route, even with `--no-ui`. Use a loopback address or `localhost`
 and the actual admin port. Browsers must send the same HTTP origin when
 they send an `Origin` header. `curl` and product registrations don't need
-an Origin. The explorer cannot forward requests to the host's own listeners.
+an Origin. `/healthz` and `/readyz` answer any host name when there is no
+Origin, so container health checks work. If you bind the host to a
+non-loopback address, other containers can also use its IP address or service
+name. The explorer cannot forward requests to the host's own listeners.
 
 For a trusted product container that already has a route to the host,
 start the host with `--allow-admin-host host.docker.internal` and set
@@ -30,7 +33,8 @@ start the host with `--allow-admin-host host.docker.internal` and set
 For Podman, use `host.containers.internal` instead. Repeat the flag for
 each exact name, without a scheme, port or wildcard. It doesn't change the
 bind address or set up networking. `--ui-allow-remote` doesn't disable the
-admin checks.
+admin checks. An added name reaches the API, but the `/ui` pages answer it only
+with `--ui-allow-remote` as well.
 
 Only opt in to names you control. An allowed name is trusted for the
 whole admin API, including environment export and writes. These checks

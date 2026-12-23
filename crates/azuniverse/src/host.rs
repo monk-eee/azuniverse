@@ -18,8 +18,8 @@ use azuniverse_identity::{
     SigningKey,
 };
 use azuniverse_runtime::{
-    Admin, HealthRegistry, Readiness, RuntimeConfig, Shutdown, StatusFields, bind_admin, exec,
-    serve_arty,
+    Admin, AdminAccess, HealthRegistry, Readiness, RuntimeConfig, Shutdown, StatusFields,
+    bind_admin, exec, serve_arty,
 };
 use azuniverse_trace::{Redactor, RequestLog};
 use ohno::{AppError, IntoAppError as _};
@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use tokio::net::TcpListener;
 
-use crate::{admin_api, admin_guard, ca, cli::HostArgs, observe};
+use crate::{admin_api, ca, cli::HostArgs, observe};
 
 pub(crate) const PRODUCT: &str = "azuniverse";
 const TOKEN_TTL: Duration = Duration::from_secs(3_600);
@@ -254,16 +254,11 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
     if let Some(ui) = ui_routes {
         admin = admin.with_routes(ui);
     }
-    let policy = admin_guard::Policy {
-        port: admin_addr.port(),
-        extra_hosts: args.allow_admin_host.clone(),
-    };
-    let router = admin
-        .into_router(&admin_url)
-        .layer(axum::middleware::from_fn_with_state(
-            policy,
-            admin_guard::guard,
-        ));
+    let access = AdminAccess::new()
+        .allow_hosts(args.access.allow_admin_host.clone())
+        .require_port(admin_addr.port())
+        .for_listener(admin_addr);
+    let router = admin.with_access(access).into_router(&admin_url);
     let stop = shutdown.clone();
     servers.push(exec::spawn(async move {
         serve_arty(admin_listener, router, stop).await;

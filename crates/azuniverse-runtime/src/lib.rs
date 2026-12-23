@@ -3,6 +3,8 @@
 //! - [`RuntimeArgs`] and [`RuntimeCommand`]: the shared `clap` flags and
 //!   operational subcommands, with [`validate_bind_safety`] keeping
 //!   test-clock and fault-injection features on loopback.
+//! - [`AdminAccess`]: which `Host` and `Origin` an admin listener answers,
+//!   with the shared `--allow-admin-host` flag in [`AdminAccessArgs`].
 //! - [`Shutdown`] and [`shutdown_on_signal`]: graceful, testable shutdown.
 //! - [`init_logging`]: JSON or text `tracing` output to stderr or a file.
 //! - [`admin_get`]: the blocking client a `status` command uses.
@@ -30,6 +32,7 @@
 
 #[cfg(feature = "axum")]
 mod admin;
+mod admin_access;
 pub mod boot;
 mod cli;
 mod client;
@@ -42,6 +45,7 @@ mod shutdown;
 
 #[cfg(feature = "axum")]
 pub use admin::{Admin, MetricsRenderer, StatusFields, bind_admin, serve_admin};
+pub use admin_access::{AdminAccess, AdminAccessArgs, AdminRefusal, AllowedHost, InvalidHost};
 pub use boot::{BootOptions, DEFAULT_BLOCKING_THREADS};
 pub use cli::{
     ConfigError, ConformanceCommand, ConformanceFormat, RuntimeArgs, RuntimeCommand, RuntimeConfig,
