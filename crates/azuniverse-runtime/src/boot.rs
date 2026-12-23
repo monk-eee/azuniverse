@@ -88,6 +88,14 @@ fn monitor_policy(monitor: bool) -> MonitorPolicy {
     }
 }
 
+struct DrainLog;
+
+impl Drop for DrainLog {
+    fn drop(&mut self) {
+        crate::drain_log();
+    }
+}
+
 /// Runs the future that `factory` builds on a thread-per-core `arty` runtime
 /// configured by `options` and returns its output.
 ///
@@ -95,6 +103,7 @@ fn monitor_policy(monitor: bool) -> MonitorPolicy {
 /// registered, so it need not be `Send`. When it completes,
 /// the `arty` runtime stops first (cancelling pending tasks and letting
 /// started blocking work finish) before the passive Tokio reactor is dropped.
+/// Then the last log lines are written, see [`crate::drain_log`].
 ///
 /// # Errors
 ///
@@ -107,6 +116,7 @@ where
     F: Future<Output = R>,
     R: Send + 'static,
 {
+    let _drain = DrainLog;
     let parallelism = std::thread::available_parallelism().ok();
     let reactor = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)

@@ -19,7 +19,7 @@ mod workbench;
 use std::{io::Write as _, path::PathBuf, process::ExitCode, time::Duration};
 
 use azuniverse_runtime::{
-    RuntimeConfig, RuntimeDefaults, boot, exec, init_logging, shutdown_on_signal,
+    RuntimeConfig, RuntimeDefaults, boot, exec, init_logging, print_error, shutdown_on_signal,
 };
 use azuniverse_ui::MUTATION_HEADER;
 use clap::Parser as _;
@@ -35,7 +35,7 @@ fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
-            eprintln!("azuniverse: {problem}");
+            print_error(format_args!("azuniverse: {problem}"));
             ExitCode::FAILURE
         }
     }

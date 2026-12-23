@@ -49,6 +49,31 @@ name, and may hold Azure suffixes where anyone can publish a page. If you must
 match by name, use `is_added` on a separate `DataHosts` that holds only the names
 the user trusts as web pages.
 
+## Logs that nobody reads
+
+`init_logging` never waits for whoever reads the log. A thread of its own writes
+the lines, up to 20 ms later; errors are written at once. When a pipe is full
+or a disk is slow, up to 1 MiB of lines wait, and another 256 KiB of errors.
+Lines that don't fit are dropped, and a notice in the log says how many and
+how many of them were errors. When the log goes to standard error, panics go
+through it too.
+
+`boot::block_on` and `boot::block_on_with` write the last lines before they
+return, for up to a second. If your process ends any other way, such as with
+`std::process::exit`, call `drain_log` first. A killed process can lose the last
+20 ms. Use `print_error` instead of `eprintln!` to say why the process ends,
+because `eprintln!` can wait for ever.
+
+Products that don't use `tracing` can use `LogWriter` directly:
+
+```rust,ignore
+let mut log = LogWriter::start(std::io::stderr(), |dropped| format!("{dropped}\n"))?;
+log.catch_panics(); // optional: replaces the process's panic hook
+log.write_all(b"started\n")?;
+log.for_errors().write_all(b"could not save\n")?;
+log.drain(); // before the process ends
+```
+
 ## CPU affinity on Linux
 
 An `arty` async worker can be pinned to one CPU. `exec::spawn_balanced`

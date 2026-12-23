@@ -19,6 +19,14 @@ axum = ["dep:axum", "dep:hyper-util", "dep:tower", "hyper/http1", "hyper/http2",
 name = "admin"
 required-features = ["axum"]
 
+[[test]]
+name = "main_thread_panic"
+harness = false
+
+[[test]]
+name = "unread_log"
+required-features = ["axum"]
+
 [dependencies]
 anyspawn.workspace = true
 arty.workspace = true
@@ -35,6 +43,7 @@ hyper-util = { version = "0.1", default-features = false, features = ["http1", "
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "0.5", default-features = false, features = ["util"], optional = true }
+tracing-core = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["ansi", "fmt", "json", "std"] }
 
 [dev-dependencies]
