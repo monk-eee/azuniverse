@@ -43,6 +43,11 @@ router that `Admin::into_router` returns are not checked. If you call
 plus names you add, for data listeners. Nothing applies it until a product
 calls it.
 
+- Package the host and explorer as a non-root Linux image for amd64 and
+  arm64. The optional `--workbench-listen` socket keeps registration and
+  environment export on private loopback. [Run the Workbench beside product
+  containers](docs/workbench-container.md); publish only on `127.0.0.1`.
+
 ## [0.3.3] - 2026-12-23
 
 **Upgrading from 0.3.2:** Stop the host, replace the `azuniverse` binary and

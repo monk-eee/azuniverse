@@ -13,7 +13,10 @@ SPDX SBOM, and signed build-provenance conventions.
    [reusable Rust gate](../.github/workflows/rust.yml), and the 6-target native
    host binary matrix first. The shared gate uses an Intel Mac; the
    `aarch64-apple-darwin` job runs the full Rust tests on Apple silicon before
-   it packages that archive.
+   it packages that archive. The `image-candidate` artifact contains the
+   [Workbench](workbench-container.md) OCI index built from the two verified
+   Linux archives. Each architecture runs its own read-only, non-root smoke
+   test. A manual run never logs into GHCR or publishes an image.
 2. **Check the version:** Confirm `[workspace.package].version` in
    [Cargo.toml](../Cargo.toml), internal `azuniverse-*` path dependency pins
    across all 15 crates, [Cargo.lock](../Cargo.lock), and
@@ -28,7 +31,13 @@ SPDX SBOM, and signed build-provenance conventions.
    in `Cargo.lock`, writes `SHA256SUMS`, renders `azuniverse.rb` for Homebrew,
    signs GitHub build provenance for every artifact, and publishes the GitHub
    Release. Versions with a prerelease suffix (such as `0.2.0-rc.1`) publish as
-   prereleases.
+   prereleases. Only a tag push after both image smoke tests can copy the
+   tested OCI index (including BuildKit SBOM and provenance) to GHCR as
+   `ghcr.io/monk-eee/azuniverse:<version>`. The workflow attests that
+   digest and promotes it to `latest` only after a stable GitHub Release.
+   For the first release, check package visibility and anonymous pulls on
+   both platforms before announcing it. Verify the published index with
+   `gh attestation verify oci://ghcr.io/monk-eee/azuniverse@sha256:<digest> --repo monk-eee/azuniverse`.
 
 Verify any downloaded release artifact from the public repository:
 
@@ -170,9 +179,9 @@ Release for the same tag.
 - **Homebrew tap sync:** `release.yml` generates `azuniverse.rb` as a release
   asset, but `monk-eee/homebrew-tap` and an automated tap-sync workflow are not
   active yet.
-- **Optional container images:** Non-root multi-arch Azure Linux
-  `distroless/base` GHCR images labelled `MIT OR Apache-2.0` can be offered as
-  an optional distribution.
+- **Workbench image:** The [non-root host image](workbench-container.md)
+  uses a digest-pinned Debian slim base and the native Linux release
+  binaries. Product images are distributed separately.
 
 See [specification §10](specs/azuniverse.md#10-versioning-release-and-publishing)
 and [conventions](conventions.md#still-ahead).
