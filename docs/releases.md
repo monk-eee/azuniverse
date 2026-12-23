@@ -62,8 +62,7 @@ alongside `LICENSE-MIT` and `LICENSE-APACHE`.
 - **`cargo-binstall`:** [`crates/azuniverse/Cargo.toml`](../crates/azuniverse/Cargo.toml)
   declares `[package.metadata.binstall]` pointing at the tagged GitHub Release
   archives (`.tar.gz` by default, `.zip` overrides for both Windows MSVC
-  targets). Once a tagged release with native archives is published, users can
-  install prebuilt binaries with:
+  targets). Install the prebuilt binary with:
 
   ```sh
   cargo binstall azuniverse
@@ -75,14 +74,30 @@ alongside `LICENSE-MIT` and `LICENSE-APACHE`.
   `Cargo.toml` (`license = "MIT OR Apache-2.0"` → `license any_of: ["MIT", "Apache-2.0"]`),
   covering macOS ARM64/Intel and Linux ARM64/Intel archives with SHA-256
   checksums and a `test do` block asserting `azuniverse --version`. The release
-  bundle attaches `azuniverse.rb`; automated push syncing to a `monk-eee/homebrew-tap`
-  repository is not active yet.
+  bundle attaches `azuniverse.rb`. Homebrew installs from the
+  [tap formula](https://github.com/monk-eee/homebrew-tap/blob/main/Formula/azuniverse.rb),
+  not directly from the release asset. Check both before announcing an update.
 
 Run the packaging unit tests locally with stdlib Python 3.11+:
 
 ```sh
 python -m unittest discover -s packaging -p "test_*.py"
 ```
+
+### Update the Homebrew tap
+
+For a stable release, wait for the release workflow to finish successfully,
+including the Apple silicon tests. Compare the published formula with the
+tap and check all four archive URLs and digests against the release's
+`SHA256SUMS`. If the tap is behind, submit the verified formula as
+`Formula/azuniverse.rb` in [monk-eee/homebrew-tap](https://github.com/monk-eee/homebrew-tap).
+Do not overwrite a newer version. For example, the
+[v0.3.3 release](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.3)
+needed a [separate tap update](https://github.com/monk-eee/homebrew-tap/commit/a01c2f7044ea4433dbf5346c210e00a54a826b16).
+
+After the tap update lands, verify an existing installation with `brew update`,
+`brew upgrade monk-eee/tap/azuniverse` and `azuniverse --version`. For a new
+installation, use `brew install monk-eee/tap/azuniverse` instead of `brew upgrade`.
 
 ## crates.io publishing
 
@@ -167,9 +182,8 @@ Release for the same tag.
 - **Registry automation:** `release-plz` is not active yet; adopt it after
   validating end-to-end releases so downstream products can pin exact registry
   versions without manual bump PRs.
-- **Homebrew tap sync:** `release.yml` generates `azuniverse.rb` as a release
-  asset, but `monk-eee/homebrew-tap` and an automated tap-sync workflow are not
-  active yet.
+- **Homebrew tap sync:** The tap is live. Automate the
+  [separate update](#update-the-homebrew-tap) after verified stable releases.
 - **Optional container images:** Non-root multi-arch Azure Linux
   `distroless/base` GHCR images labelled `MIT OR Apache-2.0` can be offered as
   an optional distribution.

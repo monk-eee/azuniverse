@@ -29,6 +29,13 @@ cargo install azuniverse --locked
 azuniverse serve --in-memory
 ```
 
+**Upgrading from 0.3.2 or earlier?** Stop the host, run `brew update` and
+`brew upgrade monk-eee/tap/azuniverse`, then check `azuniverse --version`
+before restarting. [v0.3.3](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.3)
+adds checks that reject admin requests from other websites. Loopback needs
+no new flags. For containers or remote access, see the
+[admin host settings](docs/local-stack.md#connecting-to-the-host-admin-api).
+
 Export shell environment variables for registered services or export the local dev CA:
 
 ```sh
@@ -36,7 +43,7 @@ eval "$(azuniverse env --shell sh)"
 azuniverse --location ./data ca export --format pem --output ./azuniverse-ca.pem
 ```
 
-To boot the whole `az*` stack (Storage + Key Vault + Service Bus + Entra ID + Container Registry + Workbench UI) in one command, see the [local stack guide](docs/local-stack.md).
+To run several emulators together, see the [local stack guide](docs/local-stack.md).
 
 ## Status
 
@@ -131,14 +138,18 @@ AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecur
 AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --registry http://127.0.0.1:5000
 ```
 
+The table lists direct Azuniverse pins from the manifests for Azuifer 0.5.3,
+Azcipher 0.2.2, Azbus 0.1.3, Azguard 0.2.0, Azcrate 0.1.2 and Azforge 0.1.0.
+Upgrading the host does not change the libraries already compiled into a product.
+
 | Subservice | Azure service emulated | Protocol & feature surface | Default ports | Azuniverse pins |
 | --- | --- | --- | --- | --- |
-| **[`azuniverse`](https://github.com/monk-eee/azuniverse)** *(this repo)* | Optional shared host & platform libraries | 14 `azuniverse-*` crates + optional `azuniverse` host (`serve`, `up`, `env`, `ca export`), local CA, dev token issuer, service discovery, loopback explorer proxy, and embedded `/ui` Workbench | `10010` admin/UI, `10011` identity | Nothing in the family |
+| **[`azuniverse`](https://github.com/monk-eee/azuniverse/releases/tag/v0.3.3)** *(this repo)* | Optional shared host & platform libraries | 14 `azuniverse-*` crates + optional `azuniverse` host (`serve`, `up`, `env`, `ca export`), local CA, dev token issuer, service discovery, loopback explorer proxy, and embedded `/ui` Workbench | `10010` admin/UI, `10011` identity | Host `v0.3.3`; no dependency on product crates |
 | **[`azuifer`](https://github.com/monk-eee/azuifer)** | **Azure Storage** | Blob (block/append/page, leases, snapshots, SAS, conditional headers), Queue (peek/enqueue/visibility TTL), Table (OData query/batch), DFS (ADLS Gen2), and Azure Files — drop-in Azurite-compatible replacement built on `arty` + SQLite WAL | `10000` Blob, `10001` Queue, `10002` Table, `10003` DFS, `10004` Files, `10005` admin | 10 crates at `=0.3.0` (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `testkit`, `tls`, `trace`) |
 | **[`azcipher`](https://github.com/monk-eee/azcipher)** | **Azure Key Vault** | Secrets (versioning, soft-delete, purge, expiry), Cryptographic Keys (RSA/EC generate, sign/verify, wrap/unwrap, encrypt/decrypt), and Certificates over HTTPS using the shared local dev CA | `10020` vault (HTTPS), `10021` admin | 9 crates at `=0.3.0` (`clock`, `discovery`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`) |
 | **[`azbus`](https://github.com/monk-eee/azbus)** | **Azure Service Bus** | Native AMQP 1.0 + HTTP/AtomPub management & WebSockets: queues, topics, subscriptions, SQL/correlation filter rules, sessions, PeekLock/ReceiveAndDelete, scheduled delivery, and Dead-Letter Queues (DLQ) with host discovery opt-in | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WS, `10042` admin | 9 crates at `=0.3.0` (`clock`, `events`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` (dev) |
-| **[`azguard`](https://github.com/monk-eee/azguard)** | **Microsoft Entra ID** | Pure-Rust `ring` RS256 OIDC discovery & JWKS, OAuth 2.0 (client credentials, auth code + PKCE `S256` with persona picker, rotating refresh tokens, device code, On-Behalf-Of `jwt-bearer`), App Service/IMDS Managed Identity, group overage + opt-in Graph shim, CAE instant revocation, live key rotation — verified with MISE 2.7.0 and all 5 official Azure SDKs | `10050` OIDC/OAuth/MI, `10051` admin | 8 crates at `=0.3.0` (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` (dev) |
-| **[`azcrate`](https://github.com/monk-eee/azcrate)** | **Azure Container Registry (ACR)** | OCI Distribution v2 (`/v2/*` push/pull, chunked uploads, referrers/ORAS artifacts, multi-arch image indexes), ACR data APIs (`/acr/v1/*`), streaming upstream proxy, seeding, faults, and bearer auth against `Azguard` | `10060` OCI v2 / ACR, `10061` admin | 7 crates at `=0.3.0` (`clock`, `faults`, `identity`, `runtime`, `seed`, `tls`, `trace`), plus `testkit` (dev) |
+| **[`azguard`](https://github.com/monk-eee/azguard)** | **Microsoft Entra ID** | Pure-Rust `ring` RS256 OIDC discovery & JWKS, OAuth 2.0 (client credentials, auth code + PKCE `S256` with persona picker, rotating refresh tokens, device code, On-Behalf-Of `jwt-bearer`), App Service/IMDS Managed Identity, group overage + opt-in Graph shim, CAE instant revocation, live key rotation — verified with MISE 2.7.0 and all 5 official Azure SDKs | `10050` OIDC/OAuth/MI, `10051` admin | 7 crates at `=0.3.0` (`clock`, `faults`, `identity`, `runtime`, `seed`, `store`, `tls`), plus `bench` (dev) |
+| **[`azcrate`](https://github.com/monk-eee/azcrate)** | **Azure Container Registry (ACR)** | OCI Distribution v2 (`/v2/*` push/pull, chunked uploads, referrers/ORAS artifacts, multi-arch image indexes), ACR data APIs (`/acr/v1/*`), streaming upstream proxy, seeding, faults, and bearer auth against `Azguard` | `10060` OCI v2 / ACR, `10061` admin | 8 crates at `=0.3.0` (`clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `tls`, `trace`), plus `testkit` (dev) |
 | **[`azforge`](https://github.com/monk-eee/azforge)** | **GitHub and Azure Repos** | Clone, fetch and push with Git. [Browse files and commits](docs/local-stack.md#optional-local-git-with-azforge) in Azuniverse. | `10070` Git and APIs, `10071` admin | 6 crates at `=0.3.0` (`clock`, `discovery`, `identity`, `runtime`, `seed`, `tls`) |
 | *(future)* Event Grid emulator | **Azure Event Grid** | Dedicated local Event Grid broker for Blob and custom topic subscriptions (delivery envelopes already live in `azuniverse-events`) | `10030` API, `10031` admin *(reserved)* | Planned |
 
@@ -164,7 +175,9 @@ AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --registry
 
 ## Use the `az*` stack in CI (GitHub Actions & Azure DevOps)
 
-Each `az*` emulator publishes a pinned multi-arch GHCR container (`linux/amd64`, `linux/arm64`), Homebrew formula, crates.io package, and signed native archives, so you can pull in only the Azure services your test suite needs.
+Choose the services your tests need and pin each image separately. Distribution
+channels vary by product: for example, [Azforge v0.1.0](https://github.com/monk-eee/azforge/releases/tag/v0.1.0)
+provides native archives but no crates.io package.
 
 ### GitHub Actions (multi-service example: Storage + Service Bus + Entra ID)
 
