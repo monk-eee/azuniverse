@@ -56,6 +56,23 @@ pub enum Settings {
 }
 
 impl Settings {
+    /// DNS names in the leaf certificate the operator supplied, so a listener can
+    /// answer them. Empty for [`Self::Generate`], whose names the caller chose.
+    ///
+    /// Reads the files with the same rules as [`Self::build`]. Call it off async
+    /// executor threads.
+    ///
+    /// # Errors
+    ///
+    /// Returns the loading or decoding error.
+    pub fn certificate_names(&self) -> Result<Vec<String>, TlsError> {
+        match self {
+            Self::Pem { cert, key } => Identity::load_pem(cert, key)?.dns_names(),
+            Self::Pfx { path, password } => Identity::load_pfx(path, password)?.dns_names(),
+            Self::Generate => Ok(Vec::new()),
+        }
+    }
+
     /// CLI values take precedence field by field. `None` means TLS is disabled.
     pub fn resolve(cli: TlsOptions, file: TlsOptions) -> Result<Option<Self>, TlsError> {
         let cert = cli.cert.or(file.cert);
@@ -236,7 +253,10 @@ impl fmt::Display for TlsError {
             }
             Self::InvalidTime => "time is outside the certificate validity window",
             Self::InvalidSan => "invalid DNS or IP subject alternative name",
-            Self::TooManySans => "too many subject alternative names",
+            Self::TooManySans => {
+                "too many names: the certificate would be larger than the 32 KiB that Windows \
+                 clients accept; a wildcard such as *.example.com covers many"
+            }
             Self::InvalidPfx => "invalid PKCS#12 bundle or password",
             Self::MissingPfxIdentity => "PKCS#12 contains no private key with a certificate chain",
             Self::AmbiguousPfxIdentity => "PKCS#12 contains more than one private-key identity",

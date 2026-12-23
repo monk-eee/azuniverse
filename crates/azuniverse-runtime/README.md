@@ -38,6 +38,14 @@ Data listeners need more names. `DataHosts::check` accepts IP addresses,
 single-label and private names, plus the names a product adds, and leaves the
 error format to the product. Nothing applies it for you.
 
+`PageOrigin::of` says whether a request has no `Origin`, comes from a page at
+the same address, or comes from another one, so a product can apply its own
+rule. To trust another page, compare its exact `WebOrigin` with the ones the user
+listed. Don't reuse the listener's `DataHosts` for that: it accepts every private
+name, and may hold Azure suffixes where anyone can publish a page. If you must
+match by name, use `is_added` on a separate `DataHosts` that holds only the names
+the user trusts as web pages.
+
 ## CPU affinity on Linux
 
 An `arty` async worker can be pinned to one CPU. `exec::spawn_balanced`

@@ -1,6 +1,6 @@
 # ADR-0017: Check Host and Origin on every admin listener
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -30,7 +30,8 @@ before the body is read. It is on by default and has no switch to turn it off.
 - `/healthz` and `/readyz` skip the `Host` rule when there is no `Origin`.
   Container probes send a service name or an IP address, and the answer
   is one word.
-- Refusals are 403 with a JSON body whose text names the flag.
+- Refusals are 403 with a JSON body. A `Host` refusal names the flag; an
+  `Origin` refusal says to open the API directly.
 
 The policy covers the routes given to `Admin::with_routes`. Routes added to
 the router that `into_router` returns are not checked. A wrapper type would
@@ -71,9 +72,9 @@ An internet site can't point a private name at this machine. Someone on the
 same local network who answers name lookups might. That applies to every
 listener that isn't on loopback, whether it is published from a container or
 started with `--bind 0.0.0.0`. The whole admin API is at stake, which in
-Azguard includes minting tokens. We accept this because such a listener has no
-login either: anyone who can reach it can already call it. Bind to loopback, or
-publish container ports on `127.0.0.1` only.
+Azguard includes minting tokens. Publishing on `127.0.0.1` stops direct access
+from other machines. It doesn't stop this case, which we accept because it
+needs an attacker on the same network and a page open in the user's browser.
 
 A caller that uses a public name,
 or reaches a loopback listener as `host.docker.internal`, gets 403 until the

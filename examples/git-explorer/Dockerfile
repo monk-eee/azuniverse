@@ -1,5 +1,5 @@
 FROM docker.io/library/debian:trixie-slim
-ARG VERSION=0.3.3
+ARG VERSION=0.3.4
 RUN set -eu; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl; \

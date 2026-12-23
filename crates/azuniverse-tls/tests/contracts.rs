@@ -149,7 +149,7 @@ fn restarts_keep_root_identity_and_issue_verifiable_leaves() {
 fn pem_and_pkcs12_round_trip_through_server_loader() {
     let (_temp, path) = directory();
     let ca = LocalCa::load_or_create(&path, now()).unwrap();
-    let leaf = ca.issue_server(&[], now()).unwrap();
+    let leaf = ca.issue_server(&["*.example.com"], now()).unwrap();
     let cert = path.join("server.pem");
     let key = path.join("server.key");
     let pfx = path.join("server.pfx");
@@ -168,6 +168,12 @@ fn pem_and_pkcs12_round_trip_through_server_loader() {
         },
         Settings::Generate,
     ] {
+        let mut names = settings.certificate_names().unwrap();
+        names.sort();
+        match settings {
+            Settings::Generate => assert!(names.is_empty()),
+            _ => assert_eq!(names, ["*.example.com", "localhost"]),
+        }
         let tls = settings.build(&path, &[], now()).unwrap();
         handshake(
             tls.config,
@@ -260,10 +266,6 @@ fn invalid_configuration_and_material_fail_without_key_details() {
             Err(TlsError::InvalidSan)
         ));
     }
-    assert!(matches!(
-        ca.issue_server(&["test.localhost"; 65], now()),
-        Err(TlsError::TooManySans)
-    ));
     let first = ca.issue_server(&[], now()).unwrap();
     let other = ca.issue_server(&[], now()).unwrap();
     assert!(matches!(
@@ -990,4 +992,33 @@ fn self_signed_leaf_load_or_create_split_persists_validates_and_rejects_unsafe_i
         matches!(try_sub(), Err(TlsError::Io { source, .. }) if source.kind() == ErrorKind::NotFound)
     );
     assert!(!sk.exists());
+}
+
+#[test]
+fn names_are_limited_by_what_clients_accept_not_by_count() {
+    let (_temp, path) = directory();
+    let ca = LocalCa::load_or_create(&path, now()).unwrap();
+    let names: Vec<_> = (0..900)
+        .map(|n| format!("service-{n:05}.region.example.invalid"))
+        .collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let size = |identity: &Identity| -> usize {
+        identity.certificates().iter().map(|cert| cert.len()).sum()
+    };
+
+    let issued = ca.issue_server(&names[..800], now()).unwrap();
+    assert!(size(&issued) <= 32 * 1024);
+    let leaf = SelfSignedLeaf::generate(&names[..800], now()).unwrap();
+    assert!(size(leaf.identity()) <= 32 * 1024);
+
+    assert!(matches!(
+        ca.issue_server(&names, now()),
+        Err(TlsError::TooManySans)
+    ));
+    assert!(matches!(
+        SelfSignedLeaf::load_or_create(&path, &names, now()),
+        Err(TlsError::TooManySans)
+    ));
+    assert!(!path.join(SELF_SIGNED_BUNDLE_NAME).exists());
+    assert!(ca.issue_server(&["test.localhost"; 900], now()).is_ok());
 }

@@ -17,7 +17,7 @@ const HTTP_PORT: u16 = 80;
 /// Last labels that public DNS never serves.
 const PRIVATE_SUFFIXES: [&str; 5] = ["localhost", "internal", "local", "invalid", "test"];
 
-/// An exact extra name a listener answers to, without a scheme,
+/// An exact extra name or IP address a listener answers to, without a scheme,
 /// wildcard, port or path.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AllowedHost(pub(crate) String);
@@ -34,6 +34,10 @@ impl FromStr for AllowedHost {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         };
+        if let Ok(ip) = value.parse::<Ipv6Addr>() {
+            // As `Host` and `Origin` write it.
+            return Ok(Self(format!("[{ip}]")));
+        }
         if value.len() > 253 || !value.split('.').all(label) {
             return Err(InvalidHost);
         }
@@ -251,12 +255,21 @@ impl fmt::Display for AdminRefusal {
 
 impl std::error::Error for AdminRefusal {}
 
-/// The single name and port the client addressed. HTTP/2 and absolute-form
-/// requests carry it in the URI; a `Host` header must then agree.
+/// The single name and port the client addressed, with 80 for a missing port.
 pub(crate) fn target<'a>(uri: &'a Uri, headers: &'a HeaderMap) -> Option<(&'a str, u16)> {
+    let (name, port) = requested(uri, headers)?;
+    Some((name, port.unwrap_or(HTTP_PORT)))
+}
+
+/// The single name and optional port the client addressed. HTTP/2 and
+/// absolute-form requests carry it in the URI; a `Host` header must then agree.
+pub(crate) fn requested<'a>(
+    uri: &'a Uri,
+    headers: &'a HeaderMap,
+) -> Option<(&'a str, Option<u16>)> {
     let mut hosts = headers.get_all(HOST).iter();
     let header = match hosts.next() {
-        Some(value) => Some(split_authority(value.to_str().ok()?)?),
+        Some(value) => Some(split_host_port(value.to_str().ok()?)?),
         None => None,
     };
     if hosts.next().is_some() {
@@ -265,14 +278,21 @@ pub(crate) fn target<'a>(uri: &'a Uri, headers: &'a HeaderMap) -> Option<(&'a st
     let Some(authority) = uri.authority() else {
         return header;
     };
-    let addressed = split_authority(authority.as_str())?;
+    let addressed = split_host_port(authority.as_str())?;
     header
-        .is_none_or(|(name, port)| name.eq_ignore_ascii_case(addressed.0) && port == addressed.1)
+        .is_none_or(|(name, port)| {
+            name.eq_ignore_ascii_case(addressed.0)
+                && port.unwrap_or(HTTP_PORT) == addressed.1.unwrap_or(HTTP_PORT)
+        })
         .then_some(addressed)
 }
 
-/// Splits `name[:port]`. The name keeps any user info, so it matches nothing.
 fn split_authority(value: &str) -> Option<(&str, u16)> {
+    split_host_port(value).map(|(name, port)| (name, port.unwrap_or(HTTP_PORT)))
+}
+
+/// Splits `name[:port]`. The name keeps any user info, so it matches nothing.
+pub(crate) fn split_host_port(value: &str) -> Option<(&str, Option<u16>)> {
     let end = if value.starts_with('[') {
         value.find(']')? + 1
     } else {
@@ -280,14 +300,24 @@ fn split_authority(value: &str) -> Option<(&str, u16)> {
     };
     let (name, rest) = value.split_at_checked(end)?;
     if rest.is_empty() {
-        return Some((name, HTTP_PORT));
+        return Some((name, None));
     }
     let digits = rest.strip_prefix(':')?;
     if !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     let port = digits.parse().ok().filter(|port| *port != 0)?;
-    Some((name, port))
+    Some((name, Some(port)))
+}
+
+/// Lowercase, with IPv6 addresses in brackets and in their shortest form.
+pub(crate) fn normal_host(host: &str) -> Option<String> {
+    if let Some(rest) = host.strip_prefix('[') {
+        let ip = rest.strip_suffix(']')?.parse::<Ipv6Addr>().ok()?;
+        return Some(format!("[{ip}]"));
+    }
+    let host = host.parse::<AllowedHost>().ok()?;
+    Some(host.0.to_ascii_lowercase())
 }
 
 fn is_loopback(name: &str) -> bool {

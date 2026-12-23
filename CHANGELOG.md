@@ -5,6 +5,12 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.3.4] - 2026-12-23
+
+**Upgrading from 0.3.3:** Stop the host, replace the `azuniverse` binary and
+restart it with the same options. Names you added with `--allow-admin-host`
+still work. Admin refusals are now JSON instead of plain text.
+
 **Security:** Products that serve their admin API with `serve_admin` now
 refuse requests from other websites, as the `azuniverse` host does from
 v0.3.3. Azguard, Azbus and Azcrate get this when they update to this version.
@@ -23,8 +29,9 @@ answers depends on where it listens:
 Any published port works. For another name, start that product with
 `--allow-admin-host NAME`, without a port, and repeat the flag for each name.
 You need it, for example, when a container calls a product running outside
-containers as `host.docker.internal`. Refusals are 403 with a JSON body that
-names the flag. `/healthz` and `/readyz` answer any name.
+containers as `host.docker.internal`. Refusals are 403 with a JSON body. If the
+name was the problem, the body names the flag. `/healthz` and `/readyz` answer
+any name when the request has no `Origin` header, as container probes don't.
 
 This isn't a login. Anyone who can reach a listener that isn't on loopback can
 use its whole admin API, so publish container ports on `127.0.0.1` only.
@@ -40,13 +47,26 @@ Flatten `AdminAccessArgs` into `serve` and pass the result to
 router that `Admin::into_router` returns are not checked. If you call
 `into_router` yourself, use `AdminAccess::for_listener`. Servers that don't use
 `axum` call `AdminAccess::check`. `DataHosts` offers the same private names,
-plus names you add, for data listeners. Nothing applies it until a product
-calls it.
+plus names you add, for data listeners. `PageOrigin` says which web page sent a
+request, and `azuniverse_tls::Settings::certificate_names` returns the names in
+a supplied certificate. Nothing applies these until a product calls them.
 
 - Package the host and explorer as a non-root Linux image for amd64 and
   arm64. The optional `--workbench-listen` socket keeps registration and
   environment export on private loopback. [Run the Workbench beside product
   containers](docs/workbench-container.md); publish only on `127.0.0.1`.
+
+`azuniverse up` now checks that every product accepts the clock and fault
+options you asked for before it starts anything. If one doesn't, `up` names the
+product and the option and exits. Before, it started the stack and then shut it
+down. Azcipher and Azcrate still need options that `up` can't pass. If one of
+them fails to start, `up` now suggests the option it probably needs.
+
+**Certificates:** `azuniverse-tls` no longer stops at 64 names on a generated
+certificate. It stops when the certificate would be larger than 32 KiB, which is
+the most Windows clients accept. That's room for about 800 names of 35 characters.
+
+Explorer pages show the reason when a product refuses a request.
 
 ## [0.3.3] - 2026-12-23
 

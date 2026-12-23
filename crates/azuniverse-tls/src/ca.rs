@@ -5,7 +5,10 @@ use rcgen::{
     BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
     KeyIdMethod, KeyPair, KeyUsagePurpose,
 };
-use rustls::{ServerConfig, pki_types::PrivatePkcs8KeyDer};
+use rustls::{
+    ServerConfig,
+    pki_types::{CertificateDer, PrivatePkcs8KeyDer},
+};
 use time::{Duration, OffsetDateTime};
 use x509_parser::prelude::parse_x509_certificate;
 
@@ -16,7 +19,9 @@ pub const CA_BUNDLE_NAME: &str = "local-ca.pem";
 /// One private, atomically published self-signed leaf certificate-and-key bundle.
 pub const SELF_SIGNED_BUNDLE_NAME: &str = "local-leaf.pem";
 const DEFAULT_NAMES: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
-const MAX_EXTRA_SANS: usize = 64;
+// Windows' Schannel refuses a certificate message larger than 32 KiB. OpenSSL
+// allows about 100 KB. The rest of the message needs a few bytes per certificate.
+const MAX_CHAIN_DER: usize = 32 * 1024 - 64;
 
 /// A persistent self-signed development root. Export only its public certificate for trust.
 pub struct LocalCa {
@@ -87,8 +92,10 @@ impl LocalCa {
         let cert = params
             .signed_by(&key, &self.issuer)
             .map_err(|_| TlsError::CertificateGeneration)?;
+        let chain = vec![cert.der().clone(), self.identity.chain[0].clone()];
+        check_size(&chain)?;
         Ok(Identity {
-            chain: vec![cert.der().clone(), self.identity.chain[0].clone()],
+            chain,
             key: PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
         })
     }
@@ -274,8 +281,10 @@ impl SelfSignedLeaf {
         let cert = params
             .self_signed(&key)
             .map_err(|_| TlsError::CertificateGeneration)?;
+        let chain = vec![cert.der().clone()];
+        check_size(&chain)?;
         let identity = Identity {
-            chain: vec![cert.der().clone()],
+            chain,
             key: PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
         };
         Self::from_identity(identity, now)
@@ -340,9 +349,6 @@ impl SelfSignedLeaf {
 }
 
 fn server_leaf_params(extra_sans: &[&str]) -> Result<CertificateParams, TlsError> {
-    if extra_sans.len() > MAX_EXTRA_SANS {
-        return Err(TlsError::TooManySans);
-    }
     let mut names = DEFAULT_NAMES.map(str::to_owned).to_vec();
     for &name in extra_sans {
         let name = normalize_san(name)?;
@@ -360,6 +366,13 @@ fn server_leaf_params(extra_sans: &[&str]) -> Result<CertificateParams, TlsError
     params.key_identifier_method = KeyIdMethod::Sha256;
     params.use_authority_key_identifier_extension = true;
     Ok(params)
+}
+
+fn check_size(chain: &[CertificateDer<'_>]) -> Result<(), TlsError> {
+    if chain.iter().map(|cert| cert.len()).sum::<usize>() > MAX_CHAIN_DER {
+        return Err(TlsError::TooManySans);
+    }
+    Ok(())
 }
 
 fn checked_now(now: SystemTime) -> Result<OffsetDateTime, TlsError> {
