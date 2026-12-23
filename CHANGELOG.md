@@ -20,6 +20,18 @@ as well. The store depends on `azuniverse-runtime` for that.
 **A failing `/metrics` says so.** If the code that writes the metrics panicked, the
 answer was an empty page with status 200. Now it's a 500.
 
+**The Workbench's -1h button works.** It always failed before. It now sets the test
+clock one hour back, whether the clock stands still or runs.
+
+**For product owners: shared test clock routes.** `TestClockRoutes` in
+`azuniverse-runtime` answers the five `/clock` requests that the host sends, so that
+its clock can move your product too. It works with and without `axum`. No product
+follows the host's clock until it uses these routes. See
+[ADR-0020](docs/adr.d/0020-share-one-set-of-test-clock-routes.md).
+
+**Clearer errors from the host's `/clock` routes.** A missing or repeated `at` or `by`
+gives a JSON error, like every other bad request there.
+
 ## [0.3.8] - 2026-12-24
 
 **Upgrading from 0.3.7:** Stop the host, replace the `azuniverse` binary and

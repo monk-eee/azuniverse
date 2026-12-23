@@ -29,12 +29,10 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use azuniverse_clock::{
-        PORTABLE_MAX_MILLIS, PORTABLE_MIN_MILLIS, parse_instant, to_unix_millis,
-    };
+    use crate::{PORTABLE_MAX_MILLIS, PORTABLE_MIN_MILLIS, parse_instant, to_unix_millis};
 
     #[test]
-    fn formats_round_trip_through_the_parser() -> Result<(), azuniverse_clock::ParseError> {
+    fn formats_round_trip_through_the_parser() -> Result<(), crate::ParseError> {
         for millis in [
             0,
             -1,

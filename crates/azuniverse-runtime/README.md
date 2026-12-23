@@ -49,6 +49,27 @@ name, and may hold Azure suffixes where anyone can publish a page. If you must
 match by name, use `is_added` on a separate `DataHosts` that holds only the names
 the user trusts as web pages.
 
+## Test clock
+
+`TestClockRoutes` answers `GET /clock` and `POST /clock/set?at=`,
+`/clock/advance?by=`, `/clock/freeze` and `/clock/resume`, as
+[ADR-0020](../../docs/adr.d/0020-share-one-set-of-test-clock-routes.md) describes:
+
+```rust,ignore
+let access = serve.access.resolve(names.as_deref())?;
+let clock_routes = TestClockRoutes::new(config.test_clock, test_clock, access.clone());
+let admin = Admin::new("myproduct", "1.0.0")
+    .with_access(access)
+    .with_routes(clock_routes.into_router());
+```
+
+It refuses other websites, and answers 404 unless the user passed `--test-clock`.
+Pass the setting even if your product always has a clock internally, and test
+that all five paths answer 404 without the flag.
+
+Servers without `axum`, and products with their own handler for one of the paths,
+call `answer(method, uri, headers)`. It returns `None` for other paths.
+
 ## HTTPS listeners
 
 With the `tls` feature, `TlsListener::new(tcp, acceptor)` terminates TLS for

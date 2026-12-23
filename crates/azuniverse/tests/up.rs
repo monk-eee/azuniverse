@@ -123,6 +123,10 @@ fn up_launches_products_fans_out_the_clock_and_stops_them() -> TestResult {
     let advanced = post(&host.admin, "/clock/advance?by=PT1H", "{}")?.json()?;
     assert_eq!(advanced["products"][0]["service"], PRODUCT);
     assert_eq!(advanced["products"][0]["status"], 200);
+    // Back in time, in a form a product might read differently from the host.
+    let set = "/clock/set?at=2025-12-31T10:00:00.1239%2B10:00";
+    assert_eq!(post(&host.admin, set, "{}")?.status, 200);
+    assert_eq!(post(&host.admin, "/clock/set?at=soon", "{}")?.status, 400);
 
     assert!(host.stop()?.success());
     let lines = fs::read_to_string(&log)?;
@@ -148,6 +152,11 @@ fn up_launches_products_fans_out_the_clock_and_stops_them() -> TestResult {
         lines.contains("request POST /clock/advance?by=PT1H"),
         "{lines}"
     );
+    assert!(
+        lines.contains("request POST /clock/set?at=2025-12-31T00:00:00.123Z"),
+        "{lines}"
+    );
+    assert_eq!(lines.matches("/clock/set").count(), 1, "{lines}");
     assert!(
         lines.trim_end().ends_with("stopped"),
         "graceful stop: {lines}"

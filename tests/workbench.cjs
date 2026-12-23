@@ -93,6 +93,26 @@ async function focus(page, origin) {
   await button("Copy redacted curl").waitFor();
 }
 
+// Going back works while the clock stands still and while it runs.
+async function clockBack(page, origin) {
+  const state = async () => (await page.request.get(`${origin}/clock`)).json();
+  const press = async name => {
+    const done = page.waitForResponse(r => r.request().method() === "POST" && r.url().includes("/clock/"));
+    await page.locator("#global-clock").getByRole("button", { name, exact: true }).click();
+    assert.equal((await done).status(), 200, `${name} was refused`);
+    return state();
+  };
+  const start = await state();
+  const back = await press("-1h");
+  assert.equal(start.unix_ms - back.unix_ms, 3600000);
+  assert.equal(back.frozen, true);
+  await page.getByText(back.time.replace(".000Z", "Z"), { exact: true }).waitFor();
+  const running = await press("Resume");
+  const later = await press("-1h");
+  assert.equal(later.frozen, false);
+  assert(Math.abs(running.unix_ms - later.unix_ms - 3600000) < 5000, "a running clock moved back an hour");
+}
+
 async function refs(page, origin) {
   const sha = "a".repeat(40), old = "b".repeat(40);
   const local = url => url.origin === origin;
@@ -169,7 +189,12 @@ async function run() {
     assert(hosts.length, "specify the host binary");
     await screen(browser, hosts[0].admin, "cold", focus);
     await screen(browser, hosts[0].admin, "cold", refs);
-    console.log("Delayed Fleet and Trace focus checks passed");
+    const clocked = await start(path.resolve(process.argv[2]),
+      ["--in-memory", "--no-identity", "--test-clock=2026-01-01T00:00:00Z"], process.env, process.cwd());
+    hosts.unshift(clocked);
+    await screen(browser, clocked.admin, "cold", clockBack);
+    await stop(hosts.shift());
+    console.log("Focus, Git and clock checks passed");
     for (const mode of ["cold", "cpu", "link"]) {
       const samples = hosts.map(() => []);
       const [idle, ticks] = cpu();

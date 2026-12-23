@@ -10,10 +10,10 @@ use axum::{
     response::{IntoResponse as _, Response},
     routing::{delete, get, post},
 };
-use azuniverse_clock::{parse_duration, parse_instant};
+use azuniverse_clock::rfc3339_millis;
 use azuniverse_discovery::{EnvironmentOptions, ServiceAnnouncement};
 use azuniverse_faults::RuleSpec;
-use azuniverse_runtime::{discard_body, exec};
+use azuniverse_runtime::{TestClockRoutes, discard_body, exec};
 use azuniverse_trace::Filter;
 use azuniverse_ui::{MUTATION_HEADER, is_loopback_host, paths};
 use serde::Deserialize;
@@ -23,7 +23,6 @@ use crate::{
     cli::ShellArg,
     client,
     host::{Checkpoint, ClockSnapshot, HostState, PRODUCT},
-    time_fmt::rfc3339_millis,
 };
 
 // Admin JSON is decoded in memory. Bulk data belongs on the streaming explorer.
@@ -32,7 +31,9 @@ const FANOUT_TIMEOUT: Duration = Duration::from_secs(2);
 
 type Host = State<Arc<HostState>>;
 
-pub fn router(state: Arc<HostState>) -> Router {
+/// The admin routes. `clock` checks the same access policy as the listener.
+pub fn router(state: Arc<HostState>, clock: TestClockRoutes) -> Router {
+    let forward = middleware::from_fn_with_state(Arc::clone(&state), forward_clock_change);
     let mut router = Router::new()
         .route(paths::REQUESTS, get(requests))
         .route(
@@ -44,23 +45,16 @@ pub fn router(state: Arc<HostState>) -> Router {
         .route("/discovery/register", post(register))
         .route("/discovery/register/{name}", delete(deregister))
         .route("/env", post(env_export));
-    if state.clock.is_some() {
-        router = router
-            .route(paths::CLOCK, get(clock))
-            .route(paths::CLOCK_SET, post(clock_set))
-            .route(paths::CLOCK_ADVANCE, post(clock_advance))
-            .route(paths::CLOCK_FREEZE, post(clock_freeze))
-            .route(paths::CLOCK_RESUME, post(clock_resume));
-    }
     if state.faults.is_some() {
         router = router
             .route(paths::FAULTS, get(list_faults).post(add_fault))
             .route("/faults/{id}", delete(remove_fault));
     }
     router
+        .with_state(Arc::clone(&state))
+        .merge(clock.into_router().layer(forward))
         .layer(middleware::from_fn(require_mutation_header))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .with_state(Arc::clone(&state))
         .merge(crate::explore::router(state))
 }
 
@@ -89,78 +83,29 @@ pub fn is_loopback_admin_url(url: &str) -> bool {
 // Clock.
 
 fn clock_json(host: &HostState) -> Value {
-    match &host.clock {
-        Some(clock) => {
-            let unix_ms = clock.now_millis();
-            json!({
-                "unix_ms": unix_ms,
-                "time": rfc3339_millis(unix_ms),
-                "frozen": clock.is_frozen(),
-                "offset_ms": clock.offset_millis(),
-            })
-        }
-        None => Value::Null,
-    }
+    host.clock
+        .as_ref()
+        .and_then(|clock| serde_json::from_str(&clock.state().to_json()).ok())
+        .unwrap_or_default()
 }
 
-async fn clock(State(host): Host) -> Response {
-    Json(clock_json(&host)).into_response()
-}
-
-#[derive(Deserialize)]
-struct SetQuery {
-    at: String,
-}
-
-#[derive(Deserialize)]
-struct AdvanceQuery {
-    by: String,
-}
-
-async fn clock_set(State(host): Host, Query(query): Query<SetQuery>) -> Response {
-    let Some(clock) = &host.clock else {
-        return error(StatusCode::NOT_FOUND, "the test clock is off");
+/// Forwards a change the host's own clock accepted.
+async fn forward_clock_change(State(host): Host, request: Request, next: Next) -> Response {
+    let change = (*request.method() == Method::POST).then(|| request.uri().clone());
+    let response = next.run(request).await;
+    let (Some(uri), StatusCode::OK, Some(clock)) = (change, response.status(), &host.clock) else {
+        return response;
     };
-    match parse_instant(&query.at) {
-        Ok(at) => {
-            clock.set(at);
-            let path = format!(
-                "{}?at={}",
-                paths::CLOCK_SET,
-                rfc3339_millis(clock.now_millis())
-            );
-            clock_changed(host, path).await
-        }
-        Err(problem) => error(StatusCode::BAD_REQUEST, problem),
-    }
-}
-
-async fn clock_advance(State(host): Host, Query(query): Query<AdvanceQuery>) -> Response {
-    let Some(clock) = &host.clock else {
-        return error(StatusCode::NOT_FOUND, "the test clock is off");
+    let path = if uri.path() == paths::CLOCK_SET {
+        // The host's exact time, so that a product can't round it differently.
+        let time = rfc3339_millis(clock.now_millis());
+        format!("{}?at={time}", paths::CLOCK_SET)
+    } else {
+        uri.path_and_query()
+            .map(ToString::to_string)
+            .unwrap_or_default()
     };
-    match parse_duration(&query.by) {
-        Ok(by) => {
-            clock.advance(by);
-            let path = format!("{}?by={}", paths::CLOCK_ADVANCE, query.by);
-            clock_changed(host, path).await
-        }
-        Err(problem) => error(StatusCode::BAD_REQUEST, problem),
-    }
-}
-
-async fn clock_freeze(State(host): Host) -> Response {
-    if let Some(clock) = &host.clock {
-        clock.freeze();
-    }
-    clock_changed(host, paths::CLOCK_FREEZE.to_owned()).await
-}
-
-async fn clock_resume(State(host): Host) -> Response {
-    if let Some(clock) = &host.clock {
-        clock.resume();
-    }
-    clock_changed(host, paths::CLOCK_RESUME.to_owned()).await
+    clock_changed(host, path).await
 }
 
 /// Applies the same clock call to every registered product, one at a time.
@@ -313,10 +258,13 @@ async fn create_checkpoint(State(host): Host, Json(request): Json<NewCheckpoint>
         Err(problem) => return error(StatusCode::INTERNAL_SERVER_ERROR, problem),
     };
     let checkpoint = Checkpoint {
-        clock: host.clock.as_ref().map(|clock| ClockSnapshot {
-            unix_ms: clock.now_millis(),
-            offset_ms: clock.offset_millis(),
-            frozen: clock.is_frozen(),
+        clock: host.clock.as_ref().map(|clock| {
+            let state = clock.state();
+            ClockSnapshot {
+                unix_ms: state.unix_ms,
+                offset_ms: state.offset_ms,
+                frozen: state.frozen,
+            }
         }),
         faults,
     };

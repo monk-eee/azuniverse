@@ -5,6 +5,8 @@
 //!   test-clock and fault-injection features on loopback.
 //! - [`AdminAccess`]: which `Host` and `Origin` an admin listener answers,
 //!   with the shared `--allow-admin-host` flag in [`AdminAccessArgs`].
+//! - [`TestClockRoutes`]: the shared `/clock` admin routes behind
+//!   `--test-clock`, with or without `axum`.
 //! - [`DataHosts`] and [`PageOrigin`]: which `Host` names a data listener
 //!   answers, and which web page a request came from. Products opt in.
 //! - [`Shutdown`] and [`shutdown_on_signal`]: graceful, testable shutdown.
@@ -41,6 +43,7 @@ mod admin_access;
 pub mod boot;
 mod cli;
 mod client;
+mod clock_routes;
 mod data_hosts;
 pub mod exec;
 pub mod health;
@@ -67,6 +70,7 @@ pub use cli::{
     RuntimeDefaults, ServeArgs, StatusArgs, TestClockSetting, validate_bind_safety,
 };
 pub use client::{AdminResponse, ClientError, MAX_ADMIN_RESPONSE_BYTES, admin_get, format_uptime};
+pub use clock_routes::TestClockRoutes;
 pub use data_hosts::{DataHosts, UnknownHost};
 pub use exec::ArtyExecutor;
 pub use health::{

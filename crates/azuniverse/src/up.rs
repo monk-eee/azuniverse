@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use azuniverse_clock::rfc3339_millis;
 use azuniverse_runtime::{RuntimeConfig, exec, print_error, shutdown_on_signal};
 use futures_util::{StreamExt as _, stream};
 use ohno::{AppError, IntoAppError as _};
@@ -16,7 +17,7 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-use crate::{cli::UpArgs, host, time_fmt::rfc3339_millis};
+use crate::{cli::UpArgs, host};
 
 /// Set on every product so it can register with the host.
 pub const ADMIN_URL_ENV: &str = "AZUNIVERSE_ADMIN_URL";
