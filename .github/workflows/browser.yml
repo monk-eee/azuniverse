@@ -1,0 +1,43 @@
+name: Published Workbench
+on:
+  push:
+    branches: [test/workbench-v039]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - id: prepared
+        run: |
+          while read -r name version sha; do
+            file="$name-$version-x86_64-unknown-linux-gnu.tar.gz"
+            curl -fsSL "https://github.com/monk-eee/$name/releases/download/v$version/$file" -o "$file"
+            echo "$sha  $file" | sha256sum -c
+            tar xf "$file" "$name"
+          done <<'EOF'
+          azuniverse 0.3.9 1da67b77876e75815346eff3d28ae39ee06612d6079ce9ca4f1812f58b39777b
+          azuifer 0.5.3 647961ecb2dc7198169b1c5ed17455bc26c6df56ed39e68334e8ce16da3f7b28
+          azforge 0.1.2 ce1afcfbef42b770ad7b667be7b9d7b3bad566a0ef344d086eb4db5184e4b6b1
+          azbus 0.2.0 6654c52a0aa04193fb929ff72ed111688f79e714cc03078f85e71cae5a089da3
+          EOF
+          echo "127.0.0.1 workbench.test" | sudo tee -a /etc/hosts
+          echo "$PWD" >> "$GITHUB_PATH"
+          npm install --ignore-scripts --no-save playwright-core@1.58.2
+          node node_modules/playwright-core/cli.js install --with-deps chromium firefox webkit
+      - name: Named Workbench refusal and explicit opt-in
+        run: node tests/workbench-host.cjs "$PWD/azuniverse"
+      - run: node browser.cjs chromium
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+      - run: node browser.cjs firefox
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
+      - run: node browser.cjs webkit
+        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
