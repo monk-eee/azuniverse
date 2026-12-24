@@ -400,16 +400,19 @@ mod system {
     /// Without its access for everybody, a folder of another user would lock out the product.
     pub(super) fn advice(folder: &str, owner: u32, user: Option<u32>) -> String {
         let chmod = format!("chmod go-w '{folder}'");
-        let run = if user.is_some_and(|user| user == owner || user == 0) {
-            format!("Stop the product and run: {chmod}")
-        } else {
-            let user = user.map_or_else(|| "<user>".to_owned(), |user| user.to_string());
-            format!(
-                "The folder belongs to user {owner}, but the product runs as user {user}. Stop \
-                 the product and run as an administrator: chown {user} '{folder}' && {chmod}"
-            )
-        };
-        format!("{run}. For a container, use the folder's path on the host")
+        if user.is_some_and(|user| user == owner || user == 0) {
+            return format!(
+                "Stop the product and run: {chmod}. For a container, use the folder's path on the \
+                 host"
+            );
+        }
+        let user = user.map_or_else(|| "<user>".to_owned(), |user| user.to_string());
+        format!(
+            "The folder belongs to user {owner}, but the product runs as user {user}. Stop the \
+             product and run as an administrator: chown {user} '{folder}' && {chmod}. For a \
+             container, use the folder's path on the host. With rootless Podman, run both commands \
+             in the shell that `podman unshare` opens, because user numbers differ on the host"
+        )
     }
 
     /// Not needed: SQLite gives its side files the mode of the database. And another program may

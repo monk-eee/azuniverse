@@ -20,7 +20,12 @@ data is still there.
 warning "other users of this computer can add and rename files in ..." gave a `chmod`
 command that locked the product out of such a folder. Now it says how to change the owner
 as well. If that happened to you, run `chown <user> <folder>` with the user that the product
-runs as.
+runs as. With rootless Podman, user numbers differ on the host, so a plain `chown` locks the
+product out too. As the user who starts the container, run
+`podman unshare chown <user> <folder>` instead. If you already ran the plain one, first give
+the folder back with `sudo chown $(id -u) <folder>`. If you set up Docker to map user
+numbers, a plain `chown` with the product's number is wrong as well. We haven't tested a
+command for that.
 
 ## [0.3.9] - 2026-12-24
 

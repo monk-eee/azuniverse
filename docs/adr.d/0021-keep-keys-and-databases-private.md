@@ -161,6 +161,10 @@ Consequences:
 - On Unix, 0.3.9 could close an empty log to another user whose program still has it
   open. If the user who starts next can open the database, that log is deleted, and
   what the other program writes afterwards is lost.
+- The warning can only name the user as the product sees it. With rootless Podman, or
+  Docker that maps user numbers, that number means someone else on the host. The
+  warning says to use `podman unshare`. For such a Docker the changelog only warns,
+  because no command was tested.
 - On Windows, someone who opened a new folder before it was closed to others may
   still be able to redirect it while it is empty.
 - Tightening doesn't undo what happened before. Who shares the computer with

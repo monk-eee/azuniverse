@@ -641,12 +641,14 @@ mod unix {
             let text = advice("/data", 1001, Some(user));
             assert!(text.contains("run: chmod go-w '/data'"), "{text}");
             assert!(!text.contains("chown"), "{text}");
+            assert!(!text.contains("unshare"), "{text}");
         }
         let text = advice("/data", 1001, Some(65532));
         assert!(
             text.contains("chown 65532 '/data' && chmod go-w '/data'"),
             "{text}"
         );
+        assert!(text.contains("podman unshare"), "{text}");
         assert!(advice("/data", 1001, None).contains("chown <user> '/data'"));
     }
 
