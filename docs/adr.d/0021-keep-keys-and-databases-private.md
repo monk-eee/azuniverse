@@ -79,7 +79,8 @@ databases itself, and Azforge keeps repositories, so these two need more calls.
 **How a file is written.** Under a temporary name, open to nobody else, not even
 for renaming. It gets its permissions before its content. Then it is closed,
 renamed and read back. If the content isn't ours, someone swapped the file, and
-the start fails.
+the start fails. A public certificate that is mounted as a single file, for example into
+a container, can't be replaced on Unix. It is written in place. A key never is.
 
 **SQLite's side files.** A clean stop deletes them, so someone who can add files
 could put theirs there before the next start. In a folder where others can do that,
@@ -87,8 +88,13 @@ on Windows and while the store holds its lock, an empty log and the index are de
 and created again. A log with content, after a crash, loses access by name that the
 database doesn't have, and gets the user as its owner. If another program has a side
 file open, the start fails and names the file. In a private folder it deletes them
-too, but goes on if it can't, so a database viewer can stay open. On Unix nothing is deleted, because a
-program that has the database open would lose its changes. For a new database,
+too, but goes on if it can't, so a database viewer can stay open. A user who can't open
+the database creates no side files, because they would lock out the one who can.
+
+On Unix, SQLite creates them with the mode of the database. A program that has the
+database open would lose its changes if they were deleted. So only an empty one goes, and
+only if this user can open the database but not that file: 0.3.9 could leave those behind.
+Side files are tightened only if the database could be. For a new database,
 SQLite writes only its first page before the files are protected.
 
 **How on Windows.** The module runs `icacls` from Windows' own folder, and `whoami`
@@ -152,6 +158,9 @@ Consequences:
   Windows, the start that protects the file notices this and warns. On Unix nothing
   does. A public certificate that can't be replaced because it is open, and has the
   right content already, is kept.
+- On Unix, 0.3.9 could close an empty log to another user whose program still has it
+  open. If the user who starts next can open the database, that log is deleted, and
+  what the other program writes afterwards is lost.
 - On Windows, someone who opened a new folder before it was closed to others may
   still be able to redirect it while it is empty.
 - Tightening doesn't undo what happened before. Who shares the computer with
@@ -195,6 +204,13 @@ in for another user.
   in its place stops it or loses the other account's access.
 - A side file that another program has open stops the start in an open folder, and
   doesn't in a private one.
+- A user who can't open the database leaves no side files behind, and the next start by
+  the user who can works. On Unix, it deletes no side files either, and nobody deletes one
+  with content.
+- On Unix, the command in the warning doesn't lock out a product whose folder belongs to
+  another user.
+- A public certificate that is mounted as a single file is written, whatever it held. If
+  it can't be written, the error names it. A key is never written into such a file.
 - A link is never reported as private.
 - A new folder works for every account, also for the built-in Administrator and Local
   Service, whose names Windows shortens, and where the folder above doesn't name them.

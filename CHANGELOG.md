@@ -5,6 +5,23 @@ a patch release never does.
 
 ## Unreleased
 
+**Containers that get only the certificate as a file of the host start again.** With 0.3.9,
+a product stopped with "Device or resource busy" if you mounted only `<product>-ca.pem`
+and the file was empty or held something else. The certificate is written into that file
+again.
+
+**A refused start doesn't lock out the other user any more.** If all files in the data
+folder were open to everybody and a second user started the product, for example in a second
+container, that user was refused, as intended. But the first user couldn't open the database
+afterwards either. If that happened to you, let the first user start the new version; the
+data is still there.
+
+**Better advice for a data folder that belongs to somebody else.** On Linux and macOS, the
+warning "other users of this computer can add and rename files in ..." gave a `chmod`
+command that locked the product out of such a folder. Now it says how to change the owner
+as well. If that happened to you, run `chown <user> <folder>` with the user that the product
+runs as.
+
 ## [0.3.9] - 2026-12-24
 
 **Upgrading from 0.3.8:** Stop the host, replace the `azuniverse` binary and

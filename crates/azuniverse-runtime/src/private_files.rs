@@ -124,15 +124,20 @@ pub fn write_new_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// replaces an existing one. Someone who could change it could put in a certificate of their
 /// own, and the user would trust it.
 ///
-/// On Windows, others can read it only if its folder lets them.
+/// On Windows, others can read it only if its folder lets them. A file that is mounted on its own,
+/// for example into a container, can't be replaced. This writes into it instead.
 ///
 /// # Errors
 ///
 /// Returns the error if the file can't be written, or if someone replaced it meanwhile.
 pub fn write_public_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let written = write(path, bytes, Readers::Everybody, |temp| {
+    let mut written = write(path, bytes, Readers::Everybody, |temp| {
         Ok(temp.persist(path)?)
     });
+    let busy = |error: &io::Error| error.kind() == io::ErrorKind::ResourceBusy;
+    if cfg!(unix) && written.as_ref().is_err_and(busy) {
+        written = write_into(path, bytes);
+    }
     // Another program may be reading the same certificate, which stops a replacement on Windows.
     if written.is_err() && !fs::read(path).is_ok_and(|old| old == bytes) {
         return written;
@@ -145,6 +150,26 @@ pub fn write_public_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Only for a file that is mounted on its own. Whoever mounted it chose the file.
+fn write_into(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let write = || {
+        if !fs::symlink_metadata(path)?.is_file() {
+            return Err(io::Error::other("it isn't a regular file"));
+        }
+        let mut file = fs::OpenOptions::new().write(true).open(path)?;
+        file.write_all(bytes)?;
+        file.set_len(bytes.len() as u64)?;
+        file.sync_all()
+    };
+    write().map_err(|error| {
+        let text = format!(
+            "could not write {}, which is mounted as a file of its own: {error}",
+            path.display()
+        );
+        io::Error::new(error.kind(), text)
+    })
 }
 
 fn write(
@@ -207,9 +232,10 @@ pub fn keep_private_or_warn(path: &Path) {
 /// or warns like [`keep_private_or_warn`]. Call it before SQLite opens the database, and only
 /// while your process holds the product's lock.
 ///
-/// Creates missing files itself, closed to others from the start. On Windows, SQLite's side files
-/// don't get the permissions of the database, and a clean stop deletes them. So if others can add
-/// files to the folder, this insists on replacing side files that aren't needed.
+/// Creates a missing database itself, closed to others from the start. On Unix, SQLite gives its
+/// side files the mode of the database. On Windows it doesn't, and a clean stop deletes them, so
+/// this creates them as well. If others can add files to the folder, it insists on replacing side
+/// files that aren't needed.
 ///
 /// Returns whether the database is new. SQLite replaces the side files of an empty database, so
 /// then let it switch to write-ahead logging, close it, and call this again before you open it to
@@ -234,20 +260,28 @@ pub fn keep_database_private(path: &Path) -> io::Result<bool> {
     if !new {
         // In a private folder, a program that has them open is the user's own. Files from before
         // the folder was private go away here as well.
-        let removed = system::remove_unused(&side_files);
+        let removed = system::remove_unused(path, &side_files);
         if open_folder {
             removed?;
         }
     }
-    for file in &side_files {
-        let _ = system::create(file);
-    }
-    std::thread::scope(|scope| {
-        scope.spawn(|| keep_private_or_warn(path));
-        for file in &side_files {
-            scope.spawn(|| keep_private_or_warn(file));
+    system::create_side_files(path, &side_files);
+    if cfg!(unix) {
+        // Beside a database that others can open, private side files would only lock them out.
+        match keep_private(path) {
+            Ok(()) => side_files
+                .iter()
+                .for_each(|file| keep_private_or_warn(file)),
+            Err(problem) => warn(&problem),
         }
-    });
+    } else {
+        std::thread::scope(|scope| {
+            scope.spawn(|| keep_private_or_warn(path));
+            for file in &side_files {
+                scope.spawn(|| keep_private_or_warn(file));
+            }
+        });
+    }
     if open_folder {
         for file in &side_files {
             system::take_over(file, path)?;
@@ -352,11 +386,30 @@ mod system {
                  certificates there before you. Use a folder of your own inside it"
             ))
         } else {
+            // A file without a name shows as whom this process creates files.
+            let user = tempfile::tempfile_in(folder).and_then(|file| file.metadata());
+            let user = user.ok().map(|metadata| metadata.uid());
             Some(format!(
                 "other users of this computer can add and rename files in {shown}, so they could \
-                 replace keys and certificates. Stop the product and run: chmod go-w '{shown}'"
+                 replace keys and certificates. {}",
+                advice(&shown.to_string(), metadata.uid(), user)
             ))
         }
+    }
+
+    /// Without its access for everybody, a folder of another user would lock out the product.
+    pub(super) fn advice(folder: &str, owner: u32, user: Option<u32>) -> String {
+        let chmod = format!("chmod go-w '{folder}'");
+        let run = if user.is_some_and(|user| user == owner || user == 0) {
+            format!("Stop the product and run: {chmod}")
+        } else {
+            let user = user.map_or_else(|| "<user>".to_owned(), |user| user.to_string());
+            format!(
+                "The folder belongs to user {owner}, but the product runs as user {user}. Stop \
+                 the product and run as an administrator: chown {user} '{folder}' && {chmod}"
+            )
+        };
+        format!("{run}. For a container, use the folder's path on the host")
     }
 
     /// Not needed: SQLite gives its side files the mode of the database. And another program may
@@ -365,7 +418,27 @@ mod system {
         false
     }
 
-    pub(super) fn remove_unused(_: &[PathBuf]) -> io::Result<()> {
+    /// If this created them, they would belong to a user who then can't open the database, and
+    /// lock out the one who can.
+    pub(super) fn create_side_files(_: &Path, _: &[PathBuf]) {}
+
+    /// Azuniverse 0.3.9 left empty side files behind that belong to another user and lock out the
+    /// one who can open the database. Whoever can't open it must not delete them: its owner may
+    /// be using them in another program.
+    pub(super) fn remove_unused(database: &Path, side_files: &[PathBuf]) -> io::Result<()> {
+        let open = |file: &Path| fs::OpenOptions::new().read(true).write(true).open(file);
+        let useless = |file: &&PathBuf| {
+            fs::symlink_metadata(file)
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0)
+                && open(file).is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
+        };
+        let useless: Vec<_> = side_files.iter().filter(useless).collect();
+        // Closing the database again would drop SQLite's locks if this process had it open.
+        if !useless.is_empty() && open(database).is_ok() {
+            for file in useless {
+                fs::remove_file(file)?;
+            }
+        }
         Ok(())
     }
 
