@@ -24,8 +24,13 @@ runs as. With rootless Podman, user numbers differ on the host, so a plain `chow
 product out too. As the user who starts the container, run
 `podman unshare chown <user> <folder>` instead. If you already ran the plain one, first give
 the folder back with `sudo chown $(id -u) <folder>`. If you set up Docker to map user
-numbers, a plain `chown` with the product's number is wrong as well. We haven't tested a
-command for that.
+numbers or use a custom Podman mapping, check the container's actual user mapping
+before changing the owner. With the default rootless Podman mapping, the warning's
+`chmod` alone needs `podman unshare` too if the folder belongs to a user other than 0
+in the container. The warning also quotes folder names containing an apostrophe.
+
+On Windows, if the database can't be opened for writing, startup fails without
+changing its SQLite side files. A dangling link is no longer treated as private.
 
 ## [0.3.9] - 2026-12-24
 
