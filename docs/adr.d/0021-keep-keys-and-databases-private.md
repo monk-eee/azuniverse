@@ -79,7 +79,8 @@ databases itself, and Azforge keeps repositories, so these two need more calls.
 **How a file is written.** Under a temporary name, open to nobody else, not even
 for renaming. It gets its permissions before its content. Then it is closed,
 renamed and read back. If the content isn't ours, someone swapped the file, and
-the start fails.
+the start fails. A public certificate that is mounted as a single file, for example into
+a container, can't be replaced on Unix. It is written in place. A key never is.
 
 **SQLite's side files.** A clean stop deletes them, so someone who can add files
 could put theirs there before the next start. In a folder where others can do that,
@@ -87,8 +88,12 @@ on Windows and while the store holds its lock, an empty log and the index are de
 and created again. A log with content, after a crash, loses access by name that the
 database doesn't have, and gets the user as its owner. If another program has a side
 file open, the start fails and names the file. In a private folder it deletes them
-too, but goes on if it can't, so a database viewer can stay open. On Unix nothing is deleted, because a
-program that has the database open would lose its changes. For a new database,
+too, but goes on if it can't, so a database viewer can stay open. A user who can't open
+the database creates no side files, because they would lock out the one who can.
+
+On Unix, SQLite creates them with the mode of the database. A program that has the
+database open would lose its changes if they were deleted, so only an empty one goes that
+this user can't open: 0.3.9 could leave those behind. For a new database,
 SQLite writes only its first page before the files are protected.
 
 **How on Windows.** The module runs `icacls` from Windows' own folder, and `whoami`
@@ -195,6 +200,10 @@ in for another user.
   in its place stops it or loses the other account's access.
 - A side file that another program has open stops the start in an open folder, and
   doesn't in a private one.
+- A user who can't open the database leaves no side files behind, and the next start by
+  the user who can works. A side file with content is never deleted for that.
+- A public certificate that is mounted as a single file is written, whatever it held. If
+  it can't be written, the error names it. A key is never written into such a file.
 - A link is never reported as private.
 - A new folder works for every account, also for the built-in Administrator and Local
   Service, whose names Windows shortens, and where the folder above doesn't name them.

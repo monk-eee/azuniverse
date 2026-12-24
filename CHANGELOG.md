@@ -5,6 +5,16 @@ a patch release never does.
 
 ## Unreleased
 
+**Containers that get only the certificate as a file of the host start again.** With 0.3.9,
+a product stopped with "Device or resource busy" if you mounted only `<product>-ca.pem`
+and the file was empty or held something else. The certificate is written into that file
+again.
+
+**Two containers with different users can't lock each other out any more.** If all files in
+the data folder were open to everybody and a second user started the product, that user was
+refused, as intended. But the first user couldn't open the database afterwards either. If
+that happened to you, the update is enough; the data is still there.
+
 ## [0.3.9] - 2026-12-24
 
 **Upgrading from 0.3.8:** Stop the host, replace the `azuniverse` binary and
