@@ -1,11 +1,12 @@
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Read as _, Write as _};
+use std::fs;
+use std::io::{self, Read as _};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use azuniverse_clock::Clock;
+use azuniverse_runtime::{keep_private_or_warn, write_new_private_file};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::rand::{SecureRandom as _, SystemRandom};
@@ -63,7 +64,7 @@ impl SigningKey {
     }
 
     /// Loads the PKCS#8 key at `path`, or generates one and writes it there
-    /// (owner-only on Unix). A link or non-file at `path` is refused, and an
+    /// for the current user only. A link or non-file at `path` is refused, and an
     /// existing file is never overwritten.
     ///
     /// # Errors
@@ -76,19 +77,15 @@ impl SigningKey {
                 return Err(IssuerError::Link);
             }
             Ok(metadata) if !metadata.is_file() => return Err(IssuerError::NotAFile),
-            Ok(_) => return Self::from_pkcs8(&read_bounded(path)?),
+            Ok(_) => {
+                keep_private_or_warn(path);
+                return Self::from_pkcs8(&read_bounded(path)?);
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(IssuerError::Io(error)),
         }
         let (key, der) = Self::generate()?;
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        let mut file = options.open(path).map_err(IssuerError::Io)?;
-        file.write_all(&der)
-            .and_then(|()| file.sync_all())
-            .map_err(IssuerError::Io)?;
+        write_new_private_file(path, &der).map_err(IssuerError::Io)?;
         Ok(key)
     }
 

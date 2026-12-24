@@ -32,8 +32,8 @@
 //! (`file:azuniverse-<uuid>?mode=memory&cache=shared`). That mode has no WAL
 //! and locks whole tables, and SQLite fails a transaction that would deadlock.
 //! So reads run beside each other, but a write waits for all of them and runs
-//! alone. Never wait for a write inside a read. The database lives until the
-//! store closes or its last clone is dropped.
+//! alone. Never wait for another call to the same store inside a read or write.
+//! The database lives until the store closes or its last clone is dropped.
 //!
 //! Guards, schema checks and connection settings are extracted from Azuifer's
 //! `sqlite.rs`, `store/guard.rs` and `store/schema.rs` (`MIT OR Apache-2.0`);

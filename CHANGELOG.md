@@ -5,29 +5,95 @@ a patch release never does.
 
 ## Unreleased
 
-**Fault rules, the request log and the list of registered products keep working after a
-panic.** If code ever panicked while it held one of their locks, every later call would
-fail until a restart. No such panic is known. Products need this before they can turn on
-the panic guard
-([ADR-0019](docs/adr.d/0019-survive-panics-in-single-requests.md)).
+## [0.3.9] - 2026-12-24
 
-**For product owners: the admin listener can survive a panic too.**
-`serve_admin_guarded` is `serve_admin` with a `PanicGuard`. Pass a clone of the
-guard your other listener uses, and both share one count.
-A panic in the work of `azuniverse-store` is now reported with its request and counted
-as well. The store depends on `azuniverse-runtime` for that.
+**Upgrading from 0.3.8:** Stop the host, replace the `azuniverse` binary and
+restart it with the same options.
 
-**Requests no longer fail by chance with `--in-memory`.** When a read and a write used
-the same two tables at the same moment, one of them could fail with "database is
-deadlocked" or "database table is locked". In our test with Azbus that was up to 2 of 100
-lookups, and 1 of 100 publishes. A write now waits for the reads that are running, and
-then runs alone. Data on disk was never affected.
+**Security: keys and databases are now private to you.** You are affected only if
+other people have an account on the same computer; on Windows, only if the data
+folder is outside your own user folder, for example on `D:`.
+
+- On Windows, those people could read and change everything in such a folder,
+  including the private key of the local certificate authority.
+- On Linux and macOS, they could read databases, such as the secrets in Azcipher and
+  Azguard, but not change them.
+
+The next start tightens existing files. If it can't, a warning names the file and
+the reason. On Windows, a data folder that a product creates from now on is private
+too. Products get this when they update; Azuifer and Azforge need changes of their
+own.
+
+**If you see "other users of this computer can add and rename files in ...",** run the
+command in that warning, or move the data to your user folder. Until then, someone
+could put their own files there. Your existing folder isn't changed without you.
+
+**To protect a data folder yourself, also before you update,** stop the product and run
+one of these. Other accounts then lose access, except administrators, the system and,
+on Windows, accounts that the folder itself names. So don't use it if another user or a
+container with another user ID needs the folder.
+
+- Linux and macOS: `chmod 700 <data folder>`
+- Windows, PowerShell:
+
+  ```powershell
+  icacls "D:\data" /inheritance:r /remove:g "*S-1-1-0" "*S-1-5-11" "*S-1-5-32-545" /grant:r "$env:USERDOMAIN\${env:USERNAME}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+  ```
+
+**If someone you don't trust could already have read the files,** stop the product and
+replace what was in them:
+
+- Certificate authority: delete `local-ca.pem` in the data folder and start the
+  product. Remove the old certificate wherever you trusted it, and trust the new one.
+  The old one must go: its key can still sign certificates.
+- Token signing key of the host: delete `identity-key.p8`. Existing tokens stop working.
+- Azguard's signing key: rotating it isn't enough, because the old key stays valid.
+  Delete the old key too, or start over with `azguard reset --yes`.
+- Secrets in Azcipher: a new version leaves the old one in place. Delete and purge the
+  old secret, or start over with `azcipher reset --yes`.
+- Change every secret that is also used outside the emulators.
+
+**If another user or container reads a database directly on Linux or macOS**, run it
+as the same user from now on. Public certificates stay readable.
+
+**On Windows, another account can't read the public certificate** in a folder that a
+product creates from now on. Create the folder first, or copy the certificate.
+
+**For product owners:** pass the real time to `azuniverse-tls`, never a test clock.
+With a clock in the future, clients refuse the certificate, and the next start with
+the real time fails. Write `<product>-ca.pem` with the new `write_public_file`, so
+that others can't put in their own. Also new in `azuniverse-runtime`:
+`prepare_data_dir`, `create_private_temp_dir`, `write_private_file`, `write_new_private_file`, `keep_private`,
+`keep_private_or_warn` and `keep_database_private`. See
+[ADR-0021](docs/adr.d/0021-keep-keys-and-databases-private.md).
+
+**Requests no longer fail by chance with `--in-memory`.** When two requests overlapped, one
+of them could fail with a 500. The log said "database is deadlocked" or "database table is
+locked". In our test with Azbus that hit up to 2 of 100 lookups and 1 of 100 publishes.
+Data stored with `--location` was never affected. The fault is in the shared store, and
+Azbus is the product it hits. Azbus needs its own update to get the fix.
+
+**Many short jobs are fast again on Linux.** With 0.3.7, products with several busy
+clients could get slower there, because each short database call woke another
+thread. Short jobs now share a warm thread, and a slow job still holds up no other.
+Products that start with `boot` get this when they update, without code changes.
+
+**The Workbench's -1h button works.** It always failed before. It now sets the test
+clock one hour back, whether the clock stands still or runs.
+
+**A clearer refusal in the Workbench.** If you open `/ui` under a name other than
+`localhost`, the page now says which options you need. Two are needed on purpose, and the
+README explains why ([#95](https://github.com/monk-eee/azuniverse/issues/95)).
 
 **A failing `/metrics` says so.** If the code that writes the metrics panicked, the
 answer was an empty page with status 200. Now it's a 500.
 
-**The Workbench's -1h button works.** It always failed before. It now sets the test
-clock one hour back, whether the clock stands still or runs.
+**Clearer errors from the host's `/clock` routes.** A missing or repeated `at` or `by`
+gives a JSON error, like every other bad request there.
+
+**For product owners:** with `Location::Memory`, a write now waits for the reads that are
+running and then runs alone. Never wait for another call to the same store inside a
+read or write.
 
 **For product owners: shared test clock routes.** `TestClockRoutes` in
 `azuniverse-runtime` answers the five `/clock` requests that the host sends, so that
@@ -35,17 +101,19 @@ its clock can move your product too. It works with and without `axum`. Azbus 0.2
 already answers all five; other products follow once they use these routes. See
 [ADR-0020](docs/adr.d/0020-share-one-set-of-test-clock-routes.md).
 
-**Clearer errors from the host's `/clock` routes.** A missing or repeated `at` or `by`
-gives a JSON error, like every other bad request there.
+**For product owners: the admin listener can survive a panic too.**
+`serve_admin_guarded` is `serve_admin` with a `PanicGuard`. Pass a clone of the
+guard your other listener uses, and both share one count.
+A panic in the work of `azuniverse-store` is now reported with its request and counted
+as well. The store depends on `azuniverse-runtime` for that.
 
-**A clearer refusal in the Workbench.** If you open `/ui` under a name other than
-`localhost`, the page now says which options you need. Two are needed on purpose, and the
-README explains why ([#95](https://github.com/monk-eee/azuniverse/issues/95)).
+**Fault rules, the request log and the list of registered products keep working after a
+panic.** If code ever panicked while it held one of their locks, every later call would
+fail until a restart. No such panic is known. Products need this before they can turn on
+the panic guard
+([ADR-0019](docs/adr.d/0019-survive-panics-in-single-requests.md)).
 
-**Many short jobs are fast again on Linux.** With 0.3.7, products with several busy
-clients could get slower there, because each short database call woke another
-thread. Short jobs now share a warm thread, and a slow job still holds up no other.
-Products that start with `boot` get this when they update, without code changes.
+**Dependencies** are updated, such as Tokio to 1.55.
 
 ## [0.3.8] - 2026-12-24
 

@@ -109,6 +109,13 @@ fn keys_persist_across_restarts_and_links_are_refused() -> TestResult {
         SigningKey::load_or_generate(dir.path()),
         Err(IssuerError::NotAFile)
     ));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+        assert_eq!(SigningKey::load_or_generate(&path)?.kid(), first.kid());
+        assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o600);
+    }
     fs::write(dir.path().join("bad.pk8"), b"not a key")?;
     assert!(matches!(
         SigningKey::load_or_generate(&dir.path().join("bad.pk8")),
@@ -136,5 +143,31 @@ fn secrets_and_tokens_are_redacted() -> TestResult {
     assert!(!rendered.contains(secret.expose()), "{rendered}");
     assert!(!rendered.contains(&minted.access_token), "{rendered}");
     assert!(rendered.contains("<redacted>"));
+    Ok(())
+}
+
+/// `icacls` names a file only if it has an entry for the group.
+#[cfg(windows)]
+#[test]
+fn a_key_in_an_open_folder_is_private_on_windows() -> TestResult {
+    const SIGNED_IN: &str = "*S-1-5-11";
+    let icacls = |path: &std::path::Path, arguments: [&str; 2]| {
+        let output = std::process::Command::new("icacls")
+            .arg(path)
+            .args(arguments)
+            .output()?;
+        assert!(output.status.success());
+        Ok::<_, io::Error>(String::from_utf8_lossy(&output.stdout).contains("issuer.pk8"))
+    };
+    let dir = tempfile::tempdir()?;
+    icacls(dir.path(), ["/grant", &format!("{SIGNED_IN}:(OI)(CI)M")])?;
+    let path = dir.path().join("issuer.pk8");
+    let first = SigningKey::load_or_generate(&path)?;
+    assert!(!icacls(&path, ["/findsid", SIGNED_IN])?);
+
+    icacls(&path, ["/grant", &format!("{SIGNED_IN}:M")])?;
+    assert!(icacls(&path, ["/findsid", SIGNED_IN])?);
+    assert_eq!(SigningKey::load_or_generate(&path)?.kid(), first.kid());
+    assert!(!icacls(&path, ["/findsid", SIGNED_IN])?);
     Ok(())
 }

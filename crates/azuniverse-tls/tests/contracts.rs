@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{Cursor, ErrorKind, Read as _, Write as _},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -1021,4 +1021,95 @@ fn names_are_limited_by_what_clients_accept_not_by_count() {
     ));
     assert!(!path.join(SELF_SIGNED_BUNDLE_NAME).exists());
     assert!(ca.issue_server(&["test.localhost"; 900], now()).is_ok());
+}
+
+/// The permissions of `file`. `icacls` writes them with short names: `BU` for all local users
+/// and `AU` for everyone who is signed in.
+#[cfg(windows)]
+fn permissions(file: &Path) -> String {
+    let folder = tempfile::tempdir().unwrap();
+    let saved = folder.path().join("saved");
+    let status = std::process::Command::new("icacls")
+        .args([file.as_os_str(), "/save".as_ref(), saved.as_os_str()])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let text: Vec<u8> = std::fs::read(saved).unwrap();
+    let text: String = text
+        .into_iter()
+        .filter(|b| *b != 0)
+        .map(char::from)
+        .collect();
+    assert!(text.contains("D:"), "{text}");
+    text
+}
+
+#[cfg(windows)]
+fn open_to_others(file: &Path) -> bool {
+    let text = permissions(file);
+    text.contains(";;;BU)") || text.contains(";;;AU)")
+}
+
+#[cfg(windows)]
+fn changed_by_others(file: &Path) -> bool {
+    let text = permissions(file);
+    !(text.contains("(A;;FR;;;BU)") && text.contains("(A;;FR;;;AU)"))
+}
+
+#[cfg(unix)]
+fn open_to_others(file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::metadata(file).unwrap().permissions().mode() & 0o077 != 0
+}
+
+/// Gives `path` the permissions of something new on a second drive, or of umask 022.
+fn open_up(path: &Path) {
+    #[cfg(windows)]
+    {
+        let inherit = if path.is_dir() { "(OI)(CI)" } else { "" };
+        let status = std::process::Command::new("icacls")
+            .arg(path)
+            .arg("/grant")
+            .arg(format!("*S-1-5-32-545:{inherit}RX"))
+            .arg(format!("*S-1-5-11:{inherit}M"))
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = if path.is_dir() { 0o755 } else { 0o644 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+#[test]
+fn only_the_user_can_open_a_generated_key() {
+    let (_guard, directory) = directory();
+    open_up(&directory);
+    let ca = || LocalCa::load_or_create(&directory, now()).unwrap();
+    let first = ca();
+    let bundle = directory.join(CA_BUNDLE_NAME);
+    assert!(!open_to_others(&bundle));
+    let split = || SelfSignedLeaf::load_or_create_split(&directory, "a.crt", "a.key", &[], now());
+    split().unwrap();
+    assert!(!open_to_others(&directory.join("a.key")));
+    // Others need the public certificate, but must not put theirs in its place.
+    assert!(open_to_others(&directory.join("a.crt")));
+    #[cfg(windows)]
+    assert!(!changed_by_others(&directory.join("a.crt")));
+
+    // Versions before this one left the permissions to the folder on Windows.
+    #[cfg(windows)]
+    {
+        open_up(&bundle);
+        assert!(open_to_others(&bundle));
+        assert_eq!(ca().certificate_pem(), first.certificate_pem());
+        assert!(!open_to_others(&bundle));
+    }
+    #[cfg(unix)]
+    drop(first);
 }
