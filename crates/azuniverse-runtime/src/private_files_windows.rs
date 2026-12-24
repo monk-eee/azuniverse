@@ -229,7 +229,7 @@ pub(super) fn others_can_add_files(file: &Path) -> bool {
 
 /// SQLite needs neither a log without content nor an index. Windows refuses to delete a file
 /// that another program has open, unless that program allows it.
-pub(super) fn remove_unused(side_files: &[PathBuf]) -> io::Result<()> {
+pub(super) fn remove_unused(_: &Path, side_files: &[PathBuf]) -> io::Result<()> {
     let mut result = Ok(());
     for file in side_files {
         let index = file.to_string_lossy().ends_with("-shm");

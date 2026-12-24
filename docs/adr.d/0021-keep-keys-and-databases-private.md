@@ -92,8 +92,9 @@ too, but goes on if it can't, so a database viewer can stay open. A user who can
 the database creates no side files, because they would lock out the one who can.
 
 On Unix, SQLite creates them with the mode of the database. A program that has the
-database open would lose its changes if they were deleted, so only an empty one goes that
-this user can't open: 0.3.9 could leave those behind. For a new database,
+database open would lose its changes if they were deleted. So only an empty one goes, and
+only if this user can open the database but not that file: 0.3.9 could leave those behind.
+Side files are tightened only if the database could be. For a new database,
 SQLite writes only its first page before the files are protected.
 
 **How on Windows.** The module runs `icacls` from Windows' own folder, and `whoami`
@@ -157,6 +158,9 @@ Consequences:
   Windows, the start that protects the file notices this and warns. On Unix nothing
   does. A public certificate that can't be replaced because it is open, and has the
   right content already, is kept.
+- On Unix, 0.3.9 could close an empty log to another user whose program still has it
+  open. If the user who starts next can open the database, that log is deleted, and
+  what the other program writes afterwards is lost.
 - On Windows, someone who opened a new folder before it was closed to others may
   still be able to redirect it while it is empty.
 - Tightening doesn't undo what happened before. Who shares the computer with
@@ -201,7 +205,10 @@ in for another user.
 - A side file that another program has open stops the start in an open folder, and
   doesn't in a private one.
 - A user who can't open the database leaves no side files behind, and the next start by
-  the user who can works. A side file with content is never deleted for that.
+  the user who can works. On Unix, it deletes no side files either, and nobody deletes one
+  with content.
+- On Unix, the command in the warning doesn't lock out a product whose folder belongs to
+  another user.
 - A public certificate that is mounted as a single file is written, whatever it held. If
   it can't be written, the error names it. A key is never written into such a file.
 - A link is never reported as private.

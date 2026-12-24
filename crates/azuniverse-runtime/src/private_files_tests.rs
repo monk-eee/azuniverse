@@ -511,7 +511,7 @@ mod windows {
 mod unix {
     use std::os::unix::fs::PermissionsExt as _;
 
-    use super::super::system::folder_problem;
+    use super::super::system::{advice, folder_problem};
     use super::*;
 
     fn mode(path: &Path) -> io::Result<u32> {
@@ -601,6 +601,53 @@ mod unix {
             );
         }
         Ok(())
+    }
+
+    /// The owner may have the database open in another program, which uses the empty log.
+    #[test]
+    fn who_cannot_open_the_database_deletes_nothing() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let path = |name: &str| folder.path().join(name);
+        for name in ["x.db", "x.db-wal", "x.db-shm"] {
+            fs::write(path(name), "")?;
+            set(&path(name), 0)?;
+        }
+        keep_database_private(&path("x.db"))?;
+        for name in ["x.db", "x.db-wal", "x.db-shm"] {
+            // The administrator can open the database.
+            let allowed = fs::File::open(path("x.db")).is_ok();
+            assert!(allowed || path(name).exists(), "{name} is gone");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn side_files_stay_open_while_the_database_does() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let path = |name: &str| folder.path().join(name);
+        fs::write(path("target"), "x")?;
+        // Like the database of another user, a link can't be made private.
+        std::os::unix::fs::symlink(path("target"), path("x.db"))?;
+        fs::write(path("x.db-wal"), "content")?;
+        set(&path("x.db-wal"), 0o666)?;
+        keep_database_private(&path("x.db"))?;
+        assert_eq!(mode(&path("x.db-wal"))?, 0o666);
+        Ok(())
+    }
+
+    #[test]
+    fn the_advice_does_not_lock_out_the_product() {
+        for user in [1001, 0] {
+            let text = advice("/data", 1001, Some(user));
+            assert!(text.contains("run: chmod go-w '/data'"), "{text}");
+            assert!(!text.contains("chown"), "{text}");
+        }
+        let text = advice("/data", 1001, Some(65532));
+        assert!(
+            text.contains("chown 65532 '/data' && chmod go-w '/data'"),
+            "{text}"
+        );
+        assert!(advice("/data", 1001, None).contains("chown <user> '/data'"));
     }
 
     #[test]
