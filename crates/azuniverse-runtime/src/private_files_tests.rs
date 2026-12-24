@@ -324,6 +324,53 @@ mod windows {
         Ok(())
     }
 
+    /// Such as a second drive. On hosted runners the user is the built-in Administrator.
+    #[test]
+    fn a_new_folder_works_where_the_folder_above_does_not_name_the_user() -> TestResult {
+        let folder = open_folder()?;
+        let users = format!("{LOCAL_USERS}:(OI)(CI)RX");
+        let signed_in = format!("{SIGNED_IN}:(OI)(CI)M");
+        let administrators = "*S-1-5-32-544:(OI)(CI)F";
+        icacls(
+            folder.path(),
+            &[
+                "/inheritance:r",
+                "/grant:r",
+                &users,
+                &signed_in,
+                administrators,
+            ],
+        )?;
+        let data = folder.path().join("data");
+        prepare_data_dir(&data)?;
+        assert!(!open_to_others(&data)?);
+        assert_eq!(folder_problem(&data), None);
+        write_new_private_file(&data.join("key.pem"), b"secret")?;
+        assert!(keep_database_private(&data.join("x.db"))?);
+        assert!(!keep_database_private(&data.join("x.db"))?);
+        Ok(())
+    }
+
+    #[test]
+    fn the_user_is_recognized_by_a_short_name() -> TestResult {
+        const SHORT: [&str; 4] = ["LA", "LG", "LS", "NS"];
+        for (user, short) in [
+            ("S-1-5-21-1-2-3-500", Some("LA")),
+            ("S-1-5-21-1-2-3-501", Some("LG")),
+            ("S-1-5-19", Some("LS")),
+            ("S-1-5-20", Some("NS")),
+            ("S-1-5-21-1-2-3-1500", None),
+            ("S-1-12-1-2-3-4-500", None),
+        ] {
+            for account in SHORT {
+                let found = access(&format!("(A;OICI;FA;;;{account})"), || Ok(user))?;
+                let stranger = found.named.contains(account);
+                assert_eq!(stranger, short != Some(account), "{account} for {user}");
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn a_side_file_that_someone_else_keeps_open_stops_the_start() -> TestResult {
         const READ_AND_WRITE: u32 = 3;
@@ -517,6 +564,17 @@ mod unix {
         std::os::unix::fs::symlink(path("ca.pem"), &link)?;
         assert!(keep_private(&link).is_err());
         assert_eq!(mode(&path("ca.pem"))?, 0o644);
+        Ok(())
+    }
+
+    #[test]
+    fn a_temporary_folder_is_private_and_a_data_folder_as_usual() -> TestResult {
+        let folder = create_private_temp_dir("private-files-")?;
+        assert_eq!(mode(folder.path())?, 0o700);
+        let usual = folder.path().join("usual");
+        fs::create_dir(&usual)?;
+        prepare_data_dir(&folder.path().join("data"))?;
+        assert_eq!(mode(&folder.path().join("data"))?, mode(&usual)?);
         Ok(())
     }
 

@@ -662,3 +662,86 @@ fn unsafe_binds_are_refused_before_listening() -> TestResult {
     assert!(String::from_utf8(clock.stderr)?.contains("--test-clock requires loopback"));
     Ok(())
 }
+
+/// Services often run under this account. Windows writes its name in a short form of its own.
+#[cfg(windows)]
+#[test]
+#[ignore = "needs an administrator; CI runs it"]
+fn local_service_starts_with_a_new_data_folder_an_old_one_and_none() -> TestResult {
+    let run = |program: &str, arguments: &[&str]| -> TestResult {
+        let output = std::process::Command::new(program)
+            .args(arguments)
+            .output()?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            let text = String::from_utf8_lossy(&output.stderr).into_owned();
+            Err(format!("{program}: {text}").into())
+        }
+    };
+    let folder = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
+    let path = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
+    // Like a second drive: everybody may add files, and Local Service isn't named.
+    run(
+        "icacls",
+        &[
+            &path(""),
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "*S-1-5-11:(OI)(CI)M",
+            "*S-1-5-32-545:(OI)(CI)RX",
+        ],
+    )?;
+    fs::copy(common::BIN, path("azuniverse.exe"))?;
+    let serve = "azuniverse.exe serve --admin-port 0 --identity-port 0 --shutdown-on-stdin-eof";
+    let script = [
+        "@echo off".to_owned(),
+        "cd /d \"%~dp0\"".to_owned(),
+        "whoami /user >log".to_owned(),
+        format!(
+            "({serve} --location data && {serve} --location data && {serve} --in-memory) <nul \
+             >>log 2>&1"
+        ),
+        ">code echo %errorlevel%".to_owned(),
+        "ren code done".to_owned(),
+    ];
+    fs::write(path("start.cmd"), script.join("\r\n") + "\r\n")?;
+
+    let task = format!("azuniverse-test-{}", std::process::id());
+    run(
+        "schtasks",
+        &[
+            "/create",
+            "/f",
+            "/tn",
+            &task,
+            "/tr",
+            &path("start.cmd"),
+            "/sc",
+            "once",
+            "/st",
+            "23:59",
+            "/ru",
+            "NT AUTHORITY\\LOCAL SERVICE",
+        ],
+    )?;
+    let started = run("schtasks", &["/run", "/tn", &task]);
+    let deadline = std::time::Instant::now() + 2 * common::WAIT;
+    while !fs::exists(path("done"))? && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    run("schtasks", &["/delete", "/f", "/tn", &task])?;
+    started?;
+    let log = fs::read_to_string(path("log"))?;
+    assert_eq!(fs::read_to_string(path("done"))?.trim(), "0", "{log}");
+    assert!(log.contains("S-1-5-19"), "{log}");
+    assert_eq!(
+        log.lines().filter(|line| *line == "ready").count(),
+        3,
+        "{log}"
+    );
+    assert!(!log.contains("other users"), "{log}");
+    assert!(fs::exists(path("data/local-ca.pem"))?);
+    Ok(())
+}

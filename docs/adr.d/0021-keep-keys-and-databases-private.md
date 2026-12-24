@@ -195,6 +195,9 @@ in for another user.
 - A side file that another program has open stops the start in an open folder, and
   doesn't in a private one.
 - A link is never reported as private.
+- A new folder works for every account, also for the built-in Administrator and Local
+  Service, whose names Windows shortens, and where the folder above doesn't name them.
+- A temporary folder has mode 700 on Unix.
 - A file whose permissions can't be changed gives a warning with its name and the
   reason.
 - With the test clock in 2040, an HTTPS client accepts the certificate, and the
