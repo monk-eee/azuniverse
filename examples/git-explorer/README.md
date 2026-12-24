@@ -5,12 +5,12 @@ If you use Podman, run `podman compose up` instead. The first run downloads
 the Linux binaries for your machine. You don't need to install them on Windows.
 
 Pick `octo/docs` and switch from `main` to `preview`. Open `README.md` to
-see the difference. To [push a change with Git](https://github.com/monk-eee/azforge/blob/v0.1.2/README.md#try-it),
+see the difference. To [push a change with Git](https://github.com/monk-eee/azforge/blob/v0.1.3/README.md#try-it),
 start at the clone command in the example. Open `acme/site/docs` on `main`,
 then click **Refresh** and **Diff**.
 
 **Use test repositories only and keep the Git port on `127.0.0.1`.**
-The example publishes Azforge 0.1.2's Git port with sample logins that
+The example publishes Azforge 0.1.3's Git port with sample logins that
 anyone on your machine can use.
 
 The Workbench listens on `127.0.0.1:10010` and Git on `127.0.0.1:10070`.

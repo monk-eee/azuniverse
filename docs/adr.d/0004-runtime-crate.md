@@ -59,7 +59,7 @@ Add `crates/azuniverse-runtime`, depending on the exact `=0.1.0` release of
   ([#103](https://github.com/monk-eee/azuniverse/issues/103)). `LogWriter` is
   public and doesn't need `tracing`, because Azforge and Azcipher don't use it.
 - Since 0.3.7, a slow blocking job, such as writing a large file, holds up no other:
-  `boot` starts another thread instead of using `arty`'s pool. Since 0.3.8 that is
+  `boot` starts another thread instead of using `arty`'s pool. Since 0.3.9 that is
   a pool of its own. Short jobs share one warm thread. If that thread has been busy
   with one job for 0.25 ms, or a job has waited that long, another one is woken or
   started. Idle threads end after ten seconds.

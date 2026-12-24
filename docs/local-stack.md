@@ -51,10 +51,10 @@ Azuniverse. Use only exact names you control, without a scheme or port.
 - For [Azguard 0.3.1](https://github.com/monk-eee/azguard/blob/v0.3.1/CHANGELOG.md)
   sign-in and token requests or the [Azcrate 0.1.5 registry](https://github.com/monk-eee/azcrate/blob/v0.1.5/README.md),
   add `--allow-host NAME` to the product's `serve` command.
-- For the admin port of either product or [Azcipher 0.2.4](https://github.com/monk-eee/azcipher/blob/v0.2.4/CHANGELOG.md),
+- For the admin port of either product or [Azcipher 0.2.5](https://github.com/monk-eee/azcipher/blob/v0.2.5/CHANGELOG.md),
   use `--allow-admin-host NAME` instead. A container listening on a
   non-loopback address already accepts a service name such as `azguard`.
-- [Azforge 0.1.2](https://github.com/monk-eee/azforge/blob/v0.1.2/docs/clients.md)
+- [Azforge 0.1.3](https://github.com/monk-eee/azforge/blob/v0.1.3/docs/clients.md)
   spells the option for Git and REST requests `--allowed-host NAME`.
 
 Azguard admin POSTs that change state need `Content-Type: application/json`,
@@ -71,9 +71,9 @@ Only enable it if you intend to delete data in the backing registry.
 Put `azuifer`, `azcipher`, and `azbus` on `PATH` (plus `azguard` if you want
 Azguard mode).
 
-- **Azuifer:** use [release v0.5.3](https://github.com/monk-eee/azuifer/releases/tag/v0.5.3)
+- **Azuifer:** use [release v0.6.1](https://github.com/monk-eee/azuifer/releases/tag/v0.6.1)
   or build with `cargo build --locked --bin azuifer` from its checkout.
-- **Azcipher:** see [the v0.2.4 release and install guide](https://github.com/monk-eee/azcipher/blob/v0.2.4/docs/releases.md)
+- **Azcipher:** see [the v0.2.5 release and install guide](https://github.com/monk-eee/azcipher/blob/v0.2.5/docs/releases.md)
   or run `cargo build --locked -p azcipher-server --bin azcipher` from its checkout.
 - **Azbus:** build from the [v0.2.0 source](https://github.com/monk-eee/azbus/tree/v0.2.0) with
   `cargo build --locked -p azbus --bin azbus` (use a build that includes
@@ -166,7 +166,7 @@ Azforge lets you test a build or script that uses GitHub or Azure Repos
 without an account. Push a commit with Git, then look at it in Azuniverse.
 
 If you can't run downloaded programs on your PC, [use Compose](#run-git-explorer-in-containers).
-To run natively, put Git and [Azforge v0.1.2](https://github.com/monk-eee/azforge/releases/tag/v0.1.2)
+To run natively, put Git and [Azforge v0.1.3](https://github.com/monk-eee/azforge/releases/tag/v0.1.3)
 on your `PATH`. Use Git for Windows 2.48.1 or newer and a local NTFS drive
 on Windows, Git 2.34.1 or newer on Linux, or Git 2.39.5 or newer on macOS.
 Then run:
@@ -177,7 +177,7 @@ azuniverse up --with azforge --in-memory
 
 Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge) and pick `octo/docs`
 or `acme/site/docs`. Choose **Copy clone URL** to get the address for Git.
-See [Connecting a client](https://github.com/monk-eee/azforge/blob/v0.1.2/docs/clients.md)
+See [Connecting a client](https://github.com/monk-eee/azforge/blob/v0.1.3/docs/clients.md)
 for the sample logins. They're the same for everyone, so keep the server on
 `127.0.0.1` and don't use real code or credentials.
 
@@ -212,10 +212,10 @@ repository writes.
 
 In [examples/git-explorer](../examples/git-explorer/README.md), run `docker compose up` or `podman compose up`.
 Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge). Your repositories survive restarts.
-If you use [Azforge's FSTOP provider pack](https://github.com/monk-eee/azforge/blob/v0.1.2/fstop/README.md),
+If you use [Azforge's FSTOP provider pack](https://github.com/monk-eee/azforge/blob/v0.1.3/fstop/README.md),
 put Azuniverse, Azforge and the proxy in one `loopbackGroup` under
 `loopbackGroups:` in `slice.yaml`. Publish only the UI and Git ports.
-The pack hasn't been tested with Azforge 0.1.2.
+The pack hasn't been tested with Azforge 0.1.3.
 
 ## Optional: add the host
 
