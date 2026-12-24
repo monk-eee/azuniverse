@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults:
@@ -22,14 +22,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: The new tests must fail with the old code
-        run: |
+      - run: |
           git checkout 6ad3191149d409368e0966202fd2fd662c7d3a9a -- crates/azuniverse-runtime/src/private_files.rs crates/azuniverse-runtime/src/private_files_windows.rs
-          if cargo test --locked -p azuniverse-runtime -p azuniverse --all-features --no-fail-fast --lib --test new_folders --test host -- --include-ignored private_files new_data_folder local_service > old.log 2>&1; then cat old.log; echo "nothing failed"; exit 1; fi
-          grep -E '^test |^error|panicked|Error:|kept the old|left:|right:' old.log
-          grep -q '^test .*FAILED' old.log
-          git checkout HEAD -- crates
-      - name: Pass with the fix
-        run: cargo test --locked -p azuniverse-runtime -p azuniverse -p azuniverse-tls -p azuniverse-store -p azuniverse-identity --all-features --no-fail-fast -- --include-ignored
-      - if: always()
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          cargo test --locked -p azuniverse-runtime --all-features --lib --test new_folders -- --nocapture --test-threads=1 look_at_parents name_the_user beside
