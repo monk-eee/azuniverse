@@ -101,9 +101,9 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "anyspawn"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b74596ba4f8c583a6c173607260fbebcd3f1bfa69ee4bea8879a229abc82b257"
+checksum = "6858e71fc21362bfcad7cddd7e1d3da8e1b52e48e99a2cbd1a2e645a27589b2e"
 dependencies = [
  "arty",
  "observed",
@@ -129,9 +129,9 @@ checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
 name = "arty"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2605187f9d656fa1cf95f1f8226852cb2549cf9d4f26d59ee92e9e672a9f813"
+checksum = "4f03c9ff74dea10b4e2639ffcbe435053524c141740b28d8d6abd2dd3adfa78f"
 dependencies = [
  "arc-swap",
  "arty_executor",
@@ -150,7 +150,7 @@ dependencies = [
  "pin-project",
  "plurality",
  "scopeguard",
- "seismograph 0.7.1",
+ "seismograph",
  "seismograph_runtime",
  "smallvec",
  "thread_aware",
@@ -160,9 +160,9 @@ dependencies = [
 
 [[package]]
 name = "arty_executor"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f81ba41ce1b862daf8ec592113f363a84eab379fb54cd29a187cb924f39731b4"
+checksum = "286e5e877e2ab37b149cc6baccc6138801feef74bba6fe9dc856ba1a6094cbc4"
 dependencies = [
  "derive_more",
  "nm",
@@ -170,7 +170,7 @@ dependencies = [
  "performables",
  "pin-project",
  "plurality",
- "seismograph 0.7.1",
+ "seismograph",
  "seismograph_runtime",
  "thread_aware_core",
  "tick",
@@ -178,18 +178,18 @@ dependencies = [
 
 [[package]]
 name = "arty_io_core"
-version = "0.5.1"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8790981c61456d3ef436555f05a7604eba10277f51d4c240f8770aa472acfed6"
+checksum = "f9ed2c78bf7f2ba155d3f316ff2bfc4fc7f7c82cabaaeb38510b8b7bd8edeb0a"
 dependencies = [
  "thread_aware_core",
 ]
 
 [[package]]
 name = "arty_io_host"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b78a8c14843a3b7d23e1b7bade53aa1f07dc88af4f9547464f72359bfb6ce5d"
+checksum = "07e83de3a09fd7b20f2bdfe19c83631cc8b6f2bbcc9c69db927fe5d6321e4eed"
 dependencies = [
  "arty_io_core",
  "data_privacy",
@@ -200,18 +200,18 @@ dependencies = [
 
 [[package]]
 name = "arty_macros"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3c0896aa142c30157c30ab1ea189e89a027fc1ca4e63dd9e6dc8c0522319d8c"
+checksum = "ca0d9577cf8c7f386fd1ed5beceab0370c03cf1ffdb3e21fb0720999027b60be"
 dependencies = [
  "arty_macros_impl",
 ]
 
 [[package]]
 name = "arty_macros_impl"
-version = "0.8.0"
+version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c1f5d367d1766d9f474a7c9dc35faa05977ca99038faa4bf52a578f10bc4eeb"
+checksum = "ba9a714f0c57f51445d0c9c5f00aa884a9b3e82127dffa94b74b76209088b4b6"
 dependencies = [
  "darling",
  "proc-macro-crate 3.5.0",
@@ -222,9 +222,9 @@ dependencies = [
 
 [[package]]
 name = "arty_tokio"
-version = "0.4.0"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85101a7a271c7da01bf64a98f14d7cac2ce1019af1f17532730d026c57c8232d"
+checksum = "ef902c92ff9c28e257f029c34339ca440db2a602b989856e6d0caa94e0562e75"
 dependencies = [
  "arty",
  "derive_more",
@@ -488,7 +488,7 @@ dependencies = [
  "ohno",
  "rallocator",
  "rcgen",
- "seismograph 0.7.1",
+ "seismograph",
  "serde_json",
  "tempfile",
  "tokio",
@@ -1310,9 +1310,9 @@ dependencies = [
 
 [[package]]
 name = "fetch_hyper"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ad8a20a4671dad8508210837a145f5e6f77624dc3c75e52777da90486960b88"
+checksum = "1f0135cb85a07e0b4015bba188e11e5f40b2640836481031ebd2093e8dc953d4"
 dependencies = [
  "anyspawn",
  "bytesbuf",
@@ -2069,12 +2069,13 @@ checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libsqlite3-sys"
-version = "0.40.0"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+checksum = "7afda52a0fe64b054cb7027592478e1121f85e3a81cb767e9920eeb4578572aa"
 dependencies = [
  "cc",
  "pkg-config",
+ "sqlite-wasm-rs",
  "vcpkg",
 ]
 
@@ -2604,7 +2605,7 @@ checksum = "18257e62d5092b039a80a4e204b937eba95cf0c9447544ba36b3846aceb5e275"
 dependencies = [
  "derive_more",
  "libc",
- "seismograph 0.7.1",
+ "seismograph",
  "thread_aware_core",
  "windows-sys 0.101.0",
 ]
@@ -2822,14 +2823,14 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rallocator"
-version = "0.5.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4601156373b973a4aac7822435c07b31cfd4899d3076214f6245b96678e76411"
+checksum = "754bff23ebe8527b957131cec6e903d08ba4a171a6fe2d19c593e03abada6389"
 dependencies = [
  "libc",
- "seismograph 0.6.0",
+ "seismograph",
  "seismograph_rallocator",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3011,9 +3012,9 @@ dependencies = [
 
 [[package]]
 name = "rusqlite"
-version = "0.43.0"
+version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+checksum = "18c59678a9392184cbb205d0b162dd5a96950101ed44679c7afbe676dd6e2cb9"
 dependencies = [
  "bitflags",
  "fallible-iterator",
@@ -3021,7 +3022,6 @@ dependencies = [
  "hashlink",
  "libsqlite3-sys",
  "smallvec",
- "sqlite-wasm-rs",
 ]
 
 [[package]]
@@ -3218,17 +3218,6 @@ dependencies = [
 
 [[package]]
 name = "seismograph"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36d3682008cd638a0d571ffaaf242f1f3f02afee0b586c4429f5b7ff881e6cc7"
-dependencies = [
- "backtrace",
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "seismograph"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "81548ad6d722507f07f83286df46f6c991479655f3048ca7e7cb3b1937768ede"
@@ -3259,11 +3248,11 @@ dependencies = [
 
 [[package]]
 name = "seismograph_rallocator"
-version = "0.6.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48cc13d0df57bd5c444dbcae1e295385d542f301ffde737ef431c7a844b81e9e"
+checksum = "9b56edee12340d55cd214a1a5dd3605ae4928f4f51555b80e633130b2fd4640c"
 dependencies = [
- "seismograph 0.6.0",
+ "seismograph",
 ]
 
 [[package]]
@@ -3273,7 +3262,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88a26bf2faec35ada47f2b84d741b1d52edc0487b0a7d847a68875271f07413b"
 dependencies = [
  "postcard",
- "seismograph 0.7.1",
+ "seismograph",
  "serde",
 ]
 
@@ -3445,9 +3434,9 @@ dependencies = [
 
 [[package]]
 name = "sqlite-wasm-rs"
-version = "0.6.3"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+checksum = "96a699020b511fe064f00451f05c8730f19da4d06a1c979e601737569e8ab468"
 dependencies = [
  "cc",
  "rsqlite-vfs",
