@@ -89,9 +89,14 @@ pub(super) fn set_permissions(path: &Path, readers: Readers) -> io::Result<bool>
         return Ok(false);
     }
     tighten(path, &access, readers, &BTreeSet::new())?;
-    // `icacls` also reports success when an entry stayed.
-    if look(path)?.allows(readers) {
+    // `icacls` also reports success when an entry stayed, and on drives such as FAT and exFAT,
+    // where nothing can be set.
+    let access = look(path)?;
+    if access.allows(readers) {
         Ok(true)
+    } else if access.unrestricted {
+        let reason = "this drive doesn't store permissions";
+        Err(io::Error::new(io::ErrorKind::Unsupported, reason))
     } else {
         Err(io::Error::other("Windows kept the old permissions"))
     }
@@ -125,12 +130,31 @@ pub(super) fn protect_new_folder(path: &Path) -> io::Result<()> {
     let others_were_able_to = parent
         .as_ref()
         .is_none_or(|parent| parent.changed_by_everybody);
-    // Without permissions, `folder_problem` has something to say, and nobody can be kept out.
-    if let Ok(changed) = set_permissions(path, Readers::Nobody)
-        && (changed || others_were_able_to)
-    {
-        match_access(path, &parent.unwrap_or_default().named)?;
-    }
+    let result = match set_permissions(path, Readers::Nobody) {
+        Ok(changed) if changed || others_were_able_to => {
+            match_access(path, &parent.unwrap_or_default().named)
+        }
+        Ok(_) => Ok(()),
+        // Nobody can be kept out on such a drive. `folder_problem` warns about it.
+        Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(()),
+        Err(error) => Err(error),
+    };
+    // `icacls` changes a link itself, not the folder behind it. From here on nobody else can put
+    // one in its place.
+    let result = result.and_then(|()| {
+        if is_link(path)? {
+            Err(io::Error::other("it is a link"))
+        } else {
+            Ok(())
+        }
+    });
+    result.map_err(|error| {
+        io::Error::other(format!(
+            "could not close the new folder {} to other users: {error}. Create it yourself, or \
+             use another one",
+            path.display()
+        ))
+    })?;
     if fs::read_dir(path)?.next().is_none() {
         Ok(())
     } else {
@@ -148,7 +172,13 @@ pub(super) fn folder_problem(folder: &Path) -> Option<String> {
     match look(folder) {
         Ok(access) if access.changed_by_everybody => Some(format!(
             "other users of this computer can add and rename files in {shown}, so they could \
-             replace keys and certificates. {}",
+             replace keys and certificates. {}{}",
+            if access.unrestricted {
+                "Many USB drives don't store permissions; then use a folder on another drive. \
+                 Otherwise: "
+            } else {
+                ""
+            },
             advice(shown, folder.parent().is_none(), &access.everybody)
         )),
         Ok(_) => None,
@@ -184,18 +214,19 @@ pub(super) fn others_can_add_files(file: &Path) -> bool {
 /// SQLite needs neither a log without content nor an index. Windows refuses to delete a file
 /// that another program has open, unless that program allows it.
 pub(super) fn remove_unused(side_files: &[PathBuf]) -> io::Result<()> {
+    let mut result = Ok(());
     for file in side_files {
         let index = file.to_string_lossy().ends_with("-shm");
         if index || fs::symlink_metadata(file).is_ok_and(|metadata| metadata.len() == 0) {
             match fs::remove_file(file) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                    return Err(still_open(file, &error));
+                    result = Err(still_open(file, &error));
                 }
                 _ => {}
             }
         }
     }
-    Ok(())
+    result
 }
 
 fn still_open(file: &Path, reason: &dyn std::fmt::Display) -> io::Error {
@@ -276,6 +307,8 @@ pub(super) struct Access {
     pub(super) everybody: BTreeSet<String>,
     /// These groups may do more than read.
     pub(super) changed_by_everybody: bool,
+    /// There is no access list at all, so everybody may do everything.
+    pub(super) unrestricted: bool,
     /// The IDs or short names of other accounts and groups.
     pub(super) named: BTreeSet<String>,
     /// Some of them get their access from the folder.
@@ -306,7 +339,7 @@ fn look(path: &Path) -> io::Result<Access> {
     text.lines()
         .find_map(|line| line.strip_prefix("D:"))
         .map(|entries| access(entries, current_user))
-        .ok_or_else(|| io::Error::other("this drive doesn't store permissions"))?
+        .ok_or_else(|| io::Error::other("Windows didn't show the permissions"))?
 }
 
 /// Reads the access list of a security descriptor, such as `PAI(A;;FA;;;SY)(A;;FR;;;BU)`.
@@ -318,6 +351,7 @@ pub(super) fn access(
     if entries.starts_with("NO_ACCESS_CONTROL") {
         found.everybody.insert("S-1-1-0".to_owned());
         found.changed_by_everybody = true;
+        found.unrestricted = true;
     }
     for entry in entries.split('(').skip(1) {
         let entry = entry.split(')').next().unwrap_or_default();

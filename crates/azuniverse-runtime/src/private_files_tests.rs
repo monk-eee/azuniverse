@@ -265,6 +265,50 @@ mod windows {
         Ok(())
     }
 
+    #[test]
+    fn a_new_folder_that_someone_swapped_stops_the_start() -> TestResult {
+        let folder = open_folder()?;
+        let (theirs, link) = (folder.path().join("theirs"), folder.path().join("link"));
+        fs::create_dir(&theirs)?;
+        let made = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&link, &theirs])
+            .output()?;
+        assert!(made.status.success());
+        // The user may write to this one, but not change who else may.
+        let locked = folder.path().join("locked");
+        fs::create_dir(&locked)?;
+        icacls(
+            &locked,
+            &["/inheritance:r", "/grant", "*S-1-1-0:RX", "*S-1-3-4:(RX,W)"],
+        )?;
+        for swapped in [&link, &locked] {
+            let text = protect_new_folder(swapped)
+                .err()
+                .ok_or("accepted")?
+                .to_string();
+            assert!(text.contains(&*swapped.to_string_lossy()), "{text}");
+        }
+        fs::remove_dir(&link)?;
+        Ok(())
+    }
+
+    #[test]
+    fn side_files_from_before_the_folder_was_private_lose_their_access() -> TestResult {
+        let folder = open_folder()?;
+        let data = folder.path().join("data");
+        prepare_data_dir(&data)?;
+        keep_database_private(&data.join("x.db"))?;
+        for name in ["x.db-wal", "x.db-shm"] {
+            icacls(&data.join(name), &["/grant", &format!("{STRANGER}:F")])?;
+        }
+        keep_database_private(&data.join("x.db"))?;
+        for name in ["x.db-wal", "x.db-shm"] {
+            assert_eq!(rights(&data.join(name), "LS")?, None, "{name}");
+        }
+        Ok(())
+    }
+
     /// The user may write there but not take ownership, and nobody else can interfere.
     #[test]
     fn a_new_folder_where_only_the_user_has_access_works() -> TestResult {
@@ -417,6 +461,12 @@ mod windows {
             assert_eq!(found.changed_by_everybody, changed, "{entries}");
             assert_eq!(found.named, expected(named), "{entries}");
             assert_eq!(found.named_by_folder, by_folder, "{entries}");
+            // FAT and exFAT look like this, also after `icacls` reported success.
+            assert_eq!(
+                found.unrestricted,
+                entries == "NO_ACCESS_CONTROL",
+                "{entries}"
+            );
         }
         Ok(())
     }
@@ -498,7 +548,14 @@ mod unix {
         ] {
             set(&data, mode)?;
             prepare_data_dir(&data)?;
-            assert_eq!(folder_problem(&data).is_some(), warns, "{mode:o}");
+            let problem = folder_problem(&data);
+            assert_eq!(problem.is_some(), warns, "{mode:o}");
+            let command = problem.is_some_and(|text| text.contains("chmod"));
+            assert_eq!(
+                command,
+                mode == 0o757,
+                "never for a folder like /tmp: {mode:o}"
+            );
         }
         Ok(())
     }

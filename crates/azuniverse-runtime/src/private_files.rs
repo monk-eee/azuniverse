@@ -209,7 +209,7 @@ pub fn keep_private_or_warn(path: &Path) {
 ///
 /// Creates missing files itself, closed to others from the start. On Windows, SQLite's side files
 /// don't get the permissions of the database, and a clean stop deletes them. So if others can add
-/// files to the folder, this replaces side files that aren't needed.
+/// files to the folder, this insists on replacing side files that aren't needed.
 ///
 /// Returns whether the database is new. SQLite replaces the side files of an empty database, so
 /// then let it switch to write-ahead logging, close it, and call this again before you open it to
@@ -231,8 +231,13 @@ pub fn keep_database_private(path: &Path) -> io::Result<bool> {
     // If the database can't be created, SQLite says why.
     let new = system::create(path).is_ok();
     let open_folder = system::others_can_add_files(path);
-    if open_folder && !new {
-        system::remove_unused(&side_files)?;
+    if !new {
+        // In a private folder, a program that has them open is the user's own. Files from before
+        // the folder was private go away here as well.
+        let removed = system::remove_unused(&side_files);
+        if open_folder {
+            removed?;
+        }
     }
     for file in &side_files {
         let _ = system::create(file);
@@ -330,13 +335,21 @@ mod system {
         let mode = metadata.mode();
         // Many systems give each user a group of their own, with the same number.
         let group = mode & 0o020 != 0 && metadata.gid() != metadata.uid();
-        (group || mode & 0o002 != 0).then(|| {
-            format!(
-                "other users of this computer can add and rename files in {0}, so they could \
-                 replace keys and certificates. Stop the product and run: chmod go-w '{0}'",
-                folder.display()
-            )
-        })
+        let shown = folder.display();
+        if !group && mode & 0o002 == 0 {
+            None
+        } else if mode & 0o1000 != 0 {
+            // Everybody needs such a folder, for example `/tmp`.
+            Some(format!(
+                "other users of this computer can add files to {shown}, so they could put keys and \
+                 certificates there before you. Use a folder of your own inside it"
+            ))
+        } else {
+            Some(format!(
+                "other users of this computer can add and rename files in {shown}, so they could \
+                 replace keys and certificates. Stop the product and run: chmod go-w '{shown}'"
+            ))
+        }
     }
 
     /// Not needed: SQLite gives its side files the mode of the database. And another program may
