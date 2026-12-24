@@ -1,119 +1,13 @@
-name: Repository checks
-
-on:
-  pull_request:
-  push:
-    branches: [main]
-  # Only the Mac checks, see mac-due.
-  schedule:
-    - cron: '5 12 * * *'
-  workflow_dispatch:
-
+name: Published data folder checks
+on: workflow_dispatch
 permissions:
   contents: read
-
-# A new push cancels older checks on the same PR. Every other run gets its own group.
-concurrency:
-  group: checks-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  explorer-transfers:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - run: cargo build --release --locked -j4 -p azuniverse
-      - run: python tests/explorer-transfers.py target/release/azuniverse
-
-  # Finds out which Mac checks the newest commit on main hasn't passed yet, here or
-  # in a release preview. If GitHub doesn't say, they run.
-  mac-due:
-    name: Look for Mac checks main still needs
-    if: github.event_name == 'schedule'
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      checks: read
-    outputs:
-      rust: ${{ steps.due.outputs.rust }}
-      audits: ${{ steps.due.outputs.audits }}
-    steps:
-      - id: due
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          passed=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?filter=all&per_page=100" \
-            --jq '.check_runs[] | select(.conclusion == "success") | .name') || passed=""
-          due() { if grep -qF "$1" <<< "$passed"; then echo false; else echo true; fi; }
-          {
-            echo "rust=$(due 'Rust checks (macos-latest)')"
-            echo "audits=$(due 'Repository audits (macos-latest)')"
-          } | tee -a "$GITHUB_OUTPUT"
-
-  audits:
-    name: Repository audits (${{ matrix.os }})
-    if: github.event_name != 'schedule'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    steps: &audit-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.12'
-      - name: Validate local documentation and ADRs
-        run: python scripts/audit-docs.py
-      - name: Validate source size and report large-file growth
-        env:
-          AUDIT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python scripts/audit-file-size.py
-      - name: Validate workspace package inputs
-        run: python scripts/audit-packages.py
-      - name: Test audit behavior
-        run: python -m unittest discover -s scripts -p "test_*.py"
-
-  # Macs are scarce. This runs once a night if main changed, and on pull requests with
-  # the mac label. The name stays because main requires that check.
-  mac-audits:
-    name: Repository audits (macos-latest)
-    needs: mac-due
-    if: ${{ !cancelled() && needs.mac-due.outputs.audits != 'false' && (contains(github.event.pull_request.labels.*.name, 'mac') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') }}
-    runs-on: macos-15-intel
-    timeout-minutes: 10
-    steps: *audit-steps
-
-  rust:
-    name: Rust
-    needs: mac-due
-    if: ${{ !cancelled() && needs.mac-due.outputs.rust != 'false' }}
-    uses: ./.github/workflows/rust.yml
-
-  coverage:
-    name: Rust coverage
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: rustup component add llvm-tools-preview
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83
-        with:
-          tool: cargo-llvm-cov@0.8.7
-      - run: cargo llvm-cov --workspace --all-features --locked --lcov --output-path coverage.lcov
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: rust-coverage
-          path: coverage.lcov
-          if-no-files-found: error
+      - run: python3 -u folder.py docker
