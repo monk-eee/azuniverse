@@ -5,12 +5,13 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use anyspawn::Spawner;
-use azuniverse_runtime::{CarriedRequest, carry_request};
+use azuniverse_runtime::{CarriedRequest, carry_request, keep_database_private};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::blob::{
     Blob, BlobTarget, open_blob_read, open_blob_write, read_blob_range, write_blob_at,
 };
+use crate::error::io_error;
 use crate::open::{
     DirectoryLock, lock_layout, memory_uri, open_disk_reader, open_disk_writer, open_memory,
 };
@@ -611,7 +612,14 @@ fn open_blocking(
         Location::Disk(layout) => {
             let lock_guard = Arc::new(lock_layout(&layout)?);
             let path = layout.database_path();
-            let writer = open_disk_writer(&path, options.synchronous, options.busy_timeout)?;
+            let open = || open_disk_writer(&path, options.synchronous, options.busy_timeout);
+            let private = || keep_database_private(&path).map_err(io_error("protect the database"));
+            if private()? {
+                // SQLite replaces the side files of an empty database. It has a page after this.
+                open()?.close().map_err(|(_, error)| error)?;
+                private()?;
+            }
+            let writer = open()?;
             let timeout = options.busy_timeout;
             (
                 Some(lock_guard),

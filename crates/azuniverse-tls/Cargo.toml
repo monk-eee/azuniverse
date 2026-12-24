@@ -9,6 +9,7 @@ repository.workspace = true
 description = "Local certificate authority and rustls server identity loading"
 
 [dependencies]
+azuniverse-runtime = { path = "../azuniverse-runtime", version = "=0.3.8", default-features = false }
 base64 = "0.23"
 p12-keystore = "0.4.1"
 pem = "4"

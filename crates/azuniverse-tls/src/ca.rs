@@ -37,11 +37,14 @@ impl LocalCa {
     ///
     /// Use a directory whose ancestors cannot be renamed or written by untrusted users.
     /// Existing links and Windows reparse points are refused, but portable path checks
-    /// do not protect against a concurrent hostile directory replacement. On Windows,
-    /// the directory's ACL must restrict access to the private bundle.
+    /// do not protect against a concurrent hostile directory replacement. Only the user
+    /// who runs this may open the bundle. A log warning says so if that can't be arranged.
     /// An invalid or expired existing bundle is never silently replaced.
+    ///
+    /// `now` must be the real time, not a test clock: clients compare the certificate
+    /// with their own clock, and a CA from the future stops the next start.
     pub fn load_or_create(data_dir: &Path, now: SystemTime) -> Result<Self, TlsError> {
-        files::require_directory(data_dir)?;
+        files::check_data_dir(data_dir)?;
         let bundle = data_dir.join(CA_BUNDLE_NAME);
         match files::read(&bundle, true) {
             Ok(bytes) => Self::from_bundle(&bytes, now),
@@ -49,7 +52,7 @@ impl LocalCa {
                 let ca = Self::generate(now)?;
                 let mut pem = ca.identity.private_key_pem();
                 pem.push_str(ca.certificate_pem());
-                match files::persist_new(&bundle, pem.as_bytes()) {
+                match files::persist_new(&bundle, pem.as_bytes(), true) {
                     Ok(()) => Ok(ca),
                     Err(TlsError::Io { source, .. })
                         if source.kind() == io::ErrorKind::AlreadyExists =>
@@ -178,7 +181,7 @@ impl SelfSignedLeaf {
         extra_sans: &[&str],
         now: SystemTime,
     ) -> Result<Self, TlsError> {
-        files::require_directory(data_dir)?;
+        files::check_data_dir(data_dir)?;
         let bundle = data_dir.join(SELF_SIGNED_BUNDLE_NAME);
         match files::read(&bundle, true) {
             Ok(bytes) => Self::from_bundle(&bytes, now),
@@ -186,7 +189,7 @@ impl SelfSignedLeaf {
                 let leaf = Self::generate(extra_sans, now)?;
                 let mut pem = leaf.identity.private_key_pem();
                 pem.push_str(leaf.certificate_pem());
-                match files::persist_new(&bundle, pem.as_bytes()) {
+                match files::persist_new(&bundle, pem.as_bytes(), true) {
                     Ok(()) => Ok(leaf),
                     Err(TlsError::Io { source, .. })
                         if source.kind() == io::ErrorKind::AlreadyExists =>
@@ -221,7 +224,7 @@ impl SelfSignedLeaf {
         {
             return Err(TlsError::UnsafePath);
         }
-        files::require_directory(data_dir)?;
+        files::check_data_dir(data_dir)?;
         let cert_path = data_dir.join(cert_filename);
         let key_path = data_dir.join(key_filename);
         match (files::read(&cert_path, false), files::read(&key_path, true)) {
@@ -231,10 +234,10 @@ impl SelfSignedLeaf {
             {
                 let leaf = Self::generate(extra_sans, now)?;
                 let key_pem = leaf.identity.private_key_pem();
-                match files::persist_new(&key_path, key_pem.as_bytes()) {
+                match files::persist_new(&key_path, key_pem.as_bytes(), true) {
                     Ok(()) => {
                         if let Err(err) =
-                            files::persist_new(&cert_path, leaf.certificate_pem().as_bytes())
+                            files::persist_new(&cert_path, leaf.certificate_pem().as_bytes(), false)
                         {
                             if !matches!(
                                 &err,

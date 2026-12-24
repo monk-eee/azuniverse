@@ -1132,3 +1132,86 @@ async fn write_then_deferred_handles_rollback_panics_and_drains_on_close() -> Te
         .await?;
     Ok(())
 }
+
+/// Whether other users of this computer can open `file`. `icacls` writes the permissions
+/// with short names: `BU` for all local users and `AU` for everyone who is signed in.
+#[cfg(windows)]
+fn open_to_others(file: &Path) -> Result<bool, Box<dyn Error + Send + Sync>> {
+    let folder = tempfile::tempdir()?;
+    let saved = folder.path().join("saved");
+    let status = std::process::Command::new("icacls")
+        .args([file.as_os_str(), "/save".as_ref(), saved.as_os_str()])
+        .stdout(std::process::Stdio::null())
+        .status()?;
+    assert!(status.success());
+    let text: Vec<u8> = std::fs::read(saved)?;
+    let text: String = text
+        .into_iter()
+        .filter(|b| *b != 0)
+        .map(char::from)
+        .collect();
+    assert!(text.contains("D:"), "{text}");
+    Ok(text.contains(";;;BU)") || text.contains(";;;AU)"))
+}
+
+#[cfg(unix)]
+fn open_to_others(file: &Path) -> Result<bool, Box<dyn Error + Send + Sync>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    Ok(std::fs::metadata(file)?.permissions().mode() & 0o077 != 0)
+}
+
+/// Gives `path` the permissions of something new on a second drive, or of umask 022.
+fn open_up(path: &Path) -> TestResult {
+    #[cfg(windows)]
+    {
+        let inherit = if path.is_dir() { "(OI)(CI)" } else { "" };
+        let status = std::process::Command::new("icacls")
+            .arg(path)
+            .arg("/grant")
+            .arg(format!("*S-1-5-32-545:{inherit}RX"))
+            .arg(format!("*S-1-5-11:{inherit}M"))
+            .stdout(std::process::Stdio::null())
+            .status()?;
+        assert!(status.success());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = if path.is_dir() { 0o755 } else { 0o644 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_user_can_open_a_database_new_or_old() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let layout = layout(root.path());
+    std::fs::create_dir(&layout.directory)?;
+    open_up(&layout.directory)?;
+    let files =
+        ["", "-wal", "-shm"].map(|s| layout.directory.join(format!("{}{s}", layout.database)));
+
+    for round in ["new", "after a clean stop", "from an earlier version"] {
+        let location = Location::Disk(layout.clone());
+        let store = Store::open_with(
+            location,
+            SCHEMA,
+            options(1, 4),
+            anyspawn::Spawner::new_tokio(None),
+        )
+        .await?;
+        insert(&store, 1, i64::try_from(round.len())?).await?;
+        for file in &files {
+            assert!(!open_to_others(file)?, "{round}: {}", file.display());
+        }
+        store.close().await?;
+        if round == "after a clean stop" {
+            open_up(&files[0])?;
+            assert!(open_to_others(&files[0])?);
+        }
+    }
+    let lock = layout.directory.join(&layout.lock);
+    assert!(lock.exists());
+    Ok(())
+}

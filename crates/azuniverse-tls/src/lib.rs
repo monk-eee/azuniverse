@@ -106,6 +106,7 @@ impl Settings {
 
     /// Loads the selected identity and builds a TLS 1.2/1.3 server configuration.
     /// Generated identities return the public CA PEM for explicit client trust.
+    /// `now` must be the real time, not a test clock. See [`LocalCa::load_or_create`].
     pub fn build(
         &self,
         data_dir: &Path,
@@ -251,7 +252,11 @@ impl fmt::Display for TlsError {
             Self::InvalidCa => {
                 "local CA must be a valid self-signed signing CA with its matching key"
             }
-            Self::InvalidTime => "time is outside the certificate validity window",
+            Self::InvalidTime => {
+                "the certificate isn't valid at this time. If it was generated while a test clock \
+                 was set, stop the product, delete the generated file (such as local-ca.pem) \
+                 and trust the new certificate"
+            }
             Self::InvalidSan => "invalid DNS or IP subject alternative name",
             Self::TooManySans => {
                 "too many names: the certificate would be larger than the 32 KiB that Windows \

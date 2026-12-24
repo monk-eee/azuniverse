@@ -457,6 +457,7 @@ dependencies = [
  "axum",
  "azuniverse-clock",
  "azuniverse-http",
+ "azuniverse-runtime",
  "base64",
  "bolero",
  "future_assert",
@@ -489,6 +490,7 @@ dependencies = [
  "rcgen",
  "seismograph 0.7.1",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-rustls",
  "tower",
@@ -536,6 +538,7 @@ dependencies = [
 name = "azuniverse-tls"
 version = "0.3.8"
 dependencies = [
+ "azuniverse-runtime",
  "base64",
  "p12-keystore",
  "pem",

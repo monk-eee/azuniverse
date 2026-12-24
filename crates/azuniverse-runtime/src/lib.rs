@@ -12,6 +12,8 @@
 //! - [`Shutdown`] and [`shutdown_on_signal`]: graceful, testable shutdown.
 //! - [`init_logging`]: JSON or text `tracing` output to stderr or a file, which
 //!   never waits for whoever reads it. [`LogWriter`] is the same without `tracing`.
+//! - [`prepare_data_dir`], [`write_private_file`] and [`keep_database_private`]: a data
+//!   folder, keys and databases that other users of this computer can't open.
 //! - [`admin_get`]: the blocking client a `status` command uses.
 //! - [`boot`], [`exec`], [`ArtyExecutor`], [`health`] and [`Readiness`]:
 //!   thread-per-core `arty` execution with a 1-thread passive Tokio reactor
@@ -52,6 +54,7 @@ mod log_writer;
 mod logging;
 mod page_origin;
 mod panics;
+mod private_files;
 mod refusal;
 #[cfg(feature = "axum")]
 mod serve_arty;
@@ -82,6 +85,10 @@ pub use logging::{LogFormat, LogSettings, LoggingError, drain_log, init_logging,
 pub use page_origin::{InvalidOrigin, PageOrigin, WebOrigin};
 pub use panics::{
     CarriedRequest, CaughtPanic, PanicGuard, Panicked, carry_request, set_request_id,
+};
+pub use private_files::{
+    NotPrivate, create_private_temp_dir, keep_database_private, keep_private, keep_private_or_warn,
+    prepare_data_dir, write_new_private_file, write_private_file, write_public_file,
 };
 pub use refusal::discard_body;
 #[cfg(feature = "axum")]

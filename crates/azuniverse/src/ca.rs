@@ -7,9 +7,10 @@ use std::{
     time::SystemTime,
 };
 
+use azuniverse_runtime::{create_private_temp_dir, write_public_file};
 use azuniverse_tls::{CA_BUNDLE_NAME, LocalCa};
 use ohno::{AppError, IntoAppError as _};
-use tempfile::{NamedTempFile, TempDir};
+use tempfile::TempDir;
 
 use crate::cli::CaFormat;
 
@@ -39,7 +40,7 @@ impl DataDir {
                 })
             }
             None => {
-                let temporary = TempDir::with_prefix("azuniverse-")
+                let temporary = create_private_temp_dir("azuniverse-")
                     .into_app_err("could not create a temporary data directory")?;
                 Ok(Self {
                     path: resolve(temporary.path())?,
@@ -61,11 +62,8 @@ pub fn prepare(dir: &Path) -> Result<PathBuf, AppError> {
         .into_app_err_with(|| format!("could not load the local CA in {}", dir.display()))?;
     let public = dir.join(PUBLIC_CERT_NAME);
     refuse_existing_link(&public)?;
-    let mut file = NamedTempFile::new_in(dir).into_app_err("could not write the CA certificate")?;
-    file.write_all(ca.certificate_pem().as_bytes())
+    write_public_file(&public, ca.certificate_pem().as_bytes())
         .into_app_err("could not write the CA certificate")?;
-    file.persist(&public)
-        .into_app_err("could not publish the CA certificate")?;
     Ok(public)
 }
 
@@ -128,13 +126,16 @@ pub fn export(
 }
 
 fn create_private_dir(path: &Path) -> Result<(), AppError> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder
-        .create(path)
-        .into_app_err_with(|| format!("could not create {}", path.display()))
+    let created = {
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(true);
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(path)
+    };
+    #[cfg(not(unix))]
+    let created = azuniverse_runtime::prepare_data_dir(path);
+    created.into_app_err_with(|| format!("could not create {}", path.display()))
 }
 
 /// Resolves ancestor links, such as macOS's /var -> /private/var, after the

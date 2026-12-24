@@ -2,6 +2,7 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use azuniverse_runtime::prepare_data_dir;
 use rusqlite::{Connection, OpenFlags};
 
 use crate::guard::{require_database, require_directory, require_file_if_present, sync_directory};
@@ -63,7 +64,7 @@ impl DirectoryLock {
     /// Returns [`StoreError::Link`], [`StoreError::NotADirectory`],
     /// [`StoreError::NotAFile`], [`StoreError::Locked`] or [`StoreError::Io`].
     pub fn acquire(directory: &Path, lock_file: &str) -> Result<Self, StoreError> {
-        fs::create_dir_all(directory)
+        prepare_data_dir(directory)
             .map_err(crate::error::io_error("create the storage directory"))?;
         require_directory(directory)?;
         let lock_path = directory.join(lock_file);
@@ -94,8 +95,7 @@ pub fn lock_directory(lock_path: &Path) -> Result<DirectoryLock, StoreError> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty());
     if let Some(parent) = parent {
-        fs::create_dir_all(parent)
-            .map_err(crate::error::io_error("create the storage directory"))?;
+        prepare_data_dir(parent).map_err(crate::error::io_error("create the storage directory"))?;
         require_directory(parent)?;
     }
     lock_file_checked(lock_path, parent)

@@ -1,9 +1,10 @@
 use std::{
     fs::{self, File, Metadata},
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Component, Path},
 };
 
+use azuniverse_runtime::{prepare_data_dir, write_new_private_file, write_public_file};
 use zeroize::Zeroizing;
 
 use crate::TlsError;
@@ -38,6 +39,12 @@ pub(crate) fn require_directory(path: &Path) -> Result<(), TlsError> {
         }
     }
     Ok(())
+}
+
+/// Requires the data folder to exist, and warns if others can put their own files there.
+pub(crate) fn check_data_dir(path: &Path) -> Result<(), TlsError> {
+    require_directory(path)?;
+    prepare_data_dir(path).map_err(TlsError::io("inspect TLS directory"))
 }
 
 pub(crate) fn validate_filename(name: &str) -> Result<(), TlsError> {
@@ -116,8 +123,15 @@ pub(crate) fn is_missing(error: &TlsError) -> bool {
     matches!(error, TlsError::Io { source, .. } if source.kind() == io::ErrorKind::NotFound)
 }
 
+/// Reads a file that this crate created.
 pub(crate) fn read(path: &Path, private: bool) -> Result<Zeroizing<Vec<u8>>, TlsError> {
-    read_with_policy(path, private, FileLoadPolicy::Strict)
+    let bytes = read_with_policy(path, private, FileLoadPolicy::Strict)?;
+    // Unix refused it above. Earlier versions left the permissions to the folder on Windows.
+    #[cfg(windows)]
+    if private {
+        azuniverse_runtime::keep_private_or_warn(path);
+    }
+    Ok(bytes)
 }
 
 pub(crate) fn read_with_policy(
@@ -175,16 +189,18 @@ fn check_file(metadata: &Metadata, private: bool, allow_links: bool) -> Result<(
     Ok(())
 }
 
-pub(crate) fn persist_new(path: &Path, bytes: &[u8]) -> Result<(), TlsError> {
+/// `private` files are never replaced. The certificate beside a new key is public.
+pub(crate) fn persist_new(path: &Path, bytes: &[u8], private: bool) -> Result<(), TlsError> {
     let directory = path.parent().ok_or(TlsError::UnsafePath)?;
     require_directory(directory)?;
-    let mut temp = tempfile::NamedTempFile::new_in(directory)
-        .map_err(TlsError::io("create private CA staging file"))?;
-    temp.write_all(bytes)
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(TlsError::io("write and sync CA bundle"))?;
-    temp.persist_noclobber(path)
-        .map_err(|error| TlsError::io("publish CA bundle")(error.error))?;
+    if private {
+        write_new_private_file(path, bytes)
+    } else if path.exists() {
+        Err(io::ErrorKind::AlreadyExists.into())
+    } else {
+        write_public_file(path, bytes)
+    }
+    .map_err(TlsError::io("write the generated certificate or key"))?;
     #[cfg(unix)]
     File::open(directory)
         .and_then(|dir| dir.sync_all())
