@@ -88,8 +88,8 @@ on Windows and while the store holds its lock, an empty log and the index are de
 and created again. A log with content, after a crash, loses access by name that the
 database doesn't have, and gets the user as its owner. If another program has a side
 file open, the start fails and names the file. In a private folder it deletes them
-too, but goes on if it can't, so a database viewer can stay open. A user who can't open
-the database creates no side files, because they would lock out the one who can.
+too, but goes on if it can't, so a database viewer can stay open. If the database cannot
+be opened for writing, startup fails before creating, deleting or changing any side files.
 
 On Unix, SQLite creates them with the mode of the database. A program that has the
 database open would lose its changes if they were deleted. So only an empty one goes, and
@@ -161,6 +161,11 @@ Consequences:
 - On Unix, 0.3.9 could close an empty log to another user whose program still has it
   open. If the user who starts next can open the database, that log is deleted, and
   what the other program writes afterwards is lost.
+- The warning can only name the user as the product sees it. With the default rootless
+  Podman mapping, the warning says to use `podman unshare`, also for the `chmod` alone
+  if the folder belongs to a user other than 0 in the container. Custom Podman or Docker
+  user mappings must be checked first. If the product's user can't be determined, the
+  warning tells the operator to check ownership instead of suggesting a command.
 - On Windows, someone who opened a new folder before it was closed to others may
   still be able to redirect it while it is empty.
 - Tightening doesn't undo what happened before. Who shares the computer with
@@ -204,9 +209,8 @@ in for another user.
   in its place stops it or loses the other account's access.
 - A side file that another program has open stops the start in an open folder, and
   doesn't in a private one.
-- A user who can't open the database leaves no side files behind, and the next start by
-  the user who can works. On Unix, it deletes no side files either, and nobody deletes one
-  with content.
+- A user who can't open the database doesn't create or delete side files, and the next
+  start by the user who can works. On Unix, nobody deletes a side file with content.
 - On Unix, the command in the warning doesn't lock out a product whose folder belongs to
   another user.
 - A public certificate that is mounted as a single file is written, whatever it held. If

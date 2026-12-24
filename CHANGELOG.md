@@ -20,7 +20,17 @@ data is still there.
 warning "other users of this computer can add and rename files in ..." gave a `chmod`
 command that locked the product out of such a folder. Now it says how to change the owner
 as well. If that happened to you, run `chown <user> <folder>` with the user that the product
-runs as.
+runs as. With rootless Podman, user numbers differ on the host, so a plain `chown` locks the
+product out too. As the user who starts the container, run
+`podman unshare chown <user> <folder>` instead. If you already ran the plain one, first give
+the folder back with `sudo chown $(id -u) <folder>`. If you set up Docker to map user
+numbers or use a custom Podman mapping, check the container's actual user mapping
+before changing the owner. With the default rootless Podman mapping, the warning's
+`chmod` alone needs `podman unshare` too if the folder belongs to a user other than 0
+in the container. The warning also quotes folder names containing an apostrophe.
+
+On Windows, if the database can't be opened for writing, startup fails without
+changing its SQLite side files. A dangling link is no longer treated as private.
 
 ## [0.3.9] - 2026-12-24
 

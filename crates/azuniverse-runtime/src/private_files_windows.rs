@@ -69,13 +69,19 @@ pub(super) fn create(file: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Does nothing for a user who can't open the database. The files would belong to that user and
-/// lock out the one who can.
-pub(super) fn create_side_files(database: &Path, side_files: &[PathBuf]) {
-    let opened = OpenOptions::new().read(true).write(true).open(database);
-    if opened.is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied) {
-        return;
+/// Check before changing any side files. They may belong to a user who can open the database.
+pub(super) fn check_database(database: &Path) -> io::Result<()> {
+    if is_link(database)? {
+        return Err(io::Error::other("the database is a link"));
     }
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(database)
+        .map(drop)
+}
+
+pub(super) fn create_side_files(side_files: &[PathBuf]) {
     for file in side_files {
         let _ = create(file);
     }
