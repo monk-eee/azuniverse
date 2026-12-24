@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Ring-only outbound HTTP and bounded resilience"
 
 [dependencies]
-anyspawn = { version = "0.13", default-features = false, features = ["tokio"] }
+anyspawn = { version = "0.14", default-features = false, features = ["tokio"] }
 bytesbuf = { version = "0.16", default-features = false, features = ["std"] }
 fetch = { version = "0.23", default-features = false }
 fetch_hyper = { version = "0.14", default-features = false, features = ["rustls"] }
