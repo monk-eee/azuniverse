@@ -86,7 +86,7 @@ pub fn prepare_data_dir(path: &Path) -> io::Result<()> {
 /// Returns the error if the folder can't be created, or if someone else put files into it
 /// meanwhile.
 pub fn create_private_temp_dir(prefix: &str) -> io::Result<TempDir> {
-    let folder = TempDir::with_prefix(prefix)?;
+    let folder = system::create_temp_dir(prefix)?;
     system::protect_new_folder(folder.path())?;
     Ok(folder)
 }
@@ -288,7 +288,14 @@ mod system {
     use std::fs::Permissions;
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 
-    use super::{NamedTempFile, Path, PathBuf, Readers, fs, io, is_link};
+    use super::{NamedTempFile, Path, PathBuf, Readers, TempDir, fs, io, is_link};
+
+    pub(super) fn create_temp_dir(prefix: &str) -> io::Result<TempDir> {
+        tempfile::Builder::new()
+            .prefix(prefix)
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+    }
 
     pub(super) fn create_in(directory: &Path) -> io::Result<NamedTempFile> {
         NamedTempFile::new_in(directory)

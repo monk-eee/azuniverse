@@ -141,7 +141,8 @@ Consequences:
 - On Windows, another account can't read the public certificate in a folder that
   the product created. Create the folder first to share it, or copy the certificate.
 - People with a data folder on another drive see the warning until they run the
-  command or move the folder.
+  command, or copy the folder into their user folder and use the copy. A folder moved on
+  the same drive keeps its permissions.
 - A database log with content that someone put into the folder before it was private
   keeps access by name. It goes away at the next clean stop.
 - As long as others can add files to the folder, two gaps stay: a file that they
@@ -195,6 +196,9 @@ in for another user.
 - A side file that another program has open stops the start in an open folder, and
   doesn't in a private one.
 - A link is never reported as private.
+- A new folder works for every account, also for the built-in Administrator and Local
+  Service, whose names Windows shortens, and where the folder above doesn't name them.
+- A temporary folder has mode 700 on Unix.
 - A file whose permissions can't be changed gives a warning with its name and the
   reason.
 - With the test clock in 2040, an HTTPS client accepts the certificate, and the

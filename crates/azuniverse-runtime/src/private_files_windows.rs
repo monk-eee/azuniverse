@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use super::{NamedTempFile, Path, PathBuf, Readers, fs, io, is_link};
+use super::{NamedTempFile, Path, PathBuf, Readers, TempDir, fs, io, is_link};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const SYSTEM: &str = "S-1-5-18";
@@ -39,6 +39,10 @@ const EVERYBODY: [(&str, &str); 14] = [
 const EVERYBODY_IN_DOMAIN: [(&str, &str); 2] = [("DU", "-513"), ("DG", "-514")];
 /// Reading, running and waiting, in their specific and their generic form.
 const READ: u32 = 0x0012_00a9 | 0x8000_0000 | 0x2000_0000;
+
+pub(super) fn create_temp_dir(prefix: &str) -> io::Result<TempDir> {
+    TempDir::with_prefix(prefix)
+}
 
 pub(super) fn create_in(directory: &Path) -> io::Result<NamedTempFile> {
     // Nobody else can open, rename or delete it while it is open.
@@ -390,7 +394,7 @@ pub(super) fn access(
             }
             Some(_) => {}
             None => {
-                if !["SY", "BA", "OW"].contains(&account) && account != user()? {
+                if !["SY", "BA", "OW"].contains(&account) && !is_user(account, user()?) {
                     found.named.insert(account.to_owned());
                     found.named_by_folder |= flags.contains("ID");
                 }
@@ -398,6 +402,19 @@ pub(super) fn access(
         }
     }
     Ok(found)
+}
+
+/// Windows writes some accounts with two letters: the built-in Administrator and Guest, whose IDs
+/// end in the same number on every computer, and two accounts for services.
+fn is_user(account: &str, user: &str) -> bool {
+    let built_in = |number| user.starts_with("S-1-5-21-") && user.ends_with(number);
+    match account {
+        "LA" => built_in("-500"),
+        "LG" => built_in("-501"),
+        "LS" => user == "S-1-5-19",
+        "NS" => user == "S-1-5-20",
+        _ => account == user,
+    }
 }
 
 /// The rights in an entry, as a number or in pairs of letters. Unknown ones count as changes.
