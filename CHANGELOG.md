@@ -10,6 +10,63 @@ a patch release never does.
 **Upgrading from 0.3.8:** Stop the host, replace the `azuniverse` binary and
 restart it with the same options.
 
+**Security: keys and databases are now private to you.** You are affected only if
+other people have an account on the same computer; on Windows, only if the data
+folder is outside your own user folder, for example on `D:`.
+
+- On Windows, those people could read and change everything in such a folder,
+  including the private key of the local certificate authority.
+- On Linux and macOS, they could read databases, such as the secrets in Azcipher and
+  Azguard, but not change them.
+
+The next start tightens existing files. If it can't, a warning names the file and
+the reason. On Windows, a data folder that a product creates from now on is private
+too. Products get this when they update; Azuifer and Azforge need changes of their
+own.
+
+**If you see "other users of this computer can add and rename files in ...",** run the
+command in that warning, or move the data to your user folder. Until then, someone
+could put their own files there. Your existing folder isn't changed without you.
+
+**To protect a data folder yourself, also before you update,** stop the product and run
+one of these. Other accounts then lose access, except administrators, the system and,
+on Windows, accounts that the folder itself names. So don't use it if another user or a
+container with another user ID needs the folder.
+
+- Linux and macOS: `chmod 700 <data folder>`
+- Windows, PowerShell:
+
+  ```powershell
+  icacls "D:\data" /inheritance:r /remove:g "*S-1-1-0" "*S-1-5-11" "*S-1-5-32-545" /grant:r "$env:USERDOMAIN\${env:USERNAME}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+  ```
+
+**If someone you don't trust could already have read the files,** stop the product and
+replace what was in them:
+
+- Certificate authority: delete `local-ca.pem` in the data folder and start the
+  product. Remove the old certificate wherever you trusted it, and trust the new one.
+  The old one must go: its key can still sign certificates.
+- Token signing key of the host: delete `identity-key.p8`. Existing tokens stop working.
+- Azguard's signing key: rotating it isn't enough, because the old key stays valid.
+  Delete the old key too, or start over with `azguard reset --yes`.
+- Secrets in Azcipher: a new version leaves the old one in place. Delete and purge the
+  old secret, or start over with `azcipher reset --yes`.
+- Change every secret that is also used outside the emulators.
+
+**If another user or container reads a database directly on Linux or macOS**, run it
+as the same user from now on. Public certificates stay readable.
+
+**On Windows, another account can't read the public certificate** in a folder that a
+product creates from now on. Create the folder first, or copy the certificate.
+
+**For product owners:** pass the real time to `azuniverse-tls`, never a test clock.
+With a clock in the future, clients refuse the certificate, and the next start with
+the real time fails. Write `<product>-ca.pem` with the new `write_public_file`, so
+that others can't put in their own. Also new in `azuniverse-runtime`:
+`prepare_data_dir`, `create_private_temp_dir`, `write_private_file`, `write_new_private_file`, `keep_private`,
+`keep_private_or_warn` and `keep_database_private`. See
+[ADR-0021](docs/adr.d/0021-keep-keys-and-databases-private.md).
+
 **Requests no longer fail by chance with `--in-memory`.** When two requests overlapped, one
 of them could fail with a 500. The log said "database is deadlocked" or "database table is
 locked". In our test with Azbus that hit up to 2 of 100 lookups and 1 of 100 publishes.

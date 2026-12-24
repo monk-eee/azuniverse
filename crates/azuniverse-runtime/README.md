@@ -147,6 +147,26 @@ On Windows, files that are flushed at the same time slow each other down a lot. 
 your product calls `sync_all` from several requests, let them take turns there,
 together with its SQLite commits. On Linux, overlapping flushes are faster.
 
+## Private files
+
+Other users of the computer must not open keys and databases, or put their own files
+in place of yours. On Windows, a file gets the permissions of its folder; on Unix,
+those of the umask. At every start:
+
+1. `prepare_data_dir(folder)` creates the data folder, or warns if others can change
+   an existing one. Use `create_private_temp_dir(prefix)` for temporary folders.
+2. `write_private_file(path, bytes)` for a key or token, and
+   `keep_private_or_warn(path)` for one that exists already.
+3. `write_public_file(path, bytes)` for a certificate that others may read.
+4. `keep_database_private(path)?` before SQLite opens a database, under your lock. If
+   it returns `true`, the database is new: let SQLite switch to WAL, close it, and call
+   it again. `azuniverse-store` does this and step 1.
+
+On Windows these run `icacls`, about 50 ms each time, so don't call them for every
+request or blob. Protect a folder of your own with `keep_private_or_warn(folder)`
+instead: what's inside inherits it. Call all of them off the async threads. See
+[ADR-0021](https://github.com/monk-eee/azuniverse/blob/main/docs/adr.d/0021-keep-keys-and-databases-private.md).
+
 ## CPU affinity on Linux
 
 An `arty` async worker can be pinned to one CPU. `exec::spawn_balanced`
