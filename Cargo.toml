@@ -36,7 +36,7 @@ expect_used = "deny"
 # verified in its ADR-0078.
 [workspace.dependencies]
 anyspawn = { version = "0.13", default-features = false, features = ["arty", "observed", "tokio"] }
-arty = { version = "0.8", default-features = false, features = ["rt", "macros"] }
+arty = { version = "0.9", default-features = false, features = ["rt", "macros"] }
 arty_tokio = "0.4"
 bolero = "0.13"
 fundle = "0.4"
