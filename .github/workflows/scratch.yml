@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     defaults:
@@ -22,6 +22,13 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - run: |
+      - name: The new tests must fail with the old code
+        run: |
           git checkout 6ad3191149d409368e0966202fd2fd662c7d3a9a -- crates/azuniverse-runtime/src/private_files.rs crates/azuniverse-runtime/src/private_files_windows.rs
-          cargo test --locked -p azuniverse-runtime --all-features --lib --test new_folders -- --nocapture --test-threads=1 look_at_parents name_the_user beside
+          cargo test --locked -p azuniverse-runtime -p azuniverse --all-features --no-fail-fast --lib --test new_folders --test host -- --include-ignored temporary_folder_is short_name names_only_groups local_service > old.log 2>&1 || true
+          grep -E '^test |^error|panicked|Error:|kept the old|left:|right:' old.log
+          if [ "$RUNNER_OS" = Windows ]; then want="short_name names_only_groups local_service"; else want=temporary_folder_is; fi
+          for name in $want; do grep -E "^test .*$name.*FAILED" old.log; done
+          git checkout HEAD -- crates
+      - name: Pass with the fix
+        run: cargo test --locked -p azuniverse-runtime -p azuniverse --all-features --no-fail-fast -- --include-ignored
