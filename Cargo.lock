@@ -150,7 +150,7 @@ dependencies = [
  "pin-project",
  "plurality",
  "scopeguard",
- "seismograph 0.7.1",
+ "seismograph",
  "seismograph_runtime",
  "smallvec",
  "thread_aware",
@@ -170,7 +170,7 @@ dependencies = [
  "performables",
  "pin-project",
  "plurality",
- "seismograph 0.7.1",
+ "seismograph",
  "seismograph_runtime",
  "thread_aware_core",
  "tick",
@@ -488,7 +488,7 @@ dependencies = [
  "ohno",
  "rallocator",
  "rcgen",
- "seismograph 0.7.1",
+ "seismograph",
  "serde_json",
  "tempfile",
  "tokio",
@@ -2604,7 +2604,7 @@ checksum = "18257e62d5092b039a80a4e204b937eba95cf0c9447544ba36b3846aceb5e275"
 dependencies = [
  "derive_more",
  "libc",
- "seismograph 0.7.1",
+ "seismograph",
  "thread_aware_core",
  "windows-sys 0.101.0",
 ]
@@ -2822,14 +2822,14 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rallocator"
-version = "0.5.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4601156373b973a4aac7822435c07b31cfd4899d3076214f6245b96678e76411"
+checksum = "754bff23ebe8527b957131cec6e903d08ba4a171a6fe2d19c593e03abada6389"
 dependencies = [
  "libc",
- "seismograph 0.6.0",
+ "seismograph",
  "seismograph_rallocator",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -3218,17 +3218,6 @@ dependencies = [
 
 [[package]]
 name = "seismograph"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36d3682008cd638a0d571ffaaf242f1f3f02afee0b586c4429f5b7ff881e6cc7"
-dependencies = [
- "backtrace",
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "seismograph"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "81548ad6d722507f07f83286df46f6c991479655f3048ca7e7cb3b1937768ede"
@@ -3259,11 +3248,11 @@ dependencies = [
 
 [[package]]
 name = "seismograph_rallocator"
-version = "0.6.0"
+version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48cc13d0df57bd5c444dbcae1e295385d542f301ffde737ef431c7a844b81e9e"
+checksum = "9b56edee12340d55cd214a1a5dd3605ae4928f4f51555b80e633130b2fd4640c"
 dependencies = [
- "seismograph 0.6.0",
+ "seismograph",
 ]
 
 [[package]]
@@ -3273,7 +3262,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88a26bf2faec35ada47f2b84d741b1d52edc0487b0a7d847a68875271f07413b"
 dependencies = [
  "postcard",
- "seismograph 0.7.1",
+ "seismograph",
  "serde",
 ]
 
