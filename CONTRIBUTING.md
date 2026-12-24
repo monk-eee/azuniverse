@@ -73,8 +73,8 @@ Linux through the [reusable Rust workflow](.github/workflows/rust.yml). Run
 `cargo llvm-cov --workspace --all-features --locked` locally to inspect
 coverage. A newer push to a PR cancels that PR's older checks only. [Nightly quality](.github/workflows/quality.yml) runs scoped
 `cargo-mutants` (`--shard 0/1`), and [Release](.github/workflows/release.yml)
-verifies and packages release bundles, running the full tests on Apple silicon
-before packaging that archive. Documentation-only changes do not need a
+verifies and packages release bundles. The Rust tests also run on Apple silicon
+before a release. Documentation-only changes do not need a
 Rust installation.
 
 ## Mac checks

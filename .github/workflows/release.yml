@@ -88,10 +88,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: rustup target add ${{ matrix.target }}
-      # The shared checks use an Intel Mac, so this is the only Apple silicon test run.
-      - name: Test on Apple silicon before packaging
-        if: matrix.target == 'aarch64-apple-darwin'
-        run: cargo test --locked --workspace --all-features
       - run: cargo build --locked --release -p azuniverse --bin azuniverse --target ${{ matrix.target }}
       - name: Smoke-test the native binary
         shell: bash
@@ -116,23 +112,6 @@ jobs:
           echo "$RELEASE_TARGET needs glibc $needed"
           test -n "$needed"
           dpkg --compare-versions "$needed" le 2.35
-      - name: Run the packaged binary on Apple silicon
-        if: matrix.target == 'aarch64-apple-darwin'
-        run: |
-          set -euo pipefail
-          uname -m
-          test "$(uname -m)" = arm64
-          test "$(sysctl -n sysctl.proc_translated)" = 0
-          shasum -a 256 dist/*
-          mkdir extracted
-          tar -xzf dist/*.tar.gz -C extracted
-          test "$(lipo -archs extracted/azuniverse)" = arm64
-          test "$(extracted/azuniverse --version)" = "azuniverse $RELEASE_VERSION"
-          extracted/azuniverse serve --in-memory &
-          server=$!
-          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:10010/readyz
-          kill "$server"
-          wait "$server"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: native-${{ matrix.target }}
@@ -146,10 +125,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-          - runner: macos-15
-            target: aarch64-apple-darwin
           - runner: windows-2025
             target: x86_64-pc-windows-msvc
           - runner: windows-11-arm
@@ -159,9 +134,94 @@ jobs:
     env: *archive-env
     steps: *archive-steps
 
+  # GitHub has far more Intel Macs free than Apple silicon ones. So an Intel Mac builds
+  # both archives, and compiles the tests that the job below runs on Apple silicon.
+  macos:
+    name: archives (macos-15-intel, both architectures)
+    if: github.event_name == 'workflow_dispatch'
+    needs: metadata
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build and package both binaries
+        run: |
+          set -euo pipefail
+          for target in x86_64-apple-darwin aarch64-apple-darwin; do
+            binary="target/$target/release/azuniverse"
+            cargo build --locked --release -p azuniverse --bin azuniverse --target "$target"
+            python scripts/macos_floor.py "$target" "$binary"
+            python packaging/release.py archive --target "$target" --binary "$binary" --output dist
+          done
+          test "$(target/x86_64-apple-darwin/release/azuniverse --version)" = "azuniverse $RELEASE_VERSION"
+      - run: python scripts/packed_tests.py pack apple-silicon-tests.tar.gz --target aarch64-apple-darwin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: apple-silicon-tests
+          path: apple-silicon-tests.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      # Last, so that rerunning a failed job never uploads these files twice.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-apple-darwin
+          path: dist/*
+          if-no-files-found: error
+
+  # The preview fails without this, so an archive that never ran is never published.
+  apple-silicon:
+    name: Start the finished archive and run the tests on Apple silicon
+    if: github.event_name == 'workflow_dispatch'
+    needs: [metadata, macos]
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: native-apple-darwin
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: apple-silicon-tests
+      - name: Run the packaged binary on Apple silicon
+        run: |
+          set -euo pipefail
+          uname -m
+          test "$(uname -m)" = arm64
+          test "$(sysctl -n sysctl.proc_translated)" = 0
+          shasum -a 256 dist/*
+          mkdir extracted
+          tar -xzf "dist/azuniverse-$RELEASE_VERSION-aarch64-apple-darwin.tar.gz" -C extracted
+          test "$(lipo -archs extracted/azuniverse)" = arm64
+          test "$(extracted/azuniverse --version)" = "azuniverse $RELEASE_VERSION"
+          extracted/azuniverse serve --in-memory &
+          server=$!
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:10010/readyz
+          kill "$server"
+          wait "$server"
+      - run: python scripts/packed_tests.py run apple-silicon-tests.tar.gz
+
   bundle:
     if: github.event_name == 'workflow_dispatch'
-    needs: [metadata, audits, verify, linux, archives]
+    needs: [metadata, audits, verify, linux, archives, macos]
     runs-on: ubuntu-24.04
     env:
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
