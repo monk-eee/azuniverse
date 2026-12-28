@@ -106,7 +106,7 @@ struct DrainLog;
 
 impl Drop for DrainLog {
     fn drop(&mut self) {
-        crate::drain_log();
+        crate::logging::drain_log_on_exit();
     }
 }
 
@@ -117,7 +117,8 @@ impl Drop for DrainLog {
 /// registered, so it need not be `Send`. When it completes,
 /// the `arty` runtime stops first (cancelling pending tasks and letting
 /// started blocking work finish) before the passive Tokio reactor is dropped.
-/// Then the last log lines are written, see [`crate::drain_log`].
+/// Then it waits up to a second for the last log lines, reporting any timeout.
+/// See [`crate::drain_log`].
 ///
 /// # Errors
 ///

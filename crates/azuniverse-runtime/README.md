@@ -93,11 +93,13 @@ When a log file can't be written, for example because the disk is full, those
 lines are counted too. Standard error says so once, and once more when writing
 works again.
 
-`boot::block_on` and `boot::block_on_with` write the last lines before they
-return, for up to a second. If your process ends any other way, such as with
-`std::process::exit`, call `drain_log` first. A killed process can lose the last
-20 ms. Use `print_error` instead of `eprintln!` to say why the process ends,
-because `eprintln!` can wait for ever.
+`boot::block_on` and `boot::block_on_with` wait up to a second for the last
+lines and report a timeout. If your process ends any other way, such as with
+`std::process::exit`, call `drain_log` first and handle its result. A timeout
+means the writer still has pending output; any warning sent to a blocked
+stderr can be read only if stderr starts making progress before exit. Use
+`print_error` instead of `eprintln!` to say why the process ends, because
+`eprintln!` can wait for ever.
 
 Products that don't use `tracing` can use `LogWriter` directly, or
 `LogWriter::start_file` for a log file:
@@ -107,7 +109,7 @@ let mut log = LogWriter::start(std::io::stderr(), |dropped| format!("{dropped}\n
 log.catch_panics(); // optional: replaces the process's panic hook
 log.write_all(b"started\n")?;
 log.for_errors().write_all(b"could not save\n")?;
-log.drain(); // before the process ends
+log.drain()?; // propagate a timeout to the caller
 ```
 
 ## Panics in a single request

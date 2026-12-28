@@ -32,7 +32,7 @@ fn server() -> TestResult {
         })?;
         for number in 0..50 {
             tracing::error!(number, "lost");
-            drain_log();
+            drain_log()?;
         }
         std::process::exit(0);
     }

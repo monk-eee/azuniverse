@@ -53,7 +53,8 @@ impl Default for LogSettings {
 ///
 /// Logging never waits for whoever reads the log. When the log goes to standard
 /// error, panics go through it too. [`crate::boot`] writes the last lines before
-/// it returns; a process that ends any other way calls [`drain_log`] first.
+/// it returns or reports a timeout; a process that ends any other way calls
+/// [`drain_log`] first and handles its result.
 ///
 /// # Errors
 ///
@@ -113,11 +114,23 @@ fn dropped_notice(dropped: &DroppedLines, format: LogFormat) -> String {
     }
 }
 
-/// Waits until the log is written, for up to a second. Call it before the
-/// process ends, unless [`crate::boot`] ran it.
-pub fn drain_log() {
-    if let Some(log) = LOG.get() {
-        log.writer.drain();
+/// Waits up to a second for the process log, as in [`LogWriter::drain`].
+/// Call it before the process ends unless [`crate::boot`] ran it.
+/// Returns success immediately if logging has not been initialized.
+///
+/// # Errors
+///
+/// Returns [`io::ErrorKind::TimedOut`] if the writer still has pending entries.
+pub fn drain_log() -> io::Result<()> {
+    LOG.get().map_or(Ok(()), |log| log.writer.drain())
+}
+
+pub(crate) fn drain_log_on_exit() {
+    if let Err(error) = drain_log() {
+        match LOG.get() {
+            Some(log) if log.stderr => log.writer.report_drain_timeout(&error),
+            _ => print_error(error),
+        }
     }
 }
 
@@ -133,7 +146,9 @@ pub fn print_error(text: impl fmt::Display) {
         let _ = writer
             .for_errors()
             .write_all(format!("{text}\n").as_bytes());
-        writer.drain();
+        if let Err(error) = writer.drain() {
+            writer.report_drain_timeout(&error);
+        }
     }
 }
 

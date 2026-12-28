@@ -12,6 +12,7 @@ fn temp_log() -> PathBuf {
 
 #[test]
 fn json_logs_append_to_a_file_and_reinitialization_is_an_error() -> Result<(), Box<dyn Error>> {
+    drain_log()?;
     let missing_dir = std::env::temp_dir()
         .join(format!("azuniverse-runtime-missing-{}", std::process::id()))
         .join("out.log");
@@ -48,7 +49,7 @@ fn json_logs_append_to_a_file_and_reinitialization_is_an_error() -> Result<(), B
     assert_eq!(init_err.to_string(), "logging is already initialized");
     assert!(init_err.source().is_some());
 
-    drain_log();
+    drain_log()?;
     let written = std::fs::read_to_string(&path)?;
     std::fs::remove_file(&path)?;
     let lines: Vec<serde_json::Value> = written

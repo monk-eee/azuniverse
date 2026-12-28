@@ -1,11 +1,11 @@
 use super::*;
-use std::sync::mpsc::{Receiver, channel};
-use std::time::Instant;
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
 /// Holds up every write until `wait` returns.
 struct Output<W> {
     wait: W,
     written: Arc<Mutex<Vec<u8>>>,
+    flushed: SyncSender<()>,
 }
 
 impl<W: FnMut()> Write for Output<W> {
@@ -19,6 +19,28 @@ impl<W: FnMut()> Write for Output<W> {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        let _ = self.flushed.try_send(());
+        Ok(())
+    }
+}
+
+struct Capture {
+    written: Arc<Mutex<Vec<u8>>>,
+    flushed: Receiver<()>,
+}
+
+impl Capture {
+    fn read(&self) -> String {
+        String::from_utf8_lossy(&self.written.lock().unwrap_or_else(PoisonError::into_inner))
+            .into_owned()
+    }
+
+    fn wait_for(&self, matches: impl Fn(&str) -> bool) -> io::Result<()> {
+        while !matches(&self.read()) {
+            self.flushed
+                .recv_timeout(Duration::from_secs(30))
+                .map_err(|error| io::Error::other(format!("waiting for log output: {error}")))?;
+        }
         Ok(())
     }
 }
@@ -27,24 +49,38 @@ fn start(
     wait: impl FnMut() + Send + 'static,
     limit: usize,
     gather: Duration,
-) -> io::Result<(LogWriter, impl Fn() -> String)> {
+) -> io::Result<(LogWriter, Capture)> {
     let written = Arc::new(Mutex::new(Vec::new()));
+    let (notify, flushed) = sync_channel(1);
     let output = Output {
         wait,
         written: Arc::clone(&written),
+        flushed: notify,
     };
     let notice = |dropped: &DroppedLines| format!("{dropped}\n");
     let log = LogWriter::with(output, notice, |_| {}, limit, gather)?;
-    Ok((log, move || {
-        String::from_utf8_lossy(&written.lock().unwrap_or_else(PoisonError::into_inner))
-            .into_owned()
-    }))
+    Ok((log, Capture { written, flushed }))
 }
 
-fn until_released(permits: Receiver<()>) -> impl FnMut() + Send {
-    move || {
-        let _ = permits.recv();
-    }
+fn blocked_writer(limit: usize) -> io::Result<(LogWriter, Capture, SyncSender<()>)> {
+    let (release, blocked) = sync_channel(0);
+    let (arrive, arrived) = sync_channel(1);
+    let mut first = true;
+    let (mut log, output) = start(
+        move || {
+            if std::mem::take(&mut first) {
+                let _ = arrive.send(());
+                let _ = blocked.recv();
+            }
+        },
+        limit,
+        GATHER,
+    )?;
+    log.write_all(line(0).as_bytes())?;
+    arrived
+        .recv_timeout(Duration::from_secs(30))
+        .map_err(|error| io::Error::other(format!("waiting for the blocked write: {error}")))?;
+    Ok((log, output, release))
 }
 
 fn line(number: usize) -> String {
@@ -60,12 +96,10 @@ fn room_for(count: usize) -> usize {
     count * line.cost()
 }
 
-fn soon(condition: impl Fn() -> bool) {
-    let started = Instant::now();
-    while !condition() {
-        assert!(started.elapsed() < Duration::from_secs(30));
-        std::thread::sleep(Duration::from_millis(1));
-    }
+fn assert_gathering(log: &LogWriter, waiting: usize) {
+    let queue = log.handle.0.lock();
+    assert!(queue.writer == Activity::Gathering);
+    assert_eq!(queue.waiting.len(), waiting);
 }
 
 /// The lines that were kept, and how many lines and errors the notices add up
@@ -94,21 +128,19 @@ fn kept_and_dropped(text: &str) -> (Vec<&str>, usize, usize) {
 
 #[test]
 fn a_blocked_output_drops_lines_and_says_so_where_they_are_missing() -> io::Result<()> {
-    let (permit, permits) = channel();
-    let (mut log, read) = start(until_released(permits), room_for(4), GATHER)?;
-    for number in 0..100 {
+    let (mut log, output, release) = blocked_writer(room_for(4))?;
+    for number in 1..100 {
         log.write_all(line(number).as_bytes())?;
     }
     // From here on every write succeeds at once.
-    drop(permit);
-    log.drain();
+    drop(release);
+    log.wait_for_pending(None)?;
     log.write_all(b"later\n")?;
-    log.drain();
-    let text = read();
+    log.wait_for_pending(None)?;
+    let text = output.read();
     let (kept, dropped, errors) = kept_and_dropped(&text);
-    // The writer may have taken one line before the queue filled up.
-    assert!((5..=6).contains(&kept.len()), "{text}");
-    assert_eq!((dropped, errors), (101 - kept.len(), 0), "{text}");
+    assert_eq!(kept.len(), 6, "{text}");
+    assert_eq!((dropped, errors), (95, 0), "{text}");
     assert_eq!(kept.last(), Some(&"later"), "{text}");
     assert!(
         text.lines()
@@ -121,11 +153,10 @@ fn a_blocked_output_drops_lines_and_says_so_where_they_are_missing() -> io::Resu
 
 #[test]
 fn errors_fit_when_nothing_else_does_and_are_counted_when_they_do_not() -> io::Result<()> {
-    let (permit, permits) = channel();
     let limit = room_for(40);
-    let (mut log, read) = start(until_released(permits), limit, GATHER)?;
+    let (mut log, output, release) = blocked_writer(limit)?;
     let mut errors = log.for_errors();
-    for number in 0..100 {
+    for number in 1..100 {
         log.write_all(line(number).as_bytes())?;
     }
     errors.write_all(b"error 0\n")?;
@@ -143,9 +174,9 @@ fn errors_fit_when_nothing_else_does_and_are_counted_when_they_do_not() -> io::R
     };
     let notice = 200;
     assert!(held <= limit + limit / 4 + notice, "{held}");
-    drop(permit);
-    log.drain();
-    let text = read();
+    drop(release);
+    log.wait_for_pending(None)?;
+    let text = output.read();
     let (kept, dropped, dropped_errors) = kept_and_dropped(&text);
     let kept_errors = kept
         .iter()
@@ -159,85 +190,76 @@ fn errors_fit_when_nothing_else_does_and_are_counted_when_they_do_not() -> io::R
 }
 
 #[test]
-fn a_drain_writes_a_full_queue_to_a_slow_output() -> io::Result<()> {
-    let slow = || std::thread::sleep(Duration::from_millis(2));
-    let (mut log, read) = start(slow, room_for(20), GATHER)?;
-    for number in 0..100 {
-        log.write_all(line(number).as_bytes())?;
-    }
-    log.drain();
-    let text = read();
-    let (kept, dropped, _) = kept_and_dropped(&text);
-    assert!(kept.len() >= 20 && dropped > 0, "{text}");
-    assert_eq!(kept.len() + dropped, 100, "{text}");
-    Ok(())
-}
+fn a_drain_reports_pending_output_at_the_deadline_and_the_writer_keeps_working() -> io::Result<()> {
+    let (mut log, output, release) = blocked_writer(room_for(1))?;
+    log.write_all(line(1).as_bytes())?;
+    let Err(error) = log.drain() else {
+        return Err(io::Error::other("draining a blocked writer succeeded"));
+    };
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(output.read(), "");
+    log.report_drain_timeout(&error);
+    log.report_drain_timeout(&error);
 
-#[test]
-fn a_drain_gives_up_on_a_blocked_output() -> io::Result<()> {
-    let (_permit, permits) = channel();
-    let (mut log, read) = start(until_released(permits), room_for(4), GATHER)?;
-    log.write_all(line(0).as_bytes())?;
-    let started = Instant::now();
-    log.drain();
-    assert!(started.elapsed() >= DRAIN_LIMIT);
-    assert!(started.elapsed() < 10 * DRAIN_LIMIT);
-    assert_eq!(read(), "");
+    drop(release);
+    log.wait_for_pending(None)?;
+    log.drain()?;
+    assert_eq!(output.read(), format!("{}{}{error}\n", line(0), line(1)));
     Ok(())
 }
 
 #[test]
 fn only_the_first_line_a_drain_a_filling_queue_and_the_end_wake_the_writer() -> io::Result<()> {
     let hour = Duration::from_secs(3600);
-    let (mut log, read) = start(|| {}, room_for(8), hour)?;
+    let (mut log, output) = start(|| {}, room_for(8), hour)?;
     log.write_all(line(0).as_bytes())?;
-    soon(|| read() == line(0));
-    // Once this returns, the writer gathers.
-    log.drain();
+    output.wait_for(|text| text == line(0))?;
+    log.wait_for_pending(None)?;
     log.write_all(line(1).as_bytes())?;
-    std::thread::sleep(Duration::from_millis(50));
-    assert_eq!(read(), line(0));
-    log.drain();
-    assert_eq!(read(), line(0) + &line(1));
+    assert_gathering(&log, 1);
+    log.wait_for_pending(None)?;
+    assert_eq!(output.read(), line(0) + &line(1));
 
     for number in 2..7 {
         log.write_all(line(number).as_bytes())?;
     }
-    soon(|| read().ends_with(&line(6)));
-    log.drain();
+    output.wait_for(|text| text.ends_with(&line(6)))?;
+    log.wait_for_pending(None)?;
     log.write_all(line(7).as_bytes())?;
+    assert_gathering(&log, 1);
     drop(log);
-    soon(|| read() == (0..8).map(line).collect::<String>());
+    let expected = (0..8).map(line).collect::<String>();
+    output.wait_for(|text| text == expected)?;
     Ok(())
 }
 
 #[test]
 fn an_error_is_written_at_once_with_the_lines_before_it() -> io::Result<()> {
-    let (log, read) = start(|| {}, WAITING_BYTES, Duration::from_secs(3600))?;
+    let (log, output) = start(|| {}, WAITING_BYTES, Duration::from_secs(3600))?;
     let subscriber = tracing_subscriber::fmt()
         .with_writer(log.clone())
         .with_ansi(false)
         .finish();
-    tracing::subscriber::with_default(subscriber, || {
+    tracing::subscriber::with_default(subscriber, || -> io::Result<()> {
         tracing::info!("first");
-        soon(|| read().contains("first"));
-        log.drain();
+        output.wait_for(|text| text.contains("first"))?;
+        log.wait_for_pending(None)?;
         tracing::info!("second");
-        std::thread::sleep(Duration::from_millis(50));
-        assert!(!read().contains("second"), "{}", read());
+        assert_gathering(&log, 1);
         tracing::error!("third");
-        soon(|| read().ends_with("third\n"));
-    });
-    assert!(read().contains("second"), "{}", read());
+        output.wait_for(|text| text.ends_with("third\n"))?;
+        Ok(())
+    })?;
+    assert!(output.read().contains("second"), "{}", output.read());
     Ok(())
 }
 
 #[test]
 fn gathered_lines_are_written_without_another_line_or_a_drain() -> io::Result<()> {
-    let (mut log, read) = start(|| {}, WAITING_BYTES, GATHER)?;
+    let (mut log, output) = start(|| {}, WAITING_BYTES, GATHER)?;
     for number in 0..3 {
         log.write_all(line(number).as_bytes())?;
-        soon(|| read().ends_with(&line(number)));
+        output.wait_for(|text| text.ends_with(&line(number)))?;
     }
     Ok(())
 }
@@ -296,18 +318,18 @@ fn failed_writes_are_counted_and_reported_once_until_they_work_again() -> io::Re
         log.write_all(line(number).as_bytes())?;
     }
     log.for_errors().write_all(b"an error\n")?;
-    log.drain();
+    log.wait_for_pending(None)?;
     // Enough for the notice, but not for the line after it.
     let failure = io::Error::from(io::ErrorKind::StorageFull);
     let first =
         format!("dropped 5 log lines, 1 of them errors, because writing failed: {failure}\n");
     more_room(1 + first.len());
     log.write_all(line(5).as_bytes())?;
-    log.drain();
+    log.wait_for_pending(None)?;
     more_room(usize::MAX);
     log.write_all(line(6).as_bytes())?;
     log.write_all(line(7).as_bytes())?;
-    log.drain();
+    log.wait_for_pending(None)?;
 
     let text = String::from_utf8_lossy(&written.lock().unwrap_or_else(PoisonError::into_inner))
         .into_owned();
