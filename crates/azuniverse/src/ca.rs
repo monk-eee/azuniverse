@@ -4,9 +4,9 @@ use std::{
     fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
+use azuniverse_clock::{Clock as _, SystemClock};
 use azuniverse_runtime::{create_private_temp_dir, write_public_file};
 use azuniverse_tls::{CA_BUNDLE_NAME, LocalCa};
 use ohno::{AppError, IntoAppError as _};
@@ -58,7 +58,7 @@ impl DataDir {
 ///
 /// Fails when the CA cannot be loaded or created, or the certificate cannot be written.
 pub fn prepare(dir: &Path) -> Result<PathBuf, AppError> {
-    let ca = LocalCa::load_or_create(dir, SystemTime::now())
+    let ca = LocalCa::load_or_create(dir, SystemClock.now())
         .into_app_err_with(|| format!("could not load the local CA in {}", dir.display()))?;
     let public = dir.join(PUBLIC_CERT_NAME);
     refuse_existing_link(&public)?;
@@ -103,7 +103,7 @@ pub fn export(
             ));
         }
     }
-    let ca = LocalCa::load_or_create(dir, SystemTime::now())
+    let ca = LocalCa::load_or_create(dir, SystemClock.now())
         .into_app_err_with(|| format!("could not load the local CA in {}", dir.display()))?;
     let bytes = match format {
         CaFormat::Pem => ca.certificate_pem().as_bytes().to_vec(),

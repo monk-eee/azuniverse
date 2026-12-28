@@ -177,6 +177,10 @@ pub(crate) fn open_disk_reader(
 }
 
 /// The shared-cache URI that lets every connection reach one in-memory database.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the name only keeps separate in-memory databases apart within one process"
+)]
 pub(crate) fn memory_uri() -> String {
     format!(
         "file:azuniverse-{}?mode=memory&cache=shared",

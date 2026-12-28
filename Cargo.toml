@@ -17,6 +17,8 @@ members = [
     "crates/azuniverse-trace",
     "crates/azuniverse-ui",
 ]
+# Calls each method clippy.toml disallows; azuniverse-testkit lints it on purpose.
+exclude = ["crates/azuniverse-testkit/tests/disallowed_methods_fixture"]
 
 [workspace.package]
 version = "0.3.9"
@@ -29,6 +31,8 @@ repository = "https://github.com/monk-eee/azuniverse"
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
+disallowed_methods = "deny"
+disallowed_types = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 

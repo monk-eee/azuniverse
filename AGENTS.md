@@ -65,6 +65,12 @@ integration works.
 - Bound channels, buffers and streamed input. Keep blocking database and
   filesystem work off async executor threads. Inject time where behavior
   depends on it; test exact boundaries without wall-clock sleeps.
+- The root [clippy.toml](clippy.toml) disallows host time, global randomness,
+  random UUIDs and `std::env` reads ([ADR-0023](docs/adr.d/0023-enforce-injected-time-randomness-and-configuration.md)).
+  Use the source each entry's reason names; a genuine host read takes the
+  narrowest `#[expect(clippy::disallowed_methods, reason = "...")]` (or
+  `disallowed_types`). A new entry needs one use marked `// lint` in the
+  `disallowed_methods` fixture.
 - Prefer the standard library and existing workspace dependencies. Azuniverse
   targets **Azuifer `v0.4.0`** and adopts the **Microsoft Oxidizer** platform
   stack verified in Azuifer's `ADR-0078`: `arty` / `arty_tokio` / `anyspawn`
