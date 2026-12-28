@@ -32,6 +32,13 @@ in the container. The warning also quotes folder names containing an apostrophe.
 On Windows, if the database can't be opened for writing, startup fails without
 changing its SQLite side files. A dangling link is no longer treated as private.
 
+**For product owners: update these crates together with Azuniverse.** They are part of
+its API, so a product that names an older version itself won't compile:
+
+- `rusqlite` 0.44 (`azuniverse-store`)
+- `anyspawn` 0.14 (`azuniverse-runtime` and `azuniverse-store`)
+- `arty` 0.9 and `rallocator` 0.6 (`azuniverse-runtime`)
+
 **Log drains now report timeouts.** `LogWriter::drain()` and `drain_log()` now
 return `io::Result<()>`. Handle `ErrorKind::TimedOut` when draining before a
 custom exit; the writer still has pending output and some lines may be lost.
