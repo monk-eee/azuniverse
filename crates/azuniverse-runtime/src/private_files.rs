@@ -124,19 +124,37 @@ pub fn write_new_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// replaces an existing one. Someone who could change it could put in a certificate of their
 /// own, and the user would trust it.
 ///
-/// On Windows, others can read it only if its folder lets them.
+/// On Windows, others can read it only if its folder lets them. A file that is mounted on its own,
+/// for example into a container, can't be replaced. This writes into it instead.
 ///
 /// # Errors
 ///
 /// Returns the error if the file can't be written, or if someone replaced it meanwhile.
 pub fn write_public_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let written = write(path, bytes, Readers::Everybody, |temp| {
-        Ok(temp.persist(path)?)
-    });
-    // Another program may be reading the same certificate, which stops a replacement on Windows.
-    if written.is_err() && !fs::read(path).is_ok_and(|old| old == bytes) {
-        return written;
-    }
+    const SHARING_VIOLATION: i32 = 32;
+    write(path, bytes, Readers::Everybody, |temp| {
+        match temp.persist(path) {
+            Ok(()) => Ok(()),
+            Err(error) if cfg!(unix) && error.error.kind() == io::ErrorKind::ResourceBusy => {
+                write_into(path, bytes)
+            }
+            // A Windows reader can prevent replacing the certificate without preventing reads.
+            Err(error)
+                if cfg!(windows)
+                    && (error.error.kind() == io::ErrorKind::PermissionDenied
+                        || error.error.raw_os_error() == Some(SHARING_VIOLATION))
+                    && is_link(path).is_ok_and(|link| !link)
+                    && fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) =>
+            {
+                if fs::read(path).is_ok_and(|old| old == bytes) {
+                    Ok(())
+                } else {
+                    Err(error.into())
+                }
+            }
+            Err(error) => Err(error.into()),
+        }
+    })?;
     if let Err(reason) = system::protect(path, Readers::Everybody) {
         warn(&format_args!(
             "other users of this computer may be able to change {}, and that could not be \
@@ -145,6 +163,37 @@ pub fn write_public_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Only for a file that is mounted on its own. Whoever mounted it chose the file.
+fn write_into(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let write = || {
+        if !fs::symlink_metadata(path)?.is_file() {
+            return Err(io::Error::other("it isn't a regular file"));
+        }
+        let mut file = match fs::OpenOptions::new().write(true).open(path) {
+            Ok(file) => file,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                ) && fs::read(path).is_ok_and(|old| old == bytes) =>
+            {
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        file.write_all(bytes)?;
+        file.set_len(bytes.len() as u64)?;
+        file.sync_all()
+    };
+    write().map_err(|error| {
+        let text = format!(
+            "could not write {}, which is mounted as a file of its own: {error}",
+            path.display()
+        );
+        io::Error::new(error.kind(), text)
+    })
 }
 
 fn write(
@@ -186,10 +235,12 @@ fn write(
 ///
 /// Returns [`NotPrivate`] if others can still open it, or if it is a link.
 pub fn keep_private(path: &Path) -> Result<(), NotPrivate> {
-    if !path.exists() {
-        return Ok(());
+    match fs::symlink_metadata(path) {
+        Ok(_) => system::protect(path, Readers::Nobody),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
     }
-    system::protect(path, Readers::Nobody).map_err(|reason| NotPrivate {
+    .map_err(|reason| NotPrivate {
         file: path.to_owned(),
         reason,
     })
@@ -207,9 +258,10 @@ pub fn keep_private_or_warn(path: &Path) {
 /// or warns like [`keep_private_or_warn`]. Call it before SQLite opens the database, and only
 /// while your process holds the product's lock.
 ///
-/// Creates missing files itself, closed to others from the start. On Windows, SQLite's side files
-/// don't get the permissions of the database, and a clean stop deletes them. So if others can add
-/// files to the folder, this insists on replacing side files that aren't needed.
+/// Creates a missing database itself, closed to others from the start. On Unix, SQLite gives its
+/// side files the mode of the database. On Windows it doesn't, and a clean stop deletes them, so
+/// this creates them as well. If others can add files to the folder, it insists on replacing side
+/// files that aren't needed.
 ///
 /// Returns whether the database is new. SQLite replaces the side files of an empty database, so
 /// then let it switch to write-ahead logging, close it, and call this again before you open it to
@@ -219,8 +271,8 @@ pub fn keep_private_or_warn(path: &Path) {
 ///
 /// # Errors
 ///
-/// Returns the error if another program has a side file open that someone else could have put
-/// there.
+/// On Windows, returns the error if the database cannot be opened for writing, or if another
+/// program has a side file open that someone else could have put there.
 pub fn keep_database_private(path: &Path) -> io::Result<bool> {
     let side_file = |suffix: &str| {
         let mut file = path.as_os_str().to_owned();
@@ -228,26 +280,43 @@ pub fn keep_database_private(path: &Path) -> io::Result<bool> {
         PathBuf::from(file)
     };
     let side_files = [side_file("-wal"), side_file("-shm")];
-    // If the database can't be created, SQLite says why.
+    #[cfg(windows)]
+    let new = match system::create(path) {
+        Ok(()) => true,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            system::check_database(path)?;
+            false
+        }
+        Err(error) => return Err(error),
+    };
+    #[cfg(unix)]
     let new = system::create(path).is_ok();
     let open_folder = system::others_can_add_files(path);
     if !new {
         // In a private folder, a program that has them open is the user's own. Files from before
         // the folder was private go away here as well.
-        let removed = system::remove_unused(&side_files);
+        let removed = system::remove_unused(path, &side_files);
         if open_folder {
             removed?;
         }
     }
-    for file in &side_files {
-        let _ = system::create(file);
-    }
-    std::thread::scope(|scope| {
-        scope.spawn(|| keep_private_or_warn(path));
-        for file in &side_files {
-            scope.spawn(|| keep_private_or_warn(file));
+    system::create_side_files(&side_files);
+    if cfg!(unix) {
+        // Beside a database that others can open, private side files would only lock them out.
+        match keep_private(path) {
+            Ok(()) => side_files
+                .iter()
+                .for_each(|file| keep_private_or_warn(file)),
+            Err(problem) => warn(&problem),
         }
-    });
+    } else {
+        std::thread::scope(|scope| {
+            scope.spawn(|| keep_private_or_warn(path));
+            for file in &side_files {
+                scope.spawn(|| keep_private_or_warn(file));
+            }
+        });
+    }
     if open_folder {
         for file in &side_files {
             system::take_over(file, path)?;
@@ -352,11 +421,59 @@ mod system {
                  certificates there before you. Use a folder of your own inside it"
             ))
         } else {
+            // A file without a name shows as whom this process creates files.
+            let user = tempfile::tempfile_in(folder).and_then(|file| file.metadata());
+            let user = user.ok().map(|metadata| metadata.uid());
             Some(format!(
                 "other users of this computer can add and rename files in {shown}, so they could \
-                 replace keys and certificates. Stop the product and run: chmod go-w '{shown}'"
+                 replace keys and certificates. {}",
+                folder
+                    .to_str()
+                    .filter(|path| !path.chars().any(char::is_control))
+                    .map_or_else(
+                        || "Use a folder of your own or remove group and other write permissions \
+                            from this folder after checking its owner"
+                            .to_owned(),
+                        |path| advice(path, metadata.uid(), user),
+                    )
             ))
         }
+    }
+
+    /// Without its access for everybody, a folder of another user would lock out the product.
+    ///
+    pub(super) fn advice(folder: &str, owner: u32, user: Option<u32>) -> String {
+        let Some(user) = user else {
+            return format!(
+                "The folder belongs to user {owner}, but the product's user could not be \
+                 determined. Stop the product and check its user and the folder's ownership \
+                 before removing group and other write permissions"
+            );
+        };
+        let folder = quote(folder);
+        let chmod = format!("chmod go-w {folder}");
+        let container = "For a container, use the folder's path on the host.";
+        let unshare = " With the default rootless Podman mapping, run it in the shell that \
+                       `podman unshare` opens.";
+        let other_mappings = " For custom user mappings, check the container's mapping before \
+                              changing permissions or ownership.";
+        if user == owner || user == 0 {
+            let unshare = if owner == 0 { "" } else { unshare };
+            return format!(
+                "Stop the product and run as the folder's owner or an administrator: `{chmod}`. \
+                 {container}{unshare}{other_mappings}"
+            );
+        }
+        format!(
+            "The folder belongs to user {owner}, but the product runs as user {user}. Stop the \
+             product and run as an administrator: `chown {user} {folder} && {chmod}`. \
+             {container}{unshare}{other_mappings}"
+        )
+    }
+
+    /// Quotes a path for a POSIX shell, so that the command can be copied as it is.
+    fn quote(text: &str) -> String {
+        format!("'{}'", text.replace('\'', r"'\''"))
     }
 
     /// Not needed: SQLite gives its side files the mode of the database. And another program may
@@ -365,7 +482,30 @@ mod system {
         false
     }
 
-    pub(super) fn remove_unused(_: &[PathBuf]) -> io::Result<()> {
+    /// If this created them, they would belong to a user who then can't open the database, and
+    /// lock out the one who can.
+    pub(super) fn create_side_files(_: &[PathBuf]) {}
+
+    /// Azuniverse 0.3.9 left empty side files behind that belong to another user and lock out the
+    /// one who can open the database. Whoever can't open it must not delete them: its owner may
+    /// be using them in another program.
+    pub(super) fn remove_unused(database: &Path, side_files: &[PathBuf]) -> io::Result<()> {
+        let open = |file: &Path| fs::OpenOptions::new().read(true).write(true).open(file);
+        let useless = |file: &&PathBuf| {
+            fs::symlink_metadata(file)
+                .is_ok_and(|metadata| metadata.is_file() && metadata.len() == 0)
+                && open(file).is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
+        };
+        let useless: Vec<_> = side_files.iter().filter(useless).collect();
+        // Closing the database again would drop SQLite's locks if this process had it open.
+        if !useless.is_empty()
+            && fs::symlink_metadata(database).is_ok_and(|metadata| metadata.is_file())
+            && open(database).is_ok()
+        {
+            for file in useless {
+                fs::remove_file(file)?;
+            }
+        }
         Ok(())
     }
 

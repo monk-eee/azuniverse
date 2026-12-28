@@ -557,8 +557,10 @@ class ReleaseWorkflowAlignmentTests(unittest.TestCase):
         workflow = (release.ROOT / ".github" / "workflows" / "release.yml").read_text(
             encoding="utf-8"
         )
-        targets = tuple(re.findall(r"^\s*target:\s*(\S+)\s*$", workflow, re.M))
-        self.assertEqual(targets, release.TARGETS)
+        targets = re.findall(r"^\s*target:\s*(\S+)\s*$", workflow, re.M)
+        # One job builds both Mac targets in a loop.
+        targets += " ".join(re.findall(r"^\s*for target in (.+); do$", workflow, re.M)).split()
+        self.assertEqual(sorted(targets), sorted(release.TARGETS))
         self.assertIn('python -m unittest discover -s packaging -p "test_*.py"', workflow)
 
         checksums_pos = workflow.find("python3 packaging/release.py checksums --directory dist")

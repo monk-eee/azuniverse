@@ -19,8 +19,10 @@ SPDX SBOM, and signed build-provenance conventions.
    - a build and smoke test of the `azuniverse` host binary on six native targets,
      each packaged with `LICENSE-MIT` and `LICENSE-APACHE`
    - a check that both Linux archives run on glibc 2.35
-   - the full Rust tests on Apple silicon, and the binary from the finished
-     Apple silicon archive
+   - the Mac archives on one Intel Mac, with a check that they still run on macOS
+     10.12 (Intel) and 11.0 (Apple silicon)
+   - on an Apple silicon Mac, the binary from the finished archive and the Rust tests
+     that the Intel Mac compiled for it, without the tests in the documentation
    - the [Workbench](workbench-container.md) image built from the two Linux
      archives, with a read-only, non-root smoke test on each architecture
 
@@ -84,7 +86,7 @@ targets using [packaging/release.py](../packaging/release.py):
 | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | `.tar.gz` | glibc 2.35 or newer, such as Ubuntu 22.04 or Debian 12; `seismograph`'s `libc::backtrace` needs glibc |
 | `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` | `.tar.gz` | The same as x86-64 |
 | `x86_64-apple-darwin` | `macos-15-intel` | `.tar.gz` | macOS Intel |
-| `aarch64-apple-darwin` | `macos-15` | `.tar.gz` | macOS Apple Silicon |
+| `aarch64-apple-darwin` | `macos-15-intel`, tested on `macos-15` | `.tar.gz` | macOS Apple Silicon |
 | `x86_64-pc-windows-msvc` | `windows-2025` | `.zip` | Windows x64 |
 | `aarch64-pc-windows-msvc` | `windows-11-arm` | `.zip` | Windows ARM64 |
 
