@@ -69,6 +69,24 @@ pub(super) fn create(file: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Check before changing any side files. They may belong to a user who can open the database.
+pub(super) fn check_database(database: &Path) -> io::Result<()> {
+    if is_link(database)? {
+        return Err(io::Error::other("the database is a link"));
+    }
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(database)
+        .map(drop)
+}
+
+pub(super) fn create_side_files(side_files: &[PathBuf]) {
+    for file in side_files {
+        let _ = create(file);
+    }
+}
+
 /// Sets the permissions of an existing file or folder, and checks that nobody opened the file
 /// before that.
 pub(super) fn protect(path: &Path, readers: Readers) -> io::Result<()> {
@@ -217,7 +235,7 @@ pub(super) fn others_can_add_files(file: &Path) -> bool {
 
 /// SQLite needs neither a log without content nor an index. Windows refuses to delete a file
 /// that another program has open, unless that program allows it.
-pub(super) fn remove_unused(side_files: &[PathBuf]) -> io::Result<()> {
+pub(super) fn remove_unused(_: &Path, side_files: &[PathBuf]) -> io::Result<()> {
     let mut result = Ok(());
     for file in side_files {
         let index = file.to_string_lossy().ends_with("-shm");

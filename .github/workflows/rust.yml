@@ -32,6 +32,9 @@ jobs:
       - name: Test the start as a Windows service account
         if: runner.os == 'Windows'
         run: cargo test --locked --workspace --all-features --test host -- --ignored
+      - name: Test a certificate that is mounted as a single file
+        if: runner.os == 'Linux'
+        run: cargo test --locked --workspace --all-features --test new_folders -- --ignored
 
   # Macs are scarce. This runs in release previews, once a night if main changed, and
   # on pull requests with the mac label, but not on every push to main. The nightly
