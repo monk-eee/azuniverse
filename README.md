@@ -369,6 +369,7 @@ See [Contributing](CONTRIBUTING.md#validation) for virtualenv, `cargo-llvm-cov`,
 | --- | --- |
 | [Platform specification](docs/specs/azuniverse.md) | Full `v0.1.0`–`v0.4.0` design, crates, identity, storage concurrency, and extraction plan |
 | [Onboarding](ONBOARDING.md) | How the workspace is organized and where to start |
+| [Family principles](docs/principles.md) | Ranked principles that settle design conflicts across the family |
 | [Architecture decision records](docs/adr.d/README.md) | Design choices, alternatives, and verification criteria |
 | [Contributing](CONTRIBUTING.md) | Validation commands, DCO sign-off, and extraction PR rules |
 | [Convention adoption](docs/conventions.md) | How Azuniverse adopts and adapts Azuifer's repo conventions |
