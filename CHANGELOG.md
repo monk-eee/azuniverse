@@ -32,6 +32,13 @@ in the container. The warning also quotes folder names containing an apostrophe.
 On Windows, if the database can't be opened for writing, startup fails without
 changing its SQLite side files. A dangling link is no longer treated as private.
 
+**For product owners: update these crates together with Azuniverse.** They are part of
+its API, so a product that names an older version itself won't compile:
+
+- `rusqlite` 0.44 (`azuniverse-store`)
+- `anyspawn` 0.14 (`azuniverse-runtime` and `azuniverse-store`)
+- `arty` 0.9 and `rallocator` 0.6 (`azuniverse-runtime`)
+
 **The request log follows the test clock.** With `--test-clock`, `azuniverse` stamped the
 identity requests in its log with the computer's time. They now carry the test clock's time,
 like everything else the host serves. `azuniverse serve` and `azuniverse up` read

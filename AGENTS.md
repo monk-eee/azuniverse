@@ -3,6 +3,8 @@
 > Azuniverse should contain the minimum code needed to share proven platform
 > behavior without taking ownership of Azure service semantics.
 
+When rules conflict, the [ranked family principles](docs/principles.md) decide.
+
 Read the [specification](docs/specs/azuniverse.md),
 [ADR index](docs/adr.d/README.md) and [convention adoption record](docs/conventions.md).
 The workspace has 15 packages on `main`: fourteen platform libraries
