@@ -125,6 +125,15 @@ fn ok(issuer: &LocalIssuer) -> (StatusCode, String) {
     (StatusCode::OK, issuer.jwks().to_string())
 }
 
+/// Timers for retries against a real loopback socket, which answers in host time.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "remote JWKS tests drive real sockets, so retry timers run on host time"
+)]
+fn host_timers() -> tick::Clock {
+    tick::Clock::new_tokio()
+}
+
 fn options() -> RemoteJwksOptions {
     RemoteJwksOptions {
         retry_delay: Duration::ZERO,
@@ -162,7 +171,7 @@ fn validator(
 async fn sixteen_concurrent_cold_validations_share_one_fetch() -> TestResult {
     let issuer = issuer()?;
     let upstream = Upstream::start(vec![ok(&issuer)], true).await?;
-    let validator = validator(&upstream, &tick::Clock::new_tokio(), options())?;
+    let validator = validator(&upstream, &host_timers(), options())?;
     let token = token(&issuer)?;
     let mut calls: Vec<_> = (0..16)
         .map(|_| Box::pin(validator.validate(&token)))
@@ -189,7 +198,7 @@ async fn sixteen_concurrent_cold_validations_share_one_fetch() -> TestResult {
 async fn an_unknown_key_refreshes_once_to_recover_from_rotation() -> TestResult {
     let (old, new) = (issuer()?, issuer()?);
     let upstream = Upstream::start(vec![ok(&old), ok(&new)], false).await?;
-    let validator = validator(&upstream, &tick::Clock::new_tokio(), options())?;
+    let validator = validator(&upstream, &host_timers(), options())?;
     validator
         .cache()
         .refresh()
@@ -216,7 +225,7 @@ async fn transient_failures_retry_and_permanent_ones_stop_at_once() -> TestResul
         (StatusCode::FORBIDDEN, 1, false),
     ] {
         let upstream = Upstream::start(vec![(status, String::new()), ok(&issuer)], false).await?;
-        let validator = validator(&upstream, &tick::Clock::new_tokio(), options())?;
+        let validator = validator(&upstream, &host_timers(), options())?;
         let refreshed = validator.cache().refresh().await;
         assert_eq!(refreshed.is_ok(), recovers, "{status}");
         assert_eq!(upstream.calls(), attempts, "{status}");
@@ -240,7 +249,7 @@ async fn invalid_or_oversized_documents_are_not_retried_and_keep_the_cache() -> 
         (oversized, true),
     ] {
         let upstream = Upstream::start(vec![ok(&issuer), (StatusCode::OK, body)], false).await?;
-        let validator = validator(&upstream, &tick::Clock::new_tokio(), options())?;
+        let validator = validator(&upstream, &host_timers(), options())?;
         validator
             .cache()
             .refresh()
@@ -282,7 +291,7 @@ async fn exhausted_retries_and_unknown_key_storms_keep_the_last_valid_keys() -> 
         false,
     )
     .await?;
-    let validator = validator(&upstream, &tick::Clock::new_tokio(), options())?;
+    let validator = validator(&upstream, &host_timers(), options())?;
     validator
         .cache()
         .refresh()
@@ -325,7 +334,7 @@ async fn unknown_key_refreshes_are_limited_per_interval_on_the_injected_clock() 
 async fn malformed_tokens_and_known_key_failures_never_fetch() -> TestResult {
     let issuer = issuer()?;
     let upstream = Upstream::start(vec![ok(&issuer)], false).await?;
-    let validator = validator(&upstream, &tick::Clock::new_tokio(), options())?;
+    let validator = validator(&upstream, &host_timers(), options())?;
     validator
         .cache()
         .refresh()
@@ -361,6 +370,10 @@ fn rsa_jwk(kid: &str) -> Result<serde_json::Value, Box<dyn Error + Send + Sync>>
     }))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ring signs and generates test keys only with the operating system's RNG"
+)]
 fn sign_rs256(kid: &str, exp: i64) -> Result<String, Box<dyn Error + Send + Sync>> {
     let header = serde_json::json!({"alg": "RS256", "typ": "JWT", "kid": kid}).to_string();
     let claims = serde_json::json!({
@@ -392,7 +405,7 @@ fn sign_rs256(kid: &str, exp: i64) -> Result<String, Box<dyn Error + Send + Sync
 async fn rs256_only_remote_cache_rejects_p256_only_jwks_and_ignores_p256_in_mixed_jwks()
 -> TestResult {
     let ec_issuer = issuer()?;
-    let clock = tick::Clock::new_tokio();
+    let clock = host_timers();
     let client = azuniverse_http::client(&clock, Duration::from_secs(2))?;
 
     // P-256-only JWKS MUST fail under RS256-only policy with JwtError::NoUsableKeys.
@@ -485,7 +498,7 @@ async fn rs256_only_remote_cache_rejects_p256_only_jwks_and_ignores_p256_in_mixe
 
 #[tokio::test(flavor = "multi_thread")]
 async fn remote_validator_rejects_disjoint_algorithm_policies_and_invalid_backoff() -> TestResult {
-    let clock = tick::Clock::new_tokio();
+    let clock = host_timers();
     let client = azuniverse_http::client(&clock, Duration::from_secs(2))?;
     let uri = Uri::try_from("http://127.0.0.1:1/keys")?;
 
@@ -540,7 +553,7 @@ async fn remote_cache_uses_configured_exponential_backoff() -> TestResult {
         false,
     )
     .await?;
-    let clock = tick::Clock::new_tokio();
+    let clock = host_timers();
     let backoff_options = RemoteJwksOptions {
         retries: 2,
         retry_delay: Duration::from_millis(15),

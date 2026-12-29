@@ -505,6 +505,10 @@ async fn a_queued_write_can_hold_the_last_clone() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "watches a real writer thread, so the window is host time"
+)]
 async fn a_dropped_store_keeps_its_directory_until_queued_writes_are_saved() -> TestResult {
     let root = tempfile::tempdir()?;
     let layout = layout(root.path());

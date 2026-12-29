@@ -27,8 +27,22 @@ pub struct Host {
 
 impl Host {
     pub fn start(args: &[&str], envs: &[(&str, &str)]) -> TestResult<Self> {
-        let mut child = Command::new(BIN)
+        Self::start_in(None, args, envs)
+    }
+
+    /// Starts the host with `cwd` as its working directory, or the test's own without one.
+    pub fn start_in(
+        cwd: Option<&std::path::Path>,
+        args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> TestResult<Self> {
+        let mut command = Command::new(BIN);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
+        let mut child = command
             .args(args)
+            .env_remove("AZUIFER_ACCOUNT_KEY")
             .envs(envs.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -66,6 +80,10 @@ impl Host {
     }
 
     /// Closes standard input and waits for the process to exit on its own.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "waits for a real child process, so the deadline is host time"
+    )]
     pub fn stop(mut self) -> TestResult<ExitStatus> {
         self.stdin = None;
         let deadline = Instant::now() + WAIT;
@@ -162,6 +180,10 @@ pub fn run(args: &[&str]) -> TestResult<Output> {
     Ok(Command::new(BIN).args(args).stdin(Stdio::null()).output()?)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "polls a real child process, so the deadline is host time"
+)]
 pub fn eventually(mut check: impl FnMut() -> TestResult<bool>) -> TestResult {
     let deadline = Instant::now() + WAIT;
     while !check()? {

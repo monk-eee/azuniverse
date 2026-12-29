@@ -22,6 +22,10 @@ where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<T, E>>,
 {
+    #![expect(
+        clippy::disallowed_methods,
+        reason = "a benchmark measures real startup latency on the host's monotonic clock"
+    )]
     let start = Instant::now();
     let deadline = start
         .checked_add(max_wait)

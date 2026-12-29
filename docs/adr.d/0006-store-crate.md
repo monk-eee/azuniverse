@@ -28,7 +28,7 @@ plumbing:
 
 ## Decision and scope
 
-Add `crates/azuniverse-store`, depending on `rusqlite` 0.43 (`bundled`,
+Add `crates/azuniverse-store`, depending on `rusqlite` 0.44 (`bundled`,
 `unlock_notify`), `tokio` and `uuid`. The crate is in two layers.
 
 **Extracted plumbing**, adoptable first and with no behavior change:

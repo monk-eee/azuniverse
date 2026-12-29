@@ -240,6 +240,10 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "measures real socket latency, which host monotonic time measures"
+    )]
     fn a_reply_in_two_small_writes_is_not_held_back() -> TestResult {
         use std::time::{Duration, Instant};
 

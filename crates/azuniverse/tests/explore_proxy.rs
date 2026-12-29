@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-use common::{Host, TestResult, UI};
+use common::{Host, TestResult, UI, WAIT};
 use serde_json::{Value, json};
 
 /// Minimal single-threaded loopback HTTP stub for testing explorer proxy invariants.
@@ -27,7 +27,7 @@ struct StubServer {
 impl StubServer {
     fn start<F>(responder: F) -> TestResult<Self>
     where
-        F: Fn(&str, &str, &str) -> (u16, &'static str, Vec<u8>) + Send + 'static,
+        F: Fn(&str, &str, &str, &str) -> (u16, &'static str, Vec<u8>) + Send + 'static,
     {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         listener.set_nonblocking(true)?;
@@ -42,24 +42,30 @@ impl StubServer {
                         // macOS/BSD inherits non-blocking mode from the listener; restore blocking I/O
                         // so large (>1 MiB) test payloads write completely without WouldBlock truncation.
                         let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                        let _ = stream.set_read_timeout(Some(WAIT));
                         let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
                         let mut buf = [0u8; 8192];
-                        let n = stream.read(&mut buf).unwrap_or(0);
+                        let mut n = 0;
+                        while n < buf.len() && !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+                            match stream.read(&mut buf[n..]) {
+                                Ok(0) => break,
+                                Ok(read) => n += read,
+                                Err(error) => {
+                                    eprintln!("explorer stub could not read request: {error}");
+                                    break;
+                                }
+                            }
+                        }
                         let req = String::from_utf8_lossy(&buf[..n]);
-                        let first_line = req.lines().next().unwrap_or("");
+                        let Some((headers, prefix)) = req.split_once("\r\n\r\n") else {
+                            continue;
+                        };
+                        let first_line = headers.lines().next().unwrap_or("");
                         let mut parts = first_line.split_whitespace();
                         let method = parts.next().unwrap_or("GET");
                         let path = parts.next().unwrap_or("/");
-                        let (headers, prefix) = req.split_once("\r\n\r\n").unwrap_or(("", ""));
-                        let length = headers
-                            .lines()
-                            .find_map(|line| {
-                                let (key, value) = line.split_once(':')?;
-                                key.eq_ignore_ascii_case("content-length")
-                                    .then(|| value.trim().parse::<usize>().ok())
-                                    .flatten()
-                            })
+                        let length = request_header(headers, "content-length")
+                            .and_then(|value| value.parse::<usize>().ok())
                             .unwrap_or(0);
                         let mut body = prefix.as_bytes().to_vec();
                         let remaining = length.saturating_sub(body.len());
@@ -71,7 +77,7 @@ impl StubServer {
                             continue;
                         }
                         let (status, extra_headers, payload) =
-                            responder(method, path, &String::from_utf8_lossy(&body));
+                            responder(method, path, headers, &String::from_utf8_lossy(&body));
                         let head = format!(
                             "HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n{extra_headers}\r\n",
                             payload.len()
@@ -104,6 +110,13 @@ impl Drop for StubServer {
             let _ = handle.join();
         }
     }
+}
+
+fn request_header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        key.eq_ignore_ascii_case(name).then(|| value.trim())
+    })
 }
 
 fn send_raw(
@@ -220,7 +233,7 @@ fn explorer_cancels_stalled_downloads_and_reports_cut_off_bodies() -> TestResult
 
 #[test]
 fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> TestResult {
-    let stub = StubServer::start(|method, path, body| {
+    let stub = StubServer::start(|method, path, _, body| {
         static LONG: std::sync::LazyLock<String> =
             std::sync::LazyLock::new(|| format!("X-Long: {}\r\n", "x".repeat(16 * 1024)));
         match path {
@@ -475,9 +488,9 @@ fn azforge_reconnects_once_and_reads_snapshots_from_admin_not_git() -> TestResul
         ],
         &[],
     )?;
-    let git = StubServer::start(|_, _, _| (403, "", vec![]))?;
+    let git = StubServer::start(|_, _, _, _| (403, "", vec![]))?;
     let start_admin = || {
-        StubServer::start(|method, path, _| match (method, path) {
+        StubServer::start(|method, path, _, _| match (method, path) {
             ("GET", "/readyz") => (200, "", vec![]),
             ("GET", "/explorer/repos/docs/file?sha=abc&path=a%2Fb") => (
                 200,
@@ -830,5 +843,75 @@ fn explore_signs_azuifer_shared_key_and_fleet_discover_requires_header() -> Test
     let _ = stub_thread.join();
     let exit = host.stop()?;
     assert!(exit.success());
+    Ok(())
+}
+
+fn shared_key_lite(key: &[u8], date: &str) -> String {
+    use base64::Engine as _;
+    let canonical = format!("{date}\n/devstoreaccount1/devstoreaccount1/Tables");
+    let tag = ring::hmac::sign(
+        &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key),
+        canonical.as_bytes(),
+    );
+    format!(
+        "SharedKeyLite devstoreaccount1:{}",
+        base64::engine::general_purpose::STANDARD.encode(tag)
+    )
+}
+
+#[test]
+fn explore_signs_with_the_account_key_the_host_read_at_startup() -> TestResult {
+    use base64::Engine as _;
+
+    let stub = StubServer::start(|method, path, headers, _| {
+        if (method, path) != ("GET", "/devstoreaccount1/Tables") {
+            return (404, "", b"expected a table listing".to_vec());
+        }
+        let body = json!({
+            "date": request_header(headers, "x-ms-date"),
+            "auth": request_header(headers, "authorization"),
+        });
+        (
+            200,
+            "Content-Type: application/json\r\n",
+            body.to_string().into_bytes(),
+        )
+    })?;
+    let registration = json!({
+        "name": "azuifer",
+        "admin_url": stub.base_url,
+        "endpoints": [{ "name": "table", "url": stub.base_url, "port": stub.port }]
+    })
+    .to_string();
+    let custom = b"a-custom-account-key";
+    let encoded = base64::engine::general_purpose::STANDARD.encode(custom);
+    let emulator = base64::engine::general_purpose::STANDARD.decode(
+        "Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==",
+    )?;
+    for (case, value, key) in [
+        ("configured", Some(encoded.as_str()), custom.as_slice()),
+        ("missing", None, emulator.as_slice()),
+        ("blank", Some(""), emulator.as_slice()),
+        ("invalid", Some("not base64!"), emulator.as_slice()),
+    ] {
+        let env = value.map(|value| ("AZUIFER_ACCOUNT_KEY", value));
+        let host = Host::start(common::SERVE, env.as_slice())?;
+        let registered = common::post(&host.admin, "/discovery/register", &registration)
+            .map_err(|error| format!("{case}: register stub: {error}"))?;
+        assert_eq!(registered.status, 200, "{case}: {}", registered.body);
+        let reply = common::get(
+            &host.admin,
+            "/ui/api/explore/azuifer/devstoreaccount1/Tables?__endpoint=table",
+        )
+        .map_err(|error| format!("{case}: list tables: {error}"))?;
+        assert_eq!(reply.status, 200, "{case}: {}", reply.body);
+        let seen = reply.json()?;
+        let date = seen["date"]
+            .as_str()
+            .ok_or_else(|| format!("{case}: no x-ms-date on table request"))?;
+        let expected = shared_key_lite(key, date);
+        assert_eq!(seen["auth"].as_str(), Some(expected.as_str()), "{case}");
+        assert!(host.stop()?.success(), "{case}");
+    }
     Ok(())
 }

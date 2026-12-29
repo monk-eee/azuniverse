@@ -26,13 +26,14 @@ use clap::Parser as _;
 use ohno::{AppError, IntoAppError as _};
 
 use cli::{CaCommand, Cli, Command, EnvArgs, HostArgs, IdMapCommand};
+use storage_auth::{ACCOUNT_KEY_ENV, AccountKey};
 
 azuniverse_runtime::rallocator::rallocator!(backend = dynamic, default = system);
 
 const ENV_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    match run(Cli::parse(), startup_account_key()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
             print_error(format_args!("azuniverse: {problem}"));
@@ -41,7 +42,16 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(cli: Cli) -> Result<(), AppError> {
+/// Reads [`ACCOUNT_KEY_ENV`] once, before any request can need it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "main is the startup seam that reads the process environment"
+)]
+fn startup_account_key() -> AccountKey {
+    AccountKey::from_value(std::env::var(ACCOUNT_KEY_ENV).ok().as_deref())
+}
+
+fn run(cli: Cli, account_key: AccountKey) -> Result<(), AppError> {
     let defaults = RuntimeDefaults {
         admin_port: cli::ADMIN_PORT,
         location: PathBuf::from(cli::DEFAULT_LOCATION),
@@ -71,11 +81,11 @@ fn run(cli: Cli) -> Result<(), AppError> {
         }
         Command::Serve(args) => {
             let config = cli.runtime.resolve(&defaults)?;
-            run_async(config, move |config| serve(config, args))
+            run_async(config, move |config| serve(config, args, account_key))
         }
         Command::Up(args) => {
             let config = cli.runtime.resolve(&defaults)?;
-            run_async(config, move |config| up::run(config, args))
+            run_async(config, move |config| up::run(config, args, account_key))
         }
     }
 }
@@ -92,8 +102,12 @@ where
     boot::block_on_with(&options, move |_| work(config))?
 }
 
-async fn serve(config: RuntimeConfig, args: HostArgs) -> Result<(), AppError> {
-    let running = host::start(&config, &args).await?;
+async fn serve(
+    config: RuntimeConfig,
+    args: HostArgs,
+    account_key: AccountKey,
+) -> Result<(), AppError> {
+    let running = host::start(&config, &args, account_key).await?;
     announce(&running);
     let signal = shutdown_on_signal(running.shutdown.clone(), args.shutdown_on_stdin_eof);
     let watched = exec::spawn(signal);

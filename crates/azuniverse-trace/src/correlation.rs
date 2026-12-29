@@ -7,6 +7,10 @@ use uuid::Uuid;
 pub struct RequestId(Uuid);
 
 impl RequestId {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "request IDs are unique, not reproducible: Azure clients only echo them"
+    )]
     pub fn new_v4() -> Self {
         Self(Uuid::new_v4())
     }
@@ -125,6 +129,10 @@ pub struct Traceparent {
 
 impl Traceparent {
     /// Generates a new trace and its first span.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "W3C trace IDs must be random and unique across processes"
+    )]
     pub fn new_root(flags: u8) -> Self {
         let trace_id = loop {
             if let Some(id) = NonZeroU128::new(Uuid::new_v4().as_u128()) {
@@ -160,6 +168,10 @@ impl Traceparent {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "W3C span IDs must be random and unique across processes"
+)]
 fn new_span_id(previous: Option<NonZeroU64>) -> NonZeroU64 {
     loop {
         let (high, low) = Uuid::new_v4().as_u64_pair();
