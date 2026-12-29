@@ -38,6 +38,26 @@ jobs:
       - name: Test a certificate that is mounted as a single file
         if: runner.os == 'Linux'
         run: cargo test --locked --workspace --all-features --test new_folders -- --ignored
+      # A private network namespace gives the client a non-loopback source
+      # address without publishing a port on the runner (ADR-0029, ADR-0031).
+      - name: Refuse the ID map to a non-loopback admin client
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_name=the_routes_refuse_a_non_loopback_client_in_shared_bind_mode
+          binary=$(cargo test --locked --workspace --all-features --test id_map --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "id_map" and .executable != null) | .executable')
+          "$binary" --list --ignored | grep -Fx "$test_name: test"
+          sudo -n unshare --net -- bash -euo pipefail -c '
+            ip link set lo up
+            ip link add idmap0 type veth peer name idmap1
+            ip addr add 192.0.2.2/32 dev idmap0
+            ip link set idmap0 up
+            ip link set idmap1 up
+            exec runuser -u "$1" -- env AZUNIVERSE_TEST_NON_LOOPBACK_IP=192.0.2.2 \
+              "$2" --ignored --exact "$3"
+          ' bash "$(id -un)" "$binary" "$test_name"
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'

@@ -146,6 +146,8 @@ pub struct Reply {
     pub status: u16,
     pub headers: String,
     pub body: String,
+    /// The client side of the connection that carried the request.
+    pub local: std::net::SocketAddr,
 }
 
 impl Reply {
@@ -183,6 +185,7 @@ pub fn raw_http(
 ) -> TestResult<Reply> {
     let authority = base.strip_prefix("http://").ok_or("not http")?;
     let mut stream = TcpStream::connect(authority)?;
+    let local = stream.local_addr()?;
     stream.set_read_timeout(Some(WAIT))?;
     let mut request = format!(
         "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
@@ -202,6 +205,7 @@ pub fn raw_http(
         status,
         headers: head.to_ascii_lowercase(),
         body: body.to_owned(),
+        local,
     })
 }
 

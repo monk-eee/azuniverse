@@ -62,6 +62,60 @@ fn mapping(source: &str, local: &str) -> Value {
     serde_json::json!({ "source": source, "local": local })
 }
 
+/// A bearer challenge that reveals nothing from the map.
+fn assert_unauthorized(reply: &common::Reply, method: &str, route: &str) {
+    assert_eq!(reply.status, 401, "{method} {route}: {}", reply.body);
+    assert!(
+        reply.headers.contains("www-authenticate: bearer"),
+        "{method} {route}: {}",
+        reply.headers
+    );
+    assert!(!reply.body.contains(SOURCE_A), "{method} {route}");
+}
+
+/// Starts the host with the data API and the admin API on every address.
+fn serve_shared_bind(dir: &Path) -> TestResult<Host> {
+    Host::start(
+        &[
+            "serve",
+            "--location",
+            dir.to_str().ok_or("path")?,
+            "--bind",
+            "0.0.0.0",
+            "--admin-bind",
+            "same",
+            "--admin-port",
+            "0",
+            "--no-ui",
+            "--no-identity",
+            "--shutdown-on-stdin-eof",
+        ],
+        &[],
+    )
+}
+
+/// Every ID-map route refuses `base` before reading or changing the map, with
+/// and without the token, and the token still opens the rest of the admin API.
+fn assert_routes_refused_off_loopback(base: &str) -> TestResult<common::Reply> {
+    let status = get(base, "/status")?;
+    assert_eq!(status.status, 200, "{}", status.body);
+    let path = format!("/id-map/{SOURCE_A}");
+    let authority = base.trim_start_matches("http://");
+    for (method, route) in [
+        ("GET", "/id-map"),
+        ("DELETE", path.as_str()),
+        ("DELETE", "/id-map"),
+    ] {
+        let refused = http(base, method, route, &[UI], "")?;
+        assert_eq!(refused.status, 403, "{method} {route}: {}", refused.body);
+        assert!(refused.body.contains("loopback"), "{}", refused.body);
+        assert!(!refused.body.contains(SOURCE_A));
+        let missing = raw_http(base, method, route, &[("Host", authority), UI], "")?;
+        assert_unauthorized(&missing, method, route);
+    }
+    Ok(status)
+}
+
 #[test]
 fn admin_routes_list_and_purge_the_map_and_the_purge_survives_a_restart() -> TestResult {
     let dir = tempfile::tempdir()?;
@@ -89,14 +143,31 @@ fn admin_routes_list_and_purge_the_map_and_the_purge_survives_a_restart() -> Tes
     );
 
     let path = format!("/id-map/{SOURCE_A}");
-    assert_eq!(http(&host.admin, "DELETE", &path, &[], "")?.status, 403);
-    let port = host.admin.rsplit_once(':').ok_or("missing port")?.1;
-    let foreign = format!("other.invalid:{port}");
-    for (method, route) in [
+    let routes = [
         ("GET", "/id-map"),
         ("DELETE", path.as_str()),
         ("DELETE", "/id-map"),
-    ] {
+    ];
+    let authority = host.admin.trim_start_matches("http://");
+    let wrong_token = ("Authorization", "Bearer wrong-admin-token-0123456789abcdef");
+    for (method, route) in routes {
+        let missing = raw_http(&host.admin, method, route, &[("Host", authority), UI], "")?;
+        assert_unauthorized(&missing, method, route);
+        let wrong = http(&host.admin, method, route, &[wrong_token, UI], "")?;
+        assert_unauthorized(&wrong, method, route);
+    }
+    for route in [path.as_str(), "/id-map"] {
+        let unmarked = http(&host.admin, "DELETE", route, &[], "")?;
+        assert_eq!(unmarked.status, 403, "DELETE {route}");
+        assert!(
+            unmarked.body.contains("x-azuniverse-ui"),
+            "{}",
+            unmarked.body
+        );
+    }
+    let port = host.admin.rsplit_once(':').ok_or("missing port")?.1;
+    let foreign = format!("other.invalid:{port}");
+    for (method, route) in routes {
         let wrong_host = raw_http(&host.admin, method, route, &[("Host", &foreign), UI], "")?;
         assert_eq!(wrong_host.status, 403, "{method} {route}");
         let wrong_origin = http(
@@ -140,30 +211,39 @@ fn the_routes_refuse_an_admin_listener_off_loopback() -> TestResult {
         dir.path(),
         std::iter::once((SOURCE_A.to_owned(), LOCAL_A.to_owned())),
     )?;
-    let host = Host::start(
-        &[
-            "serve",
-            "--location",
-            dir.path().to_str().ok_or("path")?,
-            "--bind",
-            "0.0.0.0",
-            "--admin-port",
-            "0",
-            "--no-ui",
-            "--no-identity",
-            "--shutdown-on-stdin-eof",
-        ],
-        &[],
-    )?;
+    let host = serve_shared_bind(dir.path())?;
+    // `--admin-bind same` puts the admin listener on the data address.
+    assert!(host.admin.starts_with("http://0.0.0.0:"), "{}", host.admin);
     let port = host.admin.rsplit_once(':').ok_or("missing port")?.1;
-    let admin = format!("http://127.0.0.1:{port}");
-    assert_eq!(get(&admin, "/status")?.status, 200);
-    let listing = get(&admin, "/id-map")?;
-    assert_eq!(listing.status, 403, "{}", listing.body);
-    assert!(listing.body.contains("loopback"), "{}", listing.body);
-    assert!(!listing.body.contains(SOURCE_A));
-    let purge = http(&admin, "DELETE", "/id-map", &[UI], "")?;
-    assert_eq!(purge.status, 403);
+    assert_routes_refused_off_loopback(&format!("http://127.0.0.1:{port}"))?;
+    assert!(host.stop()?.success());
+    assert_eq!(IdMap::load(&id_map_path(dir.path()), 8)?.len(), 1);
+    Ok(())
+}
+
+/// A client on another address reaches the shared admin listener with the
+/// token but still can't read or change the map. CI runs this in a private
+/// network namespace that gives the runner such an address and publishes no
+/// port; see the workflow step that names this test.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs AZUNIVERSE_TEST_NON_LOOPBACK_IP; CI sets it in a private network namespace"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the CI step passes the namespace's non-loopback address in the environment"
+)]
+fn the_routes_refuse_a_non_loopback_client_in_shared_bind_mode() -> TestResult {
+    let ip: std::net::IpAddr = std::env::var("AZUNIVERSE_TEST_NON_LOOPBACK_IP")?.parse()?;
+    assert!(!ip.is_loopback() && !ip.is_unspecified(), "{ip}");
+    let dir = tempfile::tempdir()?;
+    write_map(
+        dir.path(),
+        std::iter::once((SOURCE_A.to_owned(), LOCAL_A.to_owned())),
+    )?;
+    let host = serve_shared_bind(dir.path())?;
+    let port = host.admin.rsplit_once(':').ok_or("missing port")?.1;
+    let status = assert_routes_refused_off_loopback(&format!("http://{ip}:{port}"))?;
+    assert_eq!(status.local.ip(), ip, "the request did not leave from {ip}");
     assert!(host.stop()?.success());
     assert_eq!(IdMap::load(&id_map_path(dir.path()), 8)?.len(), 1);
     Ok(())

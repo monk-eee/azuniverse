@@ -158,7 +158,9 @@ functions, types and seed files behave as before.
   - Listing shows source and local GUIDs. They are identifiers, not
     credentials: a tenant or object ID grants nothing on its own. These
     routes join the existing admin router and inherit its access policy,
-    including bearer-token authentication when configured. They do not add
+    including the admin bearer token that
+    [ADR-0031](0031-authenticate-the-admin-api.md) requires on every admin
+    route except the probes. They do not add
     a separate authentication mechanism. Loopback alone does not isolate
     other local users; the [security policy](../../SECURITY.md) governs who
     may reach the listener. Secrets never enter the map, because a secret
