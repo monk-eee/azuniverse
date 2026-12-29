@@ -2,11 +2,14 @@
 //! markers, and fail on anything that would let a hand-written claim through
 //! (ADR-0024).
 
-use std::{error::Error, path::Path};
+use std::{
+    error::Error,
+    path::{Path, PathBuf},
+};
 
 use azuniverse_testkit::{
-    CoverMarker, CoverageState, Ledger, LedgerCounts, LedgerError, LedgerSync, PinnedOperations,
-    scan_marker_dir, scan_markers,
+    CoverMarker, CoverageState, Ledger, LedgerCounts, LedgerError, LedgerSync,
+    MAX_LEDGER_INPUT_BYTES, PinnedOperations, scan_marker_dir, scan_markers,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -173,9 +176,46 @@ fn markers_must_mark_a_test_that_runs() {
 }
 
 #[test]
-fn a_marker_in_a_string_or_trailing_comment_is_not_a_marker() -> TestResult {
-    let source = "let s = \"// covers: s Op\";\nfoo(); // covers: s Op\n";
-    assert_eq!(scan_markers(source, "x.rs")?, vec![]);
+fn only_actual_marker_comments_count() -> TestResult {
+    let source = r###"
+let s = "// covers: s Inline";
+foo(); // covers: s Trailing
+let raw = r#"
+// covers: s Raw
+#[test]
+fn raw_example() {}
+"#;
+let cooked = "
+// covers: s Cooked
+#[test]
+fn cooked_example() {}
+";
+/* outside
+/* inside */
+// covers: s Block
+#[test]
+fn block_example() {}
+*/
+let quote = '"';
+// covers: s Real
+#[test]
+fn real_test() {}
+"###;
+    let markers = scan_markers(source, "x.rs")?;
+    assert_eq!(markers.len(), 1);
+    assert_eq!(markers[0].operation, "Real");
+    Ok(())
+}
+
+#[test]
+fn test_source_limit_is_inclusive() -> TestResult {
+    let mut source = " ".repeat(MAX_LEDGER_INPUT_BYTES);
+    assert!(scan_markers(&source, "boundary.rs")?.is_empty());
+    source.push(' ');
+    assert_eq!(
+        scan_markers(&source, "boundary.rs"),
+        Err(LedgerError::TooLarge(Some(PathBuf::from("boundary.rs"))))
+    );
     Ok(())
 }
 
@@ -204,6 +244,15 @@ fn pinned_lists_need_unique_named_operations() {
             "{json} gave {error:?}"
         );
     }
+}
+
+#[test]
+fn building_rejects_duplicate_ids_in_a_structured_pin() -> TestResult {
+    let mut pinned = pinned()?;
+    pinned.operations.push(pinned.operations[0].clone());
+    let error = Ledger::build(&pinned, &REGISTERED, &[]).err();
+    assert!(matches!(error, Some(LedgerError::Pinned(why)) if why.contains("listed twice")));
+    Ok(())
 }
 
 #[test]

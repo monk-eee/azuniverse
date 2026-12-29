@@ -170,11 +170,12 @@ impl Unsupported {
 
     /// A refusal of a request to `service` that matched no route.
     pub fn unrecognized(service: &'static str, method: &str, path: &str) -> Self {
+        let path = path.split_once('?').map_or(path, |(path, _)| path);
         Self {
             service,
             requested: Requested::Unrecognized {
-                method: printable(method, MAX_NAMED_PATH_CHARS),
-                path: printable(path, MAX_NAMED_PATH_CHARS),
+                method: printable(method),
+                path: printable(path),
             },
             status: UnsupportedStatus::default(),
         }
@@ -346,13 +347,15 @@ async fn handle<E: ErrorEnvelope + Send + Sync + 'static>(
     reply.into_response()
 }
 
-fn printable(text: &str, limit: usize) -> String {
-    let mut out: String = text
-        .chars()
-        .take(limit)
+fn printable(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut out: String = chars
+        .by_ref()
+        .take(MAX_NAMED_PATH_CHARS)
         .map(|c| if c.is_control() { '?' } else { c })
         .collect();
-    if text.chars().nth(limit).is_some() {
+    if chars.next().is_some() {
+        out.pop();
         out.push('…');
     }
     out

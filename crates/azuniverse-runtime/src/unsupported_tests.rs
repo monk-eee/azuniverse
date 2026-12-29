@@ -85,14 +85,18 @@ fn products_choose_the_fallback_status() -> TestResult {
 
 #[test]
 fn long_or_control_character_names_are_bounded() {
-    let path = format!("/{}\u{7}", "a".repeat(MAX_NAMED_PATH_CHARS * 4));
-    let refusal = Unsupported::unrecognized("blob", "GET", &path);
+    let path = format!("/{}", "\u{e9}".repeat(MAX_NAMED_PATH_CHARS - 1));
+    let exact = Unsupported::unrecognized("blob", "GET", &path);
+    assert_eq!(exact.name(), format!("GET {path}"));
+
+    let long = format!("{path}a");
+    let refusal = Unsupported::unrecognized("blob", "GET", &long);
     let Requested::Unrecognized { path: named, .. } = refusal.requested() else {
         panic!("expected an unrecognized request");
     };
-    assert_eq!(named.chars().count(), MAX_NAMED_PATH_CHARS + 1);
+    assert_eq!(named.chars().count(), 256);
     assert!(named.ends_with('…'));
-    let short = Unsupported::unrecognized("blob", "GET", "/a\u{7}b");
+    let short = Unsupported::unrecognized("blob", "GET", "/a\u{7}b?sig=example");
     assert_eq!(short.name(), "GET /a?b");
 }
 

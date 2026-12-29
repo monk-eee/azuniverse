@@ -8,7 +8,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
     fmt,
-    io::Write,
+    fs::File,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -58,28 +59,33 @@ impl PinnedOperations {
         }
         let pinned: Self =
             serde_json::from_slice(json).map_err(|e| LedgerError::Pinned(e.to_string()))?;
-        if !is_name(&pinned.service) {
+        drop(pinned.by_id()?);
+        Ok(pinned)
+    }
+
+    fn by_id(&self) -> Result<BTreeMap<&str, &PinnedOperation>, LedgerError> {
+        if !is_name(&self.service) {
             return Err(LedgerError::Pinned(format!(
                 "service '{}' is not a name",
-                pinned.service
+                self.service
             )));
         }
-        let mut seen = BTreeSet::new();
-        for operation in &pinned.operations {
+        let mut known = BTreeMap::new();
+        for operation in &self.operations {
             if !is_name(&operation.id) {
                 return Err(LedgerError::Pinned(format!(
                     "operation '{}' is not a name",
                     operation.id
                 )));
             }
-            if !seen.insert(operation.id.as_str()) {
+            if known.insert(operation.id.as_str(), operation).is_some() {
                 return Err(LedgerError::Pinned(format!(
                     "operation '{}' is listed twice",
                     operation.id
                 )));
             }
         }
-        Ok(pinned)
+        Ok(known)
     }
 }
 
@@ -106,10 +112,20 @@ impl CoverMarker {
 /// name a test, such as `#[test]` or `#[tokio::test]`, and none may be
 /// `#[ignore]`, because a test run skips that test.
 pub fn scan_markers(source: &str, file: &str) -> Result<Vec<CoverMarker>, LedgerError> {
+    if source.len() > MAX_LEDGER_INPUT_BYTES {
+        return Err(LedgerError::TooLarge(Some(PathBuf::from(file))));
+    }
     let lines: Vec<&str> = source.lines().map(str::trim).collect();
     let mut markers = Vec::new();
+    let mut context = SourceContext::Code;
     for (index, line) in lines.iter().enumerate() {
-        let Some(rest) = line.strip_prefix(MARKER) else {
+        let marker = if matches!(context, SourceContext::Code) {
+            line.strip_prefix(MARKER)
+        } else {
+            None
+        };
+        context.advance(line);
+        let Some(rest) = marker else {
             continue;
         };
         let place = format!("{file}:{}", index + 1);
@@ -129,6 +145,95 @@ pub fn scan_markers(source: &str, file: &str) -> Result<Vec<CoverMarker>, Ledger
         });
     }
     Ok(markers)
+}
+
+// Only find line comments in Rust code, not examples inside literals or
+// nested block comments. The test attributes still use the line convention.
+enum SourceContext {
+    Code,
+    BlockComment(usize),
+    Quoted,
+    Raw(usize),
+}
+
+impl SourceContext {
+    fn advance(&mut self, line: &str) {
+        let bytes = line.as_bytes();
+        let mut index = 0;
+        while let Some(&byte) = bytes.get(index) {
+            let tail = &bytes[index..];
+            index += match self {
+                Self::Code => match tail {
+                    [b'/', b'/', ..] => return,
+                    [b'/', b'*', ..] => {
+                        *self = Self::BlockComment(1);
+                        2
+                    }
+                    [b'"', ..] => {
+                        *self = Self::Quoted;
+                        1
+                    }
+                    [b'\'', ..] => 1 + character_tail_len(&line[index + 1..]),
+                    [b'r', rest @ ..] => {
+                        let hashes = rest.iter().take_while(|b| **b == b'#').count();
+                        if rest.get(hashes) == Some(&b'"') {
+                            *self = Self::Raw(hashes);
+                            hashes + 2
+                        } else {
+                            1
+                        }
+                    }
+                    _ => 1,
+                },
+                Self::BlockComment(depth) if tail.starts_with(b"/*") => {
+                    *depth += 1;
+                    2
+                }
+                Self::BlockComment(depth) if tail.starts_with(b"*/") => {
+                    *depth -= 1;
+                    if *depth == 0 {
+                        *self = Self::Code;
+                    }
+                    2
+                }
+                Self::Quoted if byte == b'\\' => 2,
+                Self::Quoted if byte == b'"' => {
+                    *self = Self::Code;
+                    1
+                }
+                Self::Raw(hashes)
+                    if byte == b'"'
+                        && tail
+                            .get(1..1 + *hashes)
+                            .is_some_and(|end| end.iter().all(|b| *b == b'#')) =>
+                {
+                    let width = 1 + *hashes;
+                    *self = Self::Code;
+                    width
+                }
+                _ => 1,
+            };
+        }
+    }
+}
+
+fn character_tail_len(tail: &str) -> usize {
+    let mut chars = tail.chars();
+    let width = match chars.next() {
+        Some('\\') => match chars.next() {
+            Some('u') => tail.find('}').map_or(0, |end| end + 1),
+            Some('x') => 4,
+            Some(c) => 1 + c.len_utf8(),
+            None => 0,
+        },
+        Some(c) => c.len_utf8(),
+        None => 0,
+    };
+    if width > 0 && tail.as_bytes().get(width) == Some(&b'\'') {
+        width + 1
+    } else {
+        0
+    }
 }
 
 fn check_marks_a_test(after: &[&str]) -> Result<(), String> {
@@ -179,15 +284,19 @@ pub fn scan_marker_dir(root: &Path) -> Result<Vec<CoverMarker>, LedgerError> {
             .map(|part| part.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("/");
-        let size = std::fs::metadata(&path)
-            .map_err(|e| LedgerError::Io(path.clone(), e.to_string()))?
-            .len();
-        if size > MAX_LEDGER_INPUT_BYTES as u64 {
+        let mut bytes = Vec::new();
+        File::open(&path)
+            .and_then(|file| {
+                file.take(MAX_LEDGER_INPUT_BYTES as u64 + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|e| LedgerError::Io(path.clone(), e.to_string()))?;
+        if bytes.len() > MAX_LEDGER_INPUT_BYTES {
             return Err(LedgerError::TooLarge(Some(path)));
         }
-        let source = std::fs::read_to_string(&path)
+        let source = std::str::from_utf8(&bytes)
             .map_err(|e| LedgerError::Io(path.clone(), e.to_string()))?;
-        markers.extend(scan_markers(&source, &name)?);
+        markers.extend(scan_markers(source, &name)?);
     }
     Ok(markers)
 }
@@ -339,11 +448,7 @@ impl Ledger {
         registered: &[(&str, &str)],
         markers: &[CoverMarker],
     ) -> Result<Self, LedgerError> {
-        let known: BTreeMap<&str, &PinnedOperation> = pinned
-            .operations
-            .iter()
-            .map(|op| (op.id.as_str(), op))
-            .collect();
+        let known = pinned.by_id()?;
         let mut sorted: Vec<(&str, &str)> = registered.to_vec();
         sorted.sort_unstable();
         let mut ids = BTreeSet::new();

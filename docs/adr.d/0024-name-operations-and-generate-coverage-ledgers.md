@@ -109,14 +109,15 @@ specification is a product task.
 
 - `crates/azuniverse-runtime/tests/unsupported.rs` sends 3,600 deterministic
   method and path combinations to an `axum` router with one route and the
-  fallback. Every request other than `GET`/`HEAD /known` gets 501 and a body
-  that names `METHOD /path` without the query. It fails if the fallback is
-  removed (`axum` answers 404 and 405 without the name) or if any request
-  succeeds.
+  fallback. Every request other than `GET`/`HEAD /known` gets 501; for
+  non-`HEAD` requests the body names `METHOD /path` without the query. It
+  fails if the fallback is removed (`axum` answers 404 and 405 without the
+  name) or if an unmatched request succeeds.
 - `unsupported_tests.rs` checks that `UnsupportedStatus::new` accepts exactly
   400 to 599 among 100 to 999, that an envelope can't change the status,
-  that long or control-character paths are bounded, and that duplicate or
-  malformed operation IDs fail.
+  that the path is bounded to 256 characters including the truncation
+  marker and never repeats the query, and that duplicate or malformed
+  operation IDs fail.
 - `crates/azuniverse-testkit/tests/ledger.rs` builds the fixture ledger and
   checks each state and count, that input order doesn't change the output,
   that a repeated, unpinned or other-service table entry, an unregistered
@@ -124,6 +125,8 @@ specification is a product task.
   line, that the checked-in fixture ledgers are current, and that
   `Ledger::sync` reports a stale or missing file without changing it in
   `Check` mode, rewrites it in `Update` mode, and accepts CRLF line endings.
+  The tests also check that comments in literals or block comments do not
+  count, oversized sources fail, and a structured pin cannot repeat an ID.
 - Adoption is verified per product: once a product switches, its hand-written
   totals disappear and its CI runs the ledger check.
 

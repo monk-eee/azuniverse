@@ -58,6 +58,7 @@ fn paths(count: usize) -> Vec<String> {
 #[tokio::test]
 async fn no_unmatched_request_returns_a_success() -> TestResult {
     let app = product();
+    let mut sent = 0;
     let mut refused = 0;
     for path in paths(400) {
         for method in METHODS {
@@ -68,6 +69,7 @@ async fn no_unmatched_request_returns_a_success() -> TestResult {
                 .uri(path.as_str())
                 .body(Body::from("ignored body"))?;
             let reply = app.clone().oneshot(request).await?;
+            sent += 1;
             let status = reply.status();
             if matched {
                 assert_eq!(status, StatusCode::OK);
@@ -86,6 +88,7 @@ async fn no_unmatched_request_returns_a_success() -> TestResult {
             assert!(!body.contains("sig=abc"), "{body}");
         }
     }
+    assert_eq!(sent, 3_600);
     assert!(
         refused > 3_000,
         "only {refused} requests reached the fallback"
