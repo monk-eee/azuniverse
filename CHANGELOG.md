@@ -32,6 +32,33 @@ in the container. The warning also quotes folder names containing an apostrophe.
 On Windows, if the database can't be opened for writing, startup fails without
 changing its SQLite side files. A dangling link is no longer treated as private.
 
+- `azuniverse-seed` imports data from outside the machine and reports every
+  dropped, rewritten and refused field. It rewrites public-cloud URLs to local
+  origins, refuses secrets, and maps foreign GUIDs consistently through a
+  private, purgeable ID map
+  ([ADR-0029](docs/adr.d/0029-import-report-and-id-map.md)). It refuses strings
+  with credential parameters, such as `sig`, `code` or `AccountKey`, in a URL
+  query or fragment or a connection string, refuses strings that name a
+  public-cloud host outside a rewritable URL, such as an `sb://` endpoint, and
+  maps known GUIDs inside longer strings. Encoded cloud hosts are refused,
+  and generated local GUIDs cannot alias another declared source GUID.
+  `IdMapLock` serializes changes to an ID map across processes and rejects
+  invalid locations. Existing seed loading is unchanged.
+  The crate now depends on `azuniverse-runtime` and `azuniverse-discovery`.
+- `azuniverse id-map list`, `purge <source>` and `purge --all`, with
+  `--json`, and the loopback-only admin routes `GET`/`DELETE /id-map` and
+  `DELETE /id-map/{source}` list and purge a seed-import ID map.
+- `PUBLIC_CLOUD_HOSTS` moves to `azuniverse-discovery` and gains the Azure
+  Government, Azure operated by 21Vianet and Azure Germany hosts, with the
+  matchers `match_public_cloud_host` and `find_public_cloud_host`.
+  `CREDENTIAL_NAMES` there is the family's one list of credential names. The
+  `azuniverse-testkit` sanitizer keeps no host or credential list of its own:
+  it also redacts bare and sovereign hosts, cloud hosts in any text, the
+  login, management, Graph and storage service hosts, a query `code`, and
+  names such as `api-key`, `id_token` and `SharedAccessKey`.
+  `azuniverse-testkit` now depends on `azuniverse-discovery` and publishes
+  in stage 2.
+
 ## [0.3.9] - 2026-12-24
 
 **Upgrading from 0.3.8:** Stop the host, replace the `azuniverse` binary and

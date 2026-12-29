@@ -1,5 +1,6 @@
 use std::{borrow::Cow, collections::BTreeMap};
 
+use azuniverse_discovery::{find_public_cloud_host, is_credential_name, is_credential_parameter};
 use percent_encoding::percent_decode_str;
 
 use crate::cassette::{CassetteError, MAX_CASSETTE_BYTES};
@@ -143,96 +144,30 @@ pub(crate) fn json_contains_unprojected_secret(
     false
 }
 
+/// A name whose value is redacted: a credential, from the platform's shared
+/// [`CREDENTIAL_NAMES`](azuniverse_discovery::CREDENTIAL_NAMES), or an
+/// identifier that names a real tenant, object or account.
 pub(crate) fn sensitive_name(name: &str) -> bool {
-    matches!(
-        name,
-        "authorization"
-            | "proxy-authorization"
-            | "proxy_authorization"
-            | "cookie"
-            | "set-cookie"
-            | "set_cookie"
-            | "sig"
-            | "signature"
-            | "sas"
-            | "sastoken"
-            | "token"
-            | "access_token"
-            | "refresh_token"
-            | "accountkey"
-            | "account_key"
-            | "key"
-            | "secret"
-            | "client_secret"
-            | "password"
-            | "private_key"
-            | "popreceipt"
-            | "x-api-key"
-            | "x_api_key"
-            | "x-ms-encryption-key"
-            | "x_ms_encryption_key"
-            | "x-ms-copy-source-authorization"
-            | "x_ms_copy_source_authorization"
-            | "copysourceauthorization"
-            | "copy_source_authorization"
-            | "copy-source-authorization"
-            | "access-token"
-            | "refresh-token"
-            | "account-key"
-            | "client-secret"
-            | "private-key"
-            | "skoid"
-            | "sktid"
-            | "signedoid"
-            | "signedtid"
-            | "objectid"
-            | "object_id"
-            | "object-id"
-            | "tenantid"
-            | "tenant_id"
-            | "tenant-id"
-            | "account"
-            | "accountname"
-            | "account_name"
-            | "account-name"
-    )
+    is_credential_name(name)
+        || matches!(
+            name,
+            "popreceipt"
+                | "skoid"
+                | "sktid"
+                | "signedoid"
+                | "signedtid"
+                | "objectid"
+                | "object_id"
+                | "object-id"
+                | "tenantid"
+                | "tenant_id"
+                | "tenant-id"
+                | "account"
+                | "accountname"
+                | "account_name"
+                | "account-name"
+        )
 }
-
-/// Real Azure cloud host suffixes redacted as a backstop even under permissive allowlists.
-const AZURE_HOST_SUFFIXES: &[&str] = &[
-    ".core.windows.net",
-    ".core.usgovcloudapi.net",
-    ".core.chinacloudapi.cn",
-    ".core.cloudapi.de",
-    ".storage.azure.net",
-    ".storage.usgovcloudapi.net",
-    ".storage.chinacloudapi.cn",
-    ".vault.azure.net",
-    ".vault.usgovcloudapi.net",
-    ".vault.azure.cn",
-    ".managedhsm.azure.net",
-    ".azurecr.io",
-    ".azurecr.us",
-    ".azurecr.cn",
-    ".servicebus.windows.net",
-    ".servicebus.usgovcloudapi.net",
-    ".servicebus.chinacloudapi.cn",
-    ".documents.azure.com",
-    ".documents.azure.us",
-    ".documents.azure.cn",
-    ".table.cosmos.azure.com",
-    ".azconfig.io",
-    ".eventgrid.azure.net",
-    ".azurewebsites.net",
-    ".database.windows.net",
-    ".redis.cache.windows.net",
-    ".openai.azure.com",
-    ".cognitiveservices.azure.com",
-    ".search.windows.net",
-    ".azure-api.net",
-    ".azure-devices.net",
-    ".service.signalr.net",
-];
 
 /// Plain English words that commonly follow `bearer` / `sharedkey` / `sharedkeylite`
 /// in error prose and test step titles without carrying a credential value.
@@ -402,7 +337,9 @@ fn credential_text_layer(raw: &str, lower: &str) -> bool {
                     .trim_end_matches(|c: char| c.is_ascii_whitespace() || c == '"' || c == '\'')
                     .rsplit(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '_' | '-'))
                     .next();
-                name.is_some_and(sensitive_name)
+                name.is_some_and(|name| {
+                    sensitive_name(name) || (*separator == b'=' && is_credential_parameter(name))
+                })
             })
     }) {
         return true;
@@ -455,16 +392,7 @@ fn is_prose_word_after_scheme(raw_token: &str) -> bool {
 }
 
 fn contains_real_azure_hostname(lower: &str) -> bool {
-    let bytes = lower.as_bytes();
-    AZURE_HOST_SUFFIXES.iter().any(|suffix| {
-        lower.match_indices(suffix).any(|(pos, _)| {
-            let has_label = pos > 0 && bytes[pos - 1].is_ascii_alphanumeric();
-            let end = pos + suffix.len();
-            let at_end =
-                end == bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'-');
-            has_label && at_end
-        })
-    })
+    find_public_cloud_host(lower).is_some()
 }
 
 /// Detects non-zero canonical RFC 4122 UUIDs (`8-4-4-4-12` hex), such as bare tenant or

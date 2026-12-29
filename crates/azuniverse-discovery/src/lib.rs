@@ -1,12 +1,20 @@
-//! Service discovery data and explicit local environment export. No HTTP server,
+//! Service discovery data, explicit local environment export, the table of
+//! real-cloud host names that local services stand in for, and the names that
+//! carry credentials. No HTTP server,
 //! process launcher, or secret-bearing public snapshot is provided.
 
 #![forbid(unsafe_code)]
 
+mod credentials;
 mod environment;
+mod public_cloud;
 mod registry;
 
+pub use credentials::{
+    CREDENTIAL_NAMES, CREDENTIAL_QUERY_PARAMETERS, is_credential_name, is_credential_parameter,
+};
 pub use environment::{EnvironmentExport, EnvironmentOptions, IdentityEnvironment, Shell};
+pub use public_cloud::{PUBLIC_CLOUD_HOSTS, find_public_cloud_host, match_public_cloud_host};
 pub use registry::{
     ConnectionStringEntry, EndpointEntry, ServiceAnnouncement, ServiceRegistry, ServiceSnapshot,
     ServicesSnapshot,

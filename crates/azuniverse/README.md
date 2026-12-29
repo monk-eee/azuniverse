@@ -19,6 +19,11 @@ azuniverse env --shell bash
 
 # Export the local CA's public certificate for trust stores
 azuniverse ca export --format pem > azuniverse-ca.pem
+
+# List or purge the source-to-local GUID map that seed imports keep
+azuniverse --location azuniverse-data id-map list --json
+azuniverse --location azuniverse-data id-map purge 0b6f3f9e-8d0c-4b51-9f7e-2c1d4a5b6c7d
+azuniverse --location azuniverse-data id-map purge --all
 ```
 
 ## Ports and defaults
@@ -54,6 +59,7 @@ requests can change which records appear on a page.
 | `GET`/`POST /checkpoints`, `POST /checkpoints/{name}/restore` | Host clock and fault rules only |
 | `GET /discovery/services`, `POST /discovery/register`, `DELETE /discovery/register/{name}` | Products announce loopback admin URLs |
 | `POST /env` | Environment export for `azuniverse env`, loopback only |
+| `GET /id-map`, `DELETE /id-map`, `DELETE /id-map/{source}` | Lists or purges the seed-import ID map in `--location`; loopback only ([ADR-0029](../../docs/adr.d/0029-import-report-and-id-map.md)) |
 
 Every `POST` and `DELETE` needs the `x-azuniverse-ui` header. A cross-site
 browser page can't send that header without a CORS preflight.

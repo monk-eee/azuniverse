@@ -328,6 +328,141 @@ fn backstop_allows_english_auth_prose_and_xml_paths_without_weakening_secret_det
 }
 
 #[test]
+fn backstop_scrubs_every_shared_public_cloud_host() {
+    let policy = Sanitizer {
+        approve_public: &|_| true,
+        confidential: &[],
+    };
+    for host in azuniverse_discovery::PUBLIC_CLOUD_HOSTS {
+        for value in [
+            format!("https://{host}/path"),
+            format!("https://prodacct.{host}/path"),
+            format!("see {} for details", host.to_ascii_uppercase()),
+        ] {
+            let mut raw = raw_cassette();
+            raw.exchanges[0].request.target = value.clone();
+            let bytes = raw.sanitized_json(&policy).unwrap();
+            let decoded = Cassette::from_json(&bytes[..]).unwrap();
+            assert_eq!(decoded.exchanges[0].request.target, "REDACTED", "{value}");
+
+            let projected = ProjectedCassette::for_api_version(
+                RecordingSource::Azure,
+                "2023-11-03".into(),
+                vec![json!({ "field": value })],
+            );
+            assert!(
+                matches!(
+                    projected.to_json(&[]),
+                    Err(CassetteError::UnprojectedSecret)
+                ),
+                "{value}"
+            );
+        }
+    }
+    let mut raw = raw_cassette();
+    raw.exchanges[0].request.target = "https://notcore.windows.net.example/path".into();
+    let bytes = raw.sanitized_json(&policy).unwrap();
+    let decoded = Cassette::from_json(&bytes[..]).unwrap();
+    assert_eq!(
+        decoded.exchanges[0].request.target,
+        "https://notcore.windows.net.example/path"
+    );
+}
+
+#[test]
+fn backstop_uses_the_shared_credential_names_and_cloud_host_matcher() {
+    let policy = Sanitizer {
+        approve_public: &|_| true,
+        confidential: &[],
+    };
+    for (label, value, needle) in [
+        (
+            "authorization code in a query",
+            "https://localhost/callback?state=s&code=opaque-auth-code",
+            "opaque-auth-code",
+        ),
+        (
+            "service bus connection string",
+            "Endpoint=sb://ns.servicebus.windows.net/;SharedAccessKey=opaque-sak",
+            "opaque-sak",
+        ),
+        (
+            "amqp host without http",
+            "amqps://prodns.servicebus.windows.net",
+            "prodns",
+        ),
+        (
+            "storage endpoint suffix",
+            "DefaultEndpointsProtocol=https;EndpointSuffix=core.windows.net",
+            "core.windows.net",
+        ),
+    ] {
+        let mut raw = raw_cassette();
+        raw.exchanges[0].request.target = value.into();
+        let bytes = raw.sanitized_json(&policy).unwrap();
+        let decoded = Cassette::from_json(&bytes[..]).unwrap();
+        assert_eq!(decoded.exchanges[0].request.target, "REDACTED", "{label}");
+        assert!(
+            !String::from_utf8(bytes).unwrap().contains(needle),
+            "raw cassette leaked {needle} for {label}"
+        );
+    }
+    for header in ["api-key", "ocp-apim-subscription-key", "id_token"] {
+        let mut raw = raw_cassette();
+        raw.exchanges[0]
+            .request
+            .headers
+            .insert(header.into(), "opaque-header-value".into());
+        let bytes = raw.sanitized_json(&policy).unwrap();
+        assert!(
+            !String::from_utf8(bytes)
+                .unwrap()
+                .contains("opaque-header-value"),
+            "raw header leaked for {header}"
+        );
+    }
+    let error_code = r#"{"code": "BlobNotFound"}"#;
+    let mut raw = raw_cassette();
+    raw.exchanges[0].response.body = Some(error_code.into());
+    let decoded = Cassette::from_json(&raw.sanitized_json(&policy).unwrap()[..]).unwrap();
+    assert_eq!(
+        decoded.exchanges[0].response.body.as_deref(),
+        Some(error_code)
+    );
+}
+
+#[test]
+fn backstop_redacts_every_shared_query_credential_even_when_encoded() {
+    let policy = Sanitizer {
+        approve_public: &|_| true,
+        confidential: &[],
+    };
+    for name in azuniverse_discovery::CREDENTIAL_NAMES
+        .iter()
+        .chain(azuniverse_discovery::CREDENTIAL_QUERY_PARAMETERS)
+    {
+        let encoded: String = name.bytes().map(|byte| format!("%{byte:02X}")).collect();
+        for written in [name.to_ascii_uppercase(), encoded.replace('%', "%25")] {
+            for target in [
+                format!("https://localhost/cb?state=public&{written}=opaque-credential"),
+                format!("https://localhost/cb#{written}=opaque-credential"),
+            ] {
+                let mut raw = raw_cassette();
+                raw.exchanges[0].request.target = target.clone();
+                let bytes = raw.sanitized_json(&policy).unwrap();
+                let decoded = Cassette::from_json(&bytes[..]).unwrap();
+                assert_eq!(decoded.exchanges[0].request.target, "REDACTED", "{target}");
+                assert!(
+                    !String::from_utf8(bytes)
+                        .unwrap()
+                        .contains("opaque-credential")
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn backstop_scrubs_bare_guids_storage_dns_zones_and_sensitive_identifier_keys() {
     let policy = Sanitizer {
         approve_public: &|_| true,

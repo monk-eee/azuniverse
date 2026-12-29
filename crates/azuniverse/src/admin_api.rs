@@ -23,6 +23,7 @@ use crate::{
     cli::ShellArg,
     client,
     host::{Checkpoint, ClockSnapshot, HostState, PRODUCT},
+    id_map,
 };
 
 // Admin JSON is decoded in memory. Bulk data belongs on the streaming explorer.
@@ -44,7 +45,9 @@ pub fn router(state: Arc<HostState>, clock: TestClockRoutes) -> Router {
         .route(paths::SERVICES, get(services))
         .route("/discovery/register", post(register))
         .route("/discovery/register/{name}", delete(deregister))
-        .route("/env", post(env_export));
+        .route("/env", post(env_export))
+        .route("/id-map", get(list_id_map).delete(purge_all_id_map))
+        .route("/id-map/{source}", delete(purge_id_map));
     if state.faults.is_some() {
         router = router
             .route(paths::FAULTS, get(list_faults).post(add_fault))
@@ -394,6 +397,48 @@ async fn env_export(State(host): Host, Json(request): Json<EnvRequest>) -> Respo
         )
             .into_response(),
         Err(problem) => error(StatusCode::CONFLICT, problem),
+    }
+}
+
+// The ID map.
+
+async fn list_id_map(State(host): Host) -> Response {
+    id_map_call(host, |location| {
+        id_map::list(location).map_err(id_map::Problem::Map)
+    })
+    .await
+}
+
+async fn purge_id_map(State(host): Host, Path(source): Path<String>) -> Response {
+    id_map_call(host, move |location| {
+        id_map::purge(location, id_map::Purge::One(&source))
+    })
+    .await
+}
+
+async fn purge_all_id_map(State(host): Host) -> Response {
+    id_map_call(host, |location| id_map::purge(location, id_map::Purge::All)).await
+}
+
+/// Runs `call` on the host's data directory off the async threads. `call`
+/// takes the map's file lock, which serializes it with other requests, the
+/// CLI and product imports.
+async fn id_map_call(
+    host: Arc<HostState>,
+    call: impl FnOnce(&std::path::Path) -> Result<Value, id_map::Problem> + Send + 'static,
+) -> Response {
+    if !host.admin_loopback {
+        return error(
+            StatusCode::FORBIDDEN,
+            "the ID map is only served on a loopback admin address",
+        );
+    }
+    let outcome = exec::spawn_blocking(move || call(&host.id_map_location)).await;
+    match outcome {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(problem @ id_map::Problem::NotFound)) => error(StatusCode::NOT_FOUND, problem),
+        Ok(Err(problem)) => error(StatusCode::INTERNAL_SERVER_ERROR, problem),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "the ID map task stopped"),
     }
 }
 

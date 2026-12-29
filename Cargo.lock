@@ -350,6 +350,7 @@ dependencies = [
  "azuniverse-faults",
  "azuniverse-identity",
  "azuniverse-runtime",
+ "azuniverse-seed",
  "azuniverse-tls",
  "azuniverse-trace",
  "azuniverse-ui",
@@ -503,6 +504,8 @@ dependencies = [
 name = "azuniverse-seed"
 version = "0.3.9"
 dependencies = [
+ "azuniverse-discovery",
+ "azuniverse-runtime",
  "base64",
  "serde",
  "toml",
@@ -526,6 +529,7 @@ dependencies = [
 name = "azuniverse-testkit"
 version = "0.3.9"
 dependencies = [
+ "azuniverse-discovery",
  "bolero",
  "httpdate",
  "percent-encoding",
