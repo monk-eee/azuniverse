@@ -26,3 +26,19 @@ pub use matching::{
     compare_projected,
 };
 pub use sanitize::Sanitizer;
+
+/// Opens an admin client for a test instance (including one using an ephemeral
+/// port), reading the token according to the same configuration as the server.
+///
+/// Pass the startup-reported token file via `RuntimeArgs::admin_token_file`
+/// when the instance generated its token in memory.
+///
+/// # Errors
+///
+/// Returns an error if the configured token file is invalid or unreadable.
+pub fn admin_client(
+    config: &azuniverse_runtime::RuntimeConfig,
+    url: impl Into<String>,
+) -> Result<azuniverse_runtime::AdminClient, azuniverse_runtime::AdminTokenError> {
+    config.admin_client_at(url)
+}

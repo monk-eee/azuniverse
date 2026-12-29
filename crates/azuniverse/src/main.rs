@@ -53,11 +53,12 @@ fn startup_account_key() -> AccountKey {
 
 fn run(cli: Cli, account_key: AccountKey) -> Result<(), AppError> {
     let defaults = RuntimeDefaults {
+        product: host::PRODUCT,
         admin_port: cli::ADMIN_PORT,
         location: PathBuf::from(cli::DEFAULT_LOCATION),
     };
     match cli.command {
-        Command::Env(args) => print_env(&args),
+        Command::Env(args) => print_env(&cli.runtime.resolve(&defaults)?, &args),
         Command::Ca {
             command:
                 CaCommand::Export {
@@ -124,6 +125,9 @@ async fn serve(
 fn announce(running: &host::Running) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "admin: {}", running.admin_url);
+    if let Some(path) = running.admin_auth.file() {
+        let _ = writeln!(out, "admin token file: {}", path.display());
+    }
     if let Some(address) = running.workbench {
         let _ = writeln!(out, "workbench: http://{address}");
     }
@@ -159,24 +163,21 @@ fn id_map_command(location: &std::path::Path, command: &IdMapCommand) -> Result<
         .into_app_err("could not write the ID map")
 }
 
-fn print_env(args: &EnvArgs) -> Result<(), AppError> {
+fn print_env(config: &RuntimeConfig, args: &EnvArgs) -> Result<(), AppError> {
     let body = serde_json::json!({ "shell": args.shell.name() }).to_string();
-    let headers = [(MUTATION_HEADER, "1"), ("content-type", "application/json")];
-    let reply = client::send(
-        &args.admin_url,
-        "POST",
-        "/env",
-        &headers,
-        body.as_bytes(),
-        ENV_TIMEOUT,
-    )
-    .into_app_err_with(|| format!("azuniverse is not reachable at {}", args.admin_url))?;
+    let url = args.admin_url.clone().unwrap_or_else(|| config.admin_url());
+    let token = config.find_admin_token()?;
+    let bearer = token.as_ref().map(azuniverse_runtime::AdminToken::bearer);
+    let mut headers = vec![(MUTATION_HEADER, "1"), ("content-type", "application/json")];
+    if let Some(bearer) = &bearer {
+        headers.push(("authorization", bearer));
+    }
+    let reply = client::send(&url, "POST", "/env", &headers, body.as_bytes(), ENV_TIMEOUT)
+        .into_app_err_with(|| format!("azuniverse is not reachable at {url}"))?;
     if reply.status != 200 {
         return Err(ohno::app_err!(
-            "{} refused the environment export ({}): {}",
-            args.admin_url,
-            reply.status,
-            reply.text()
+            "{url} refused the environment export ({})",
+            reply.status
         ));
     }
     std::io::stdout()

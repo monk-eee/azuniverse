@@ -44,6 +44,11 @@ eval "$(azuniverse env --shell bash)"
 azuniverse --location ./data ca export --format pem --output ./azuniverse-ca.pem
 ```
 
+For an authenticated host, the Workbench prompts for the token named at
+startup. With `--in-memory`, give `azuniverse env` the reported
+`--admin-token-file` path; with persistent state, use the same `--location`
+as `serve`. Readiness probes still need no token.
+
 To check that the host answers, probe its health endpoints. The [docs replay](CONTRIBUTING.md#docs-replay)
 runs this block against the workspace build:
 
@@ -53,6 +58,7 @@ $ azuniverse --version
 azuniverse [version]
 $ azuniverse serve --in-memory &
 admin: http://127.0.0.1:10010
+admin token file: <run>/[..]
 identity: http://127.0.0.1:10011
 ready
 $ curl -fsS http://127.0.0.1:10010/readyz
@@ -106,7 +112,7 @@ azuniverse serve --allow-admin-host workbench.test --ui-allow-remote
 `--allow-admin-host` trusts that name for the entire admin API, including
 writes. A product may need API access without anyone opening the Workbench,
 so the pages require a separate opt-in: `--ui-allow-remote`. Neither flag
-changes the bind address or sets up DNS.
+changes the bind address, replaces the admin token, or sets up DNS.
 
 <p align="center">
   <img src="assets/ui_workbench.png" alt="Azuniverse Workbench UI showing Fleet Overview, live health probes, persistent TestClock bar, Command Palette, and product navigation" width="960">

@@ -5,6 +5,27 @@ a patch release never does.
 
 ## Unreleased
 
+**Breaking: the admin API needs a bearer token**
+([ADR-0031](docs/adr.d/0031-authenticate-the-admin-api.md)). Every admin route
+needs `Authorization: Bearer <token>`, including `/status`, `/metrics`,
+discovery, the clock, faults, `/id-map` and Workbench API calls. `/healthz` and
+`/readyz` stay open. Without `AZUNIVERSE_ADMIN_TOKEN`,
+`AZUNIVERSE_ADMIN_TOKEN_FILE` or `--admin-token-file`, the host generates a
+private `admin-token` file in its data folder (a temporary one with
+`--in-memory`) and prints its path, never the token. The test kit, `azuniverse
+env` and `azuniverse up` read it automatically. Workbench asks for the token
+and keeps it only in memory. `CREDENTIAL_NAMES` gains `admin_token`,
+`admin-token` and `x-azuniverse-upstream-authorization`, so recordings redact
+them and seed imports refuse them.
+
+**Breaking: a non-loopback `--bind` keeps the admin API on loopback**
+([ADR-0018](docs/adr.d/0018-give-the-admin-listener-its-own-address.md)). The
+new `--admin-bind loopback|same` (or `AZUNIVERSE_ADMIN_BIND`) chooses where the
+admin listener goes. Without it, a non-loopback `--bind` moves the admin
+listener to `127.0.0.1`, and the host refuses to start ambiguously; choose an
+`--admin-bind` and pass `--no-identity`, because the host issuer still needs
+loopback. Products change only when they adopt the new runtime API.
+
 **New: products can serve local host names with their own certificate each.**
 `azuniverse_tls::HostCertificates` picks a certificate by the name the client asks for,
 for names under `localhost` such as `*.vault.example.localhost`, and issues it from the
@@ -90,7 +111,8 @@ path, as on Linux and macOS.
   The crate now depends on `azuniverse-runtime` and `azuniverse-discovery`.
 - `azuniverse id-map list`, `purge <source>` and `purge --all`, with
   `--json`, and the loopback-only admin routes `GET`/`DELETE /id-map` and
-  `DELETE /id-map/{source}` list and purge a seed-import ID map.
+  `DELETE /id-map/{source}` list and purge a seed-import ID map. The routes
+  need the admin token like every other admin route.
 - `PUBLIC_CLOUD_HOSTS` moves to `azuniverse-discovery` and gains the Azure
   Government, Azure operated by 21Vianet and Azure Germany hosts, with the
   matchers `match_public_cloud_host` and `find_public_cloud_host`.

@@ -6,13 +6,17 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { chromium } = require("playwright-core");
 const { start, stop } = require("./azforge-browser/proof.cjs");
 
-async function screen(browser, origin, mode, exercise) {
+async function screen(browser, host, mode, exercise) {
+  const { admin: origin, token } = host;
   const page = await browser.newPage({ serviceWorkers: "block" });
   try {
     let invalid = false;
     page.on("pageerror", () => { invalid = true; });
     await page.route("**/*", route => {
-      if (new URL(route.request().url()).origin === origin) return route.continue();
+      if (new URL(route.request().url()).origin === origin) {
+        if (!token) return route.continue();
+        return route.continue({ headers: { ...route.request().headers(), authorization: `Bearer ${token}` } });
+      }
       invalid = true;
       return route.abort();
     });
@@ -187,12 +191,12 @@ async function run() {
       hosts.push(await start(path.resolve(binary), ["--in-memory", "--no-identity"], process.env, process.cwd()));
     }
     assert(hosts.length, "specify the host binary");
-    await screen(browser, hosts[0].admin, "cold", focus);
-    await screen(browser, hosts[0].admin, "cold", refs);
+    await screen(browser, hosts[0], "cold", focus);
+    await screen(browser, hosts[0], "cold", refs);
     const clocked = await start(path.resolve(process.argv[2]),
       ["--in-memory", "--no-identity", "--test-clock=2026-01-01T00:00:00Z"], process.env, process.cwd());
     hosts.unshift(clocked);
-    await screen(browser, clocked.admin, "cold", clockBack);
+    await screen(browser, clocked, "cold", clockBack);
     await stop(hosts.shift());
     console.log("Focus, Git and clock checks passed");
     for (const mode of ["cold", "cpu", "link"]) {
@@ -201,7 +205,7 @@ async function run() {
       for (let i = 0; i < 7; i++) {
         const order = hosts.map((_, index) => index);
         for (const index of i % 2 ? order.reverse() : order) {
-          samples[index].push(await screen(browser, hosts[index].admin, mode));
+          samples[index].push(await screen(browser, hosts[index], mode));
         }
       }
       const [endIdle, endTicks] = cpu();

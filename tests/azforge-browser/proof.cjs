@@ -3,6 +3,7 @@
 // an existing Chromium and UV_EXE if uv isn't on PATH. No downloads.
 // node proof.cjs <azuniverse> <azforge> <client proof.py> <external evidence dir>
 const { spawn, execFileSync } = require("node:child_process");
+const { randomBytes } = require("node:crypto");
 const { once } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -28,13 +29,18 @@ async function start(binary, args, env, cwd) {
   const lines = createInterface({ input: child.stdout });
   const timeout = setTimeout(() => child.kill(), 120000);
   try {
-    let admin;
+    let admin, tokenFile;
     for await (const line of lines) {
       if (line.startsWith("admin: ")) admin = local(line.slice(7));
-      if (line === "ready" && admin) return { child, exited, admin };
+      if (line.startsWith("admin token file: ")) tokenFile = line.slice(18);
+      if (line === "ready" && admin) {
+        const token = tokenFile ? fs.readFileSync(tokenFile, "utf8").trim() : env.AZUNIVERSE_ADMIN_TOKEN;
+        return { child, exited, admin, tokenFile, token };
+      }
       if (line.startsWith("{") && env.AZUNIVERSE_ADMIN_URL) {
         const info = JSON.parse(line);
-        return { child, exited, admin: local(info.admin), git: local(info.git, args.includes("--tls-generate")) };
+        return { child, exited, admin: local(info.admin), git: local(info.git, args.includes("--tls-generate")),
+          token: env.AZFORGE_ADMIN_TOKEN };
       }
     }
     throw Error(stage);
@@ -46,6 +52,19 @@ async function start(binary, args, env, cwd) {
     clearTimeout(timeout);
     child.stdout.resume();
   }
+}
+
+function hostFetch(host, url, options = {}) {
+  if (new URL(url, host.admin).origin !== host.admin) throw Error("not the host admin origin");
+  const headers = new Headers(options.headers);
+  if (host.token) headers.set("authorization", `Bearer ${host.token}`);
+  return fetch(new URL(url, host.admin), { ...options, headers, redirect: "error" });
+}
+
+async function unlock(page, host) {
+  if (!host.token) return;
+  await page.getByLabel("Admin token").fill(host.token);
+  await page.getByRole("button", { name: "Unlock Workbench" }).click();
 }
 
 async function stop(service) {
@@ -63,7 +82,7 @@ async function stop(service) {
 async function registered(host, product) {
   const deadline = Date.now() + 25000;
   do {
-    const response = await fetch(`${host.admin}/discovery/services`,
+    const response = await hostFetch(host, "/discovery/services",
       { redirect: "error", signal: AbortSignal.timeout(3000) });
     const service = (await response.json()).services.find(s => s.name === "azforge");
     if (!product && !service) return;
@@ -129,7 +148,8 @@ repositories=[{name="guide-0"}]
     const launch = async () => {
       stage = "product startup";
       product = await start(forgeBin, ["--port", "0", "--data-dir", path.join(work, "data"), ...config],
-        { ...env, AZUNIVERSE_ADMIN_URL: host.admin }, work);
+        { ...env, AZUNIVERSE_ADMIN_URL: host.admin, AZUNIVERSE_ADMIN_TOKEN_FILE: host.tokenFile,
+          AZFORGE_ADMIN_TOKEN: randomBytes(32).toString("hex") }, work);
       stage = "registration";
       await registered(host, product);
     };
@@ -164,6 +184,7 @@ repositories=[{name="guide-0"}]
     };
     stage = "native explorer";
     await page.goto(`${host.admin}/ui/#azforge`);
+    await unlock(page, host);
     await page.getByText("Git Explorer", { exact: true }).first().waitFor();
     await repo.waitFor();
     if (imported) {
@@ -350,7 +371,7 @@ print(git("rev-parse", "HEAD^").decode().strip())
       "-", new URL(product.git).port], { env, cwd: work, timeout: 90000, stdio: ["pipe", "ignore", "ignore"],
       input: fs.readFileSync(path.join(__dirname, "scale.py")) });
     stage = "large ref picker";
-    const response = await fetch(`${product.admin}/explorer/repos/gh-docs/refs`, { redirect: "error" });
+    const response = await hostFetch(product, "/explorer/repos/gh-docs/refs");
     stage = `Azforge first refs page (HTTP ${response.status})`;
     check(response.ok);
     const first = await response.json();
@@ -430,7 +451,7 @@ print(git("rev-parse", "HEAD^").decode().strip())
   }
 }
 
-module.exports = { start, stop };
+module.exports = { start, stop, hostFetch, unlock };
 if (require.main === module) run().catch(error => {
   // Never print process output, DOM snapshots, or Playwright diagnostics.
   const line = error.stack?.match(/(?:proof|import)\.cjs:(\d+)/)?.[1];

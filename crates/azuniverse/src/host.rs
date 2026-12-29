@@ -18,8 +18,8 @@ use azuniverse_identity::{
     SigningKey,
 };
 use azuniverse_runtime::{
-    Admin, AdminAccess, HealthRegistry, Readiness, RuntimeConfig, Shutdown, StatusFields,
-    TestClockRoutes, bind_admin, exec, serve_arty,
+    Admin, AdminAccess, AdminAuth, HealthRegistry, Readiness, RuntimeConfig, Shutdown,
+    StatusFields, TestClockRoutes, bind_admin, exec, serve_arty,
 };
 use azuniverse_trace::{Redactor, RequestLog};
 use ohno::{AppError, IntoAppError as _};
@@ -72,6 +72,8 @@ pub struct Running {
     pub admin_url: String,
     pub identity_url: Option<String>,
     pub location: Option<std::path::PathBuf>,
+    /// The admin token, and the file it is in.
+    pub admin_auth: AdminAuth,
     pub shutdown: Shutdown,
     pub state: Arc<HostState>,
     servers: Vec<exec::JoinHandle<io::Result<()>>>,
@@ -115,6 +117,9 @@ pub async fn start(
             "the host has no seed file; pass --seed to products instead"
         ));
     }
+    config
+        .require_admin_bind_choice("the Azuniverse host")
+        .into_app_err("the admin address is undecided")?;
     let ui_routes = ui_routes(config.admin_addr, args)?;
     if args.workbench_listen.is_some()
         && (ui_routes.is_none() || !config.admin_addr.ip().is_loopback())
@@ -130,13 +135,18 @@ pub async fn start(
              pass --no-identity to run without it"
         ));
     }
-
     let location = config.location.clone();
     let identity_enabled = !args.no_identity;
-    let (data, ca_bundle, key) =
-        exec::spawn_blocking(move || prepare_data(location.as_deref(), identity_enabled))
-            .await
-            .into_app_err("data directory preparation stopped")??;
+    let token_config = config.clone();
+    let (data, ca_bundle, key, admin_auth) = exec::spawn_blocking(move || {
+        let (data, ca_bundle, key) = prepare_data(location.as_deref(), identity_enabled)?;
+        let auth = token_config
+            .load_admin_token()
+            .into_app_err("could not load the admin API token")?;
+        Ok::<_, AppError>((data, ca_bundle, key, auth))
+    })
+    .await
+    .into_app_err("data directory preparation stopped")??;
 
     let test_clock = config.test_clock.to_clock();
     let clock: Arc<dyn Clock> = match &test_clock {
@@ -151,6 +161,7 @@ pub async fn start(
         .await
         .into_app_err_with(|| format!("could not bind the admin port {}", config.admin_addr))?;
     let admin_addr = admin_listener.local_addr()?;
+    config.log_admin_address(admin_addr);
     let admin_url = format!("http://{admin_addr}");
     let mut listener_ports = vec![admin_addr.port()];
     let workbench = match args.workbench_listen {
@@ -207,7 +218,8 @@ pub async fn start(
     let redactor = Redactor::new(
         managed
             .iter()
-            .map(|managed| managed.header_secret.expose().as_bytes()),
+            .map(|managed| managed.header_secret.expose().as_bytes())
+            .chain([admin_auth.token().expose().as_bytes()]),
     );
     let requests = RequestLog::new(args.request_capacity, redactor).into_app_err("request log")?;
 
@@ -217,6 +229,7 @@ pub async fn start(
         admin_url: admin_url.clone(),
         endpoints: Vec::new(),
         connection_strings: Vec::new(),
+        admin_token: None,
     };
     if let (Some(url), Some(listener)) = (&identity_url, &identity_listener) {
         let port = listener.local_addr()?.port();
@@ -281,20 +294,26 @@ pub async fn start(
 
     let fields = status_fields(&state, identity_url.clone(), ui_routes.is_some());
     let router = |access: AdminAccess| {
-        let clock_routes =
-            TestClockRoutes::new(config.test_clock, state.clock.clone(), access.clone());
-        let mut routes = admin_api::router(Arc::clone(&state), clock_routes);
-        if let Some(ui) = &ui_routes {
-            routes = routes.merge(ui.clone());
-        }
-        Admin::new(PRODUCT, env!("CARGO_PKG_VERSION"))
+        let clock_routes = TestClockRoutes::new(
+            config.test_clock,
+            state.clock.clone(),
+            access.clone(),
+            admin_auth.clone(),
+        );
+        let routes = admin_api::router(Arc::clone(&state), clock_routes);
+        let admin = Admin::new(PRODUCT, env!("CARGO_PKG_VERSION"), admin_auth.clone());
+        let admin_router = admin
             .with_health(health.clone())
             .with_readiness(readiness.clone())
             .with_clock(Arc::clone(&clock))
             .with_status_fields(Arc::clone(&fields))
             .with_routes(routes)
-            .with_access(access)
-            .into_router(&admin_url)
+            .with_access(access.clone())
+            .into_router(&admin_url);
+        match &ui_routes {
+            Some(ui) => admin_router.merge(access.protect(ui.clone())),
+            None => admin_router,
+        }
     };
     if let Some(listener) = workbench {
         // Container forwarding changes the browser port. Never inherit extra admin names.
@@ -314,6 +333,7 @@ pub async fn start(
         admin_url,
         identity_url,
         location: config.location.clone(),
+        admin_auth,
         shutdown,
         state,
         servers,

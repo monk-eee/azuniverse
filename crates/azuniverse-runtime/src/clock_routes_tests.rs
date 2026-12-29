@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::time::{Duration, UNIX_EPOCH};
 
-use hyper::header::{HOST, ORIGIN};
+use hyper::header::{AUTHORIZATION, HOST, ORIGIN, WWW_AUTHENTICATE};
 
 use super::*;
 
@@ -14,13 +14,25 @@ const CHANGES: [&str; 4] = [
     "/clock/resume",
 ];
 
+const TOKEN: &str = "test-admin-token-0123456789abcdef0123456789";
+const BEARER: &str = "Bearer test-admin-token-0123456789abcdef0123456789";
+
+fn auth() -> Result<AdminAuth, Box<dyn Error>> {
+    Ok(AdminAuth::new("demo", crate::AdminToken::parse(TOKEN)?))
+}
+
 fn clock() -> TestClock {
     TestClock::frozen(UNIX_EPOCH + Duration::from_secs(1_000))
 }
 
 fn routes(setting: TestClockSetting, clock: &TestClock) -> Result<TestClockRoutes, Box<dyn Error>> {
     let access = AdminAccess::new().allow_hosts(["admin.example.com".parse()?]);
-    Ok(TestClockRoutes::new(setting, Some(clock.clone()), access))
+    Ok(TestClockRoutes::new(
+        setting,
+        Some(clock.clone()),
+        access,
+        auth()?,
+    ))
 }
 
 fn send(
@@ -62,9 +74,9 @@ fn other_websites_are_refused_before_anything_else() -> TestResult {
 fn a_clock_the_user_did_not_ask_for_is_not_there() -> TestResult {
     let clock = clock();
     let before = clock.state();
-    let own = [(HOST, "127.0.0.1:1")];
+    let own = [(HOST, "127.0.0.1:1"), (AUTHORIZATION, BEARER)];
     let off = routes(TestClockSetting::Off, &clock)?;
-    let none = TestClockRoutes::new(TestClockSetting::Running, None, AdminAccess::new());
+    let none = TestClockRoutes::new(TestClockSetting::Running, None, AdminAccess::new(), auth()?);
     for routes in [&off, &none] {
         for target in CHANGES.into_iter().chain(["/clock"]) {
             for method in ["GET", "POST"] {
@@ -83,7 +95,8 @@ fn an_accepted_request_reaches_the_clock() -> TestResult {
     let routes = routes(TestClockSetting::Running, &clock)?;
     // An image tag sends no `Origin`, so only the method keeps it out.
     for target in CHANGES {
-        let reply = send(&routes, "GET", target, &[(HOST, "127.0.0.1:1")])?.ok_or("no reply")?;
+        let own = [(HOST, "127.0.0.1:1"), (AUTHORIZATION, BEARER)];
+        let reply = send(&routes, "GET", target, &own)?.ok_or("no reply")?;
         assert_eq!(
             (reply.status().as_u16(), &reply.headers()[ALLOW]),
             (405, &"POST".parse()?)
@@ -94,6 +107,7 @@ fn an_accepted_request_reaches_the_clock() -> TestResult {
     let origin = [
         (HOST, "admin.example.com:1"),
         (ORIGIN, "http://admin.example.com:1"),
+        (AUTHORIZATION, BEARER),
     ];
     let reply = send(&routes, "POST", "/clock/advance?by=PT1S", &origin)?.ok_or("no reply")?;
     assert_eq!(reply.status(), 200);
@@ -107,5 +121,37 @@ fn an_accepted_request_reaches_the_clock() -> TestResult {
         })
     );
     assert!(send(&routes, "GET", "/status", &[(HOST, "evil.example")])?.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_request_without_the_token_is_refused_before_the_clock() -> TestResult {
+    let clock = clock();
+    let before = clock.state();
+    let routes = routes(TestClockSetting::Running, &clock)?;
+    for (headers, error) in [
+        (vec![(HOST, "127.0.0.1:1")], false),
+        (
+            vec![(HOST, "127.0.0.1:1"), (AUTHORIZATION, "Bearer wrong")],
+            true,
+        ),
+        (
+            vec![(HOST, "127.0.0.1:1"), (AUTHORIZATION, "Basic dGVzdA==")],
+            false,
+        ),
+    ] {
+        for target in CHANGES.into_iter().chain(["/clock"]) {
+            let reply = send(&routes, "POST", target, &headers)?.ok_or("no reply")?;
+            assert_eq!(reply.status(), 401, "{target} {headers:?}");
+            let challenge = reply.headers()[WWW_AUTHENTICATE].to_str()?;
+            assert!(
+                challenge.starts_with(r#"Bearer realm="demo admin""#),
+                "{challenge}"
+            );
+            assert_eq!(challenge.contains("invalid_token"), error, "{challenge}");
+            assert!(!reply.body().contains(TOKEN));
+        }
+    }
+    assert_eq!(clock.state(), before);
     Ok(())
 }

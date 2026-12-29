@@ -68,7 +68,7 @@ class LocalStackLauncherTests(unittest.TestCase):
         )
         self.assertEqual(
             specs[0][1],
-            [str(bins["azuniverse"]), "serve", "--in-memory", "--no-identity"],
+            [str(bins["azuniverse"]), "serve", "--location", str(Path("/tmp/state") / "host"), "--no-identity"],
         )
         light_regs = up.build_registrations("light")
         self.assertEqual([r["name"] for r in light_regs], ["azuifer", "azcipher", "azbus"])
@@ -89,6 +89,9 @@ class LocalStackLauncherTests(unittest.TestCase):
             def do_POST(self) -> None:  # noqa: N802
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
+                if self.headers.get("Authorization") != "Bearer synthetic-local-stack-token-for-test":
+                    self.send_error(401)
+                    return
                 received.append((self.path, self.headers.get("x-azuniverse-ui"), body))
                 self.send_response(200)
                 self.end_headers()
@@ -102,7 +105,7 @@ class LocalStackLauncherTests(unittest.TestCase):
         thread.start()
         try:
             payload = up.build_registrations("light")[0]
-            up.register_service(f"http://127.0.0.1:{port}", payload)
+            up.register_service(f"http://127.0.0.1:{port}", payload, "synthetic-local-stack-token-for-test")
             thread.join(timeout=2.0)
         finally:
             server.server_close()

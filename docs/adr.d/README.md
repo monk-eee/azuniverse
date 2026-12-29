@@ -36,7 +36,7 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0015: Serve the Workbench from an official container image](0015-workbench-container.md) | Accepted |
 | [ADR-0016: Stream explorer transfers, page previews and measure Workbench startup](0016-stream-explorer-transfers.md) | Accepted |
 | [ADR-0017: Check Host and Origin on every admin listener](0017-check-host-and-origin-on-admin-listeners.md) | Accepted |
-| [ADR-0018: Give the admin listener its own address](0018-give-the-admin-listener-its-own-address.md) | Proposed |
+| [ADR-0018: Give the admin listener its own address](0018-give-the-admin-listener-its-own-address.md) | Accepted |
 | [ADR-0019: Let a product survive a panic in a single request](0019-survive-panics-in-single-requests.md) | Proposed |
 | [ADR-0020: Share one set of test clock routes](0020-share-one-set-of-test-clock-routes.md) | Accepted |
 | [ADR-0021: Keep keys and databases private to the user](0021-keep-keys-and-databases-private.md) | Proposed |
@@ -48,3 +48,5 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0027: Share one directory through Microsoft Graph](0027-share-one-directory-through-graph.md) | Proposed |
 | [ADR-0028: Replay documented commands against the workspace build](0028-replay-documented-commands.md) | Proposed |
 | [ADR-0029: Report every change when a seed is imported from outside the machine](0029-import-report-and-id-map.md) | Accepted |
+| ADR-0030: Family documentation | Reserved |
+| [ADR-0031: Authenticate the admin API](0031-authenticate-the-admin-api.md) | Proposed |

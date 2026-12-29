@@ -109,6 +109,23 @@ fn disk_writer_masks_credentials_and_rejects_sensitive_metadata_before_opening()
 }
 
 #[test]
+fn generated_admin_tokens_do_not_survive_cassette_projection() {
+    let mut raw = example();
+    let token = format!("azadm_{}", "ab".repeat(32));
+    raw.exchanges[0].response.body = Some(format!("credential {token}"));
+    let policy = Sanitizer {
+        approve_public: &|_| true,
+        confidential: &[],
+    };
+    let sanitized = raw.sanitized_json(&policy).unwrap();
+    let output = Cassette::from_json(&sanitized[..]).unwrap();
+    assert_eq!(
+        output.exchanges[0].response.body.as_deref(),
+        Some("REDACTED")
+    );
+}
+
+#[test]
 fn bounded_json_round_trips_public_fields_and_does_not_echo_parse_input() {
     let policy = Sanitizer {
         approve_public: &|_| true,

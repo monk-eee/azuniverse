@@ -50,13 +50,16 @@ class Endpoint(BaseHTTPRequestHandler):
         pass
 
 
-def request(port, path, method, size):
+def request(port, path, token, method, size):
     connection = HTTPConnection("127.0.0.1", port, timeout=60)
     try:
         upload = method == "PUT"
-        connection.request(method, f"{path}/{size}", headers={
+        headers = {
             **UI, "Content-Length": str(size if upload else 0),
-        })
+        }
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        connection.request(method, f"{path}/{size}", headers=headers)
         if upload:
             for _ in range(size // len(BLOCK)):
                 connection.send(BLOCK)
@@ -91,31 +94,37 @@ def trial(pool, target, method, workers):
 
 
 def measure(host, port):
+    token_file = None
     for line in host.stdout:
         if line.startswith("admin: "):
             admin = urlsplit(line[7:].strip()).port
+        if line.startswith("admin token file: "):
+            token_file = Path(line.removeprefix("admin token file: ").strip())
         if line.strip() == "ready":
             break
     else:
         raise RuntimeError("host startup failed")
+    if token_file is None:
+        raise RuntimeError("host did not announce an admin token file")
+    token = token_file.read_text(encoding="ascii").strip()
     url = f"http://127.0.0.1:{port}"
     connection = HTTPConnection("127.0.0.1", admin, timeout=10)
     connection.request("POST", "/discovery/register", json.dumps({
         "name": "local", "admin_url": url,
         "endpoints": [{"name": "http", "port": port, "url": url}],
-    }), {**UI, "Content-Type": "application/json"})
+    }), {**UI, "Content-Type": "application/json", "Authorization": f"Bearer {token}"})
     if not 200 <= connection.getresponse().status < 300:
         raise RuntimeError("registration failed")
     connection.close()
-    targets = [(port, ""), (admin, "/ui/api/explore/local")]
+    targets = [("direct", (port, "", None)), ("proxy", (admin, "/ui/api/explore/local", token))]
     with ThreadPoolExecutor(max_workers=4) as pool:
         for workers in (1, 4):
             for method in ("GET", "PUT"):
                 ratios = []
                 for index in range(6):
                     order = targets[::-1] if index % 2 else targets
-                    pair = {t: trial(pool, t, method, workers) for t in order}
-                    direct, proxy = (pair[t] for t in targets)
+                    pair = {name: trial(pool, target, method, workers) for name, target in order}
+                    direct, proxy = pair["direct"], pair["proxy"]
                     ratios.append(proxy[0] / direct[0])
                     print(method, workers, "MiB/s, CPU% direct", direct, "proxy", proxy, flush=True)
                 print("proxy/direct min median max", min(ratios), statistics.median(ratios), max(ratios))

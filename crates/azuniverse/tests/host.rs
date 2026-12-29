@@ -4,8 +4,61 @@ mod common;
 
 use std::fs;
 
-use common::{Host, SERVE, TestResult, UI, get, http, post, raw_http, run};
+use common::{BEARER, Host, SERVE, TestResult, UI, get, http, post, raw_http, run};
 use serde_json::Value;
+
+#[test]
+fn testkit_and_env_cli_read_the_generated_host_token() -> TestResult {
+    use azuniverse_runtime::{ProductEnv, RuntimeArgs, RuntimeDefaults};
+
+    let data = tempfile::tempdir()?;
+    let path = data.path().to_str().ok_or("non-UTF-8 data directory")?;
+    let args = [
+        "serve",
+        "--location",
+        path,
+        "--admin-port",
+        "0",
+        "--no-identity",
+        "--shutdown-on-stdin-eof",
+    ];
+    let host = Host::start_with_token(&args, &[], None)?;
+    let token_file = data.path().join(azuniverse_runtime::ADMIN_TOKEN_FILE);
+    assert_eq!(host.admin_token_file.as_deref(), Some(token_file.as_path()));
+    let config = RuntimeArgs::default().resolve_in(
+        &RuntimeDefaults {
+            product: "azuniverse",
+            location: data.path().to_owned(),
+            admin_port: 10010,
+        },
+        &ProductEnv::default(),
+    )?;
+    let client = azuniverse_testkit::admin_client(&config, &host.admin)?;
+    assert_eq!(client.get("/status")?.status, 200);
+    let output = std::process::Command::new(common::BIN)
+        .args([
+            "env",
+            "--location",
+            path,
+            "--admin-url",
+            &host.admin,
+            "--shell",
+            "dotenv",
+        ])
+        .env_remove("AZUNIVERSE_ADMIN_TOKEN")
+        .env_remove("AZUNIVERSE_ADMIN_TOKEN_FILE")
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let token = fs::read_to_string(token_file)?;
+    assert!(!String::from_utf8(output.stdout)?.contains(&token));
+    assert!(!String::from_utf8(output.stderr)?.contains(&token));
+    assert!(host.stop()?.success());
+    Ok(())
+}
 #[test]
 fn health_status_ui_and_discovery_are_served_until_stdin_closes() -> TestResult {
     let host = Host::start(SERVE, &[])?;
@@ -14,6 +67,18 @@ fn health_status_ui_and_discovery_are_served_until_stdin_closes() -> TestResult 
     assert_eq!((health.status, health.body.as_str()), (200, "ok\n"));
     assert_eq!(get(&host.admin, "/readyz")?.status, 200);
 
+    let authority = host.admin.trim_start_matches("http://");
+    for (path, status) in [
+        ("/status", 401),
+        ("/ui/api/fleet", 401),
+        ("/ui/download.js", 200),
+    ] {
+        let reply = raw_http(&host.admin, "GET", path, &[("Host", authority)], "")?;
+        assert_eq!(reply.status, status, "{path}");
+        if status == 401 {
+            assert!(reply.headers.contains("www-authenticate: bearer"));
+        }
+    }
     let status = get(&host.admin, "/status")?.json()?;
     assert_eq!(status["product"], "azuniverse");
     assert_eq!(status["ready"], true);
@@ -64,6 +129,7 @@ fn native_listener_checks_host_and_origin_before_routing() -> TestResult {
         let headers = [
             ("Host", value.as_str()),
             ("Origin", &format!("http://{value}")),
+            BEARER,
         ];
         assert_eq!(
             raw_http(&host.admin, "GET", "/status", &headers, "")?.status,
@@ -131,7 +197,13 @@ fn extra_admin_names_require_explicit_opt_in_even_without_ui() -> TestResult {
             "unlisted.invalid",
         ] {
             let value = format!("{name}:{port}");
-            let reply = raw_http(&host.admin, "GET", "/status", &[("Host", &value)], "")?;
+            let reply = raw_http(
+                &host.admin,
+                "GET",
+                "/status",
+                &[("Host", &value), BEARER],
+                "",
+            )?;
             assert_eq!(
                 reply.status,
                 if allowed && name != "unlisted.invalid" {
@@ -152,7 +224,7 @@ fn allowed_admin_name_explains_the_separate_ui_opt_in() -> TestResult {
     let host = Host::start(&args, &[])?;
     let port = host.admin.rsplit_once(':').ok_or("missing port")?.1;
     let name = format!("workbench.test:{port}");
-    let headers = [("Host", name.as_str())];
+    let headers = [("Host", name.as_str()), BEARER];
     assert_eq!(
         raw_http(&host.admin, "GET", "/status", &headers, "")?.status,
         200
@@ -217,6 +289,7 @@ fn only_the_browser_listener_accepts_a_remapped_loopback_port() -> TestResult {
     let remapped = [
         ("Host", "localhost:18080"),
         ("Origin", "http://localhost:18080"),
+        BEARER,
     ];
     let page = raw_http(ui, "GET", "/ui/", &remapped, "")?;
     assert_eq!(page.status, 200);
@@ -231,7 +304,7 @@ fn only_the_browser_listener_accepts_a_remapped_loopback_port() -> TestResult {
             expected
         );
         assert_eq!(
-            raw_http(base, "GET", "/status", &[("Host", &alias)], "")?.status,
+            raw_http(base, "GET", "/status", &[("Host", &alias), BEARER], "")?.status,
             extra
         );
     }
@@ -247,7 +320,7 @@ fn workbench_only_exposes_browser_routes_and_cannot_proxy_back_to_admin() -> Tes
     assert!(host.identity.is_none());
     assert!(get(ui, "/ui/")?.headers.contains("content-security-policy"));
     assert_eq!(get(ui, "/status")?.json()?["ready"], true);
-    assert_eq!(get(ui, "/readyz")?.status, 404);
+    assert_eq!(get(ui, "/readyz")?.status, 200);
     for path in ["/env", "/discovery/register"] {
         assert_eq!(post(ui, path, "{}")?.status, 404);
     }
@@ -684,7 +757,9 @@ fn unsafe_binds_are_refused_before_listening() -> TestResult {
         "--no-identity",
     ])?;
     assert!(!ui.status.success());
-    assert!(String::from_utf8(ui.stderr)?.contains("--ui-allow-remote"));
+    let message = String::from_utf8(ui.stderr)?;
+    assert!(message.contains("--admin-bind same"), "{message}");
+    assert!(message.contains("--admin-bind loopback"), "{message}");
 
     let issuer = run(&[
         "serve",
@@ -694,6 +769,8 @@ fn unsafe_binds_are_refused_before_listening() -> TestResult {
         "--admin-port",
         "0",
         "--no-ui",
+        "--admin-bind",
+        "loopback",
     ])?;
     assert!(!issuer.status.success());
     assert!(String::from_utf8(issuer.stderr)?.contains("loopback"));
@@ -709,6 +786,39 @@ fn unsafe_binds_are_refused_before_listening() -> TestResult {
     ])?;
     assert!(!clock.status.success());
     assert!(String::from_utf8(clock.stderr)?.contains("--test-clock requires loopback"));
+    Ok(())
+}
+
+#[test]
+fn host_explicit_admin_bind_works_from_flag_or_environment() -> TestResult {
+    let port =
+        |url: &str| -> TestResult<u16> { Ok(url.rsplit_once(':').ok_or("no port")?.1.parse()?) };
+    for bind in ["loopback", "same"] {
+        for from_env in [false, true] {
+            let mut args = SERVE.to_vec();
+            args.extend(["--bind", "0.0.0.0", "--no-identity", "--no-ui"]);
+            let vars = [("AZUNIVERSE_ADMIN_BIND", bind)];
+            let vars = if from_env {
+                vars.as_slice()
+            } else {
+                args.extend(["--admin-bind", bind]);
+                &[]
+            };
+            let host = Host::start(&args, vars)?;
+            let expected = if bind == "same" {
+                "0.0.0.0"
+            } else {
+                "127.0.0.1"
+            };
+            assert_eq!(
+                host.admin,
+                format!("http://{expected}:{}", port(&host.admin)?)
+            );
+            let local = format!("http://127.0.0.1:{}", port(&host.admin)?);
+            assert_eq!(get(&local, "/readyz")?.status, 200);
+            assert!(host.stop()?.success());
+        }
+    }
     Ok(())
 }
 

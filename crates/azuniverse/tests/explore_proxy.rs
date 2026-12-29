@@ -133,6 +133,7 @@ fn send_raw(
         "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\nContent-Length: {}\r\n",
         body.len()
     );
+    req.push_str(&format!("{}: {}\r\n", common::BEARER.0, common::BEARER.1));
     for (k, v) in headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
@@ -192,7 +193,9 @@ fn explorer_cancels_stalled_downloads_and_reports_cut_off_bodies() -> TestResult
         browser.set_read_timeout(Some(Duration::from_secs(5)))?;
         write!(
             browser,
-            "GET /ui/api/explore/azcipher/slow HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+            "GET /ui/api/explore/azcipher/slow HTTP/1.1\r\nHost: {authority}\r\n{}: {}\r\nConnection: close\r\n\r\n",
+            common::BEARER.0,
+            common::BEARER.1
         )?;
         let (mut service, _) = listener.accept()?;
         service.set_read_timeout(Some(Duration::from_secs(5)))?;
@@ -399,7 +402,10 @@ fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> T
         &host.admin,
         "GET",
         "/ui/api/explore/azcipher/secrets/db-pass?__endpoint=vault&api-version=7.4",
-        &[("authorization", "Bearer SHOULD-NEVER-LOG")],
+        &[(
+            "x-azuniverse-upstream-authorization",
+            "Bearer SHOULD-NEVER-LOG",
+        )],
         &[],
     )?;
     assert_eq!(status, 200);
@@ -435,6 +441,7 @@ fn explore_proxy_enforces_security_boundaries_and_serves_fleet_and_traces() -> T
     let req_text = String::from_utf8_lossy(&req_body);
     assert!(!req_text.contains("SUPER-SECRET-SHOULD-NOT-LOG"));
     assert!(!req_text.contains("SHOULD-NEVER-LOG"));
+    assert!(!req_text.contains(common::TOKEN));
 
     // 10. /ui/api/fleet returns live health for azcipher and the family catalog.
     let (status, _, fleet_body) = send_raw(&host.admin, "GET", "/ui/api/fleet", &[], &[])?;

@@ -304,6 +304,17 @@ fn credential_text(value: &str) -> bool {
 }
 
 fn credential_text_layer(raw: &str, lower: &str) -> bool {
+    if lower
+        .match_indices(azuniverse_runtime::ADMIN_TOKEN_PREFIX)
+        .any(|(start, prefix)| {
+            lower
+                .as_bytes()
+                .get(start + prefix.len()..start + prefix.len() + 64)
+                .is_some_and(|value| value.iter().all(u8::is_ascii_hexdigit))
+        })
+    {
+        return true;
+    }
     if let Some((_, authority)) = lower.split_once("://")
         && authority
             .split(['/', '?', '#'])

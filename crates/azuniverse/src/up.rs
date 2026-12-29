@@ -242,6 +242,16 @@ async fn launch(
     }
     command.args(flags);
     command.env(ADMIN_URL_ENV, &running.admin_url);
+    command.env_remove("AZUNIVERSE_ADMIN_TOKEN");
+    command.env_remove("AZUNIVERSE_ADMIN_TOKEN_FILE");
+    if let Some(path) = running.admin_auth.file() {
+        command.env("AZUNIVERSE_ADMIN_TOKEN_FILE", path);
+    } else {
+        command.env(
+            "AZUNIVERSE_ADMIN_TOKEN",
+            running.admin_auth.token().expose(),
+        );
+    }
     if let Some(identity) = &running.identity_url {
         command.env(IDENTITY_URL_ENV, identity);
     }

@@ -117,8 +117,8 @@ pub struct EnvArgs {
     #[arg(long, value_enum)]
     pub shell: ShellArg,
     /// Admin URL of the running host.
-    #[arg(long, default_value = "http://127.0.0.1:10010")]
-    pub admin_url: String,
+    #[arg(long)]
+    pub admin_url: Option<String>,
 }
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
