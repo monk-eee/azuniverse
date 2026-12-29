@@ -1,6 +1,6 @@
 # ADR-0027: Share one directory through Microsoft Graph
 
-- **Status:** Accepted
+- **Status:** Proposed
 
 ## Context
 
@@ -98,6 +98,12 @@ platform then, following [ADR-0002](0002-extract-service-independent-platform.md
   an unknown caller, unknown tenant, missing `tid` and unreachable directory each
   deny with `403 ForbiddenByRbac` and the named `DecisionReason`.
 - With the setting off, Azcipher's existing RBAC tests pass unchanged.
+
+Evidence so far: the Azguard criterion is met by
+[monk-eee/azguard#44](https://github.com/monk-eee/azguard/pull/44), whose
+`graph_directory` tests also show the calls aren't served without
+`--graph-shim`. The Azcipher and two-binary criteria wait for Azcipher's change
+to merge, so this record stays Proposed until then.
 
 ## Rollout and rollback
 
