@@ -47,3 +47,4 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0026: Select local leaves by server name](0026-select-local-leaves-by-server-name.md) | Accepted |
 | [ADR-0027: Share one directory through Microsoft Graph](0027-share-one-directory-through-graph.md) | Proposed |
 | [ADR-0028: Replay documented commands against the workspace build](0028-replay-documented-commands.md) | Proposed |
+| [ADR-0029: Report every change when a seed is imported from outside the machine](0029-import-report-and-id-map.md) | Accepted |

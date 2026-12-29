@@ -59,7 +59,7 @@ Azuifer (Storage) already contains roughly a platform's worth of non-storage cod
 | `azuniverse-runtime` | CLI skeleton (`serve`, `status`, `doctor`, `reset`, `conformance export`), admin HTTP server (`/healthz`, `/readyz`, `/status`, `/metrics`), graceful shutdown, structured logging | Extract from Azuifer |
 | `azuniverse-trace` | `x-ms-request-id`, `x-ms-client-request-id`, `traceparent` handling, credential redaction, bounded in-memory request log that feeds the UI | Extract from Azuifer, extend |
 | `azuniverse-faults` | Fault injection rules: status codes (`429`, `500`, `503`), `Retry-After`, latency, connection reset; per-route, per-percentage, seeded for determinism | Extract from Azuifer |
-| `azuniverse-seed` | Generic TOML seed loader (product supplies the schema), idempotent apply, `--seed` flag wiring | Extract from Azuifer |
+| `azuniverse-seed` | Generic TOML seed loader (product supplies the schema), idempotent apply, `--seed` flag wiring, and a reported import of data from outside the machine (see §6) | Extract from Azuifer, extend |
 | `azuniverse-tls` | Local CA (persisted under the data dir), leaf issuance with SANs, trust-store export (`PEM`, `PFX`), `--tls-generate`, `--tls-cert/--tls-key`, `--tls-pfx` | New (needed by Azcipher) |
 | `azuniverse-identity` | Bearer challenge middleware, token validation modes (`off`, `basic`, `jwks`), local token issuer, JWKS document, managed-identity endpoint (see §5) | New (needed by Azcipher) |
 | `azuniverse-events` | Event envelope types (Event Grid schema + CloudEvents 1.0), outbound publisher trait, retry/backoff, dead-letter to disk | New (needed by Event Grid product) |
@@ -183,6 +183,41 @@ To adopt it, a product:
    generated ledger. Scoped `exact`/`compatible` conformance stays in the
    existing conformance manifests: a `covered` row means a marked test exists,
    not that the behaviour matches Azure.
+
+### Seed import (`azuniverse-seed`)
+
+Data exported from Azure carries real tenant IDs, public-cloud URLs and
+sometimes secrets. [ADR-0029](../adr.d/0029-import-report-and-id-map.md)
+decides how a product imports it:
+
+- The product declares, by field path, which fields it models, which hold
+  secrets and which hold foreign GUIDs. The platform knows paths, not meanings.
+- Undeclared fields are dropped, secret values refused, and public-cloud URLs
+  rewritten to loopback origins the product maps from the one
+  `PUBLIC_CLOUD_HOSTS` table in `azuniverse-discovery`, which the test kit's
+  sanitizer also reads. The table covers the public cloud, Azure Government,
+  Azure operated by 21Vianet and Azure Germany. A URL with no mapping is
+  refused, and so is a string that names a cloud host outside an `http` or
+  `https` URL, such as an `sb://` endpoint or an `EndpointSuffix`, including
+  percent-encoded host names.
+- A string with a credential parameter, such as `sig`, `code`,
+  `access_token` or `AccountKey`, or one the product declares, in a URL query
+  or fragment or a connection string, is refused, even percent-encoded. The
+  names come from `CREDENTIAL_NAMES` in `azuniverse-discovery`, the list the
+  test kit's sanitizer also redacts.
+- Each foreign GUID maps to the same local GUID on every import, through a
+  bounded ID map saved privately to the user, also where the GUID sits inside
+  a longer string such as a resource ID or an authority URL. Local GUIDs
+  cannot alias another declared source GUID. A GUID inside a
+  string that no declared field makes known is reported or refused, as the
+  product declares.
+- `azuniverse id-map list|purge <source>|purge --all` and the admin routes
+  `GET`/`DELETE /id-map` and `DELETE /id-map/{source}` list and purge
+  the map, with text or JSON output. Every change holds a file lock beside the
+  map, so the CLI, the host and a product never lose each other's changes.
+- An import report, returned with the seed, lists every dropped, rewritten,
+  refused and unmapped field without secret values, parameter values or
+  source GUIDs.
 
 ---
 

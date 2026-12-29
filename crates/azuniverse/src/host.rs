@@ -61,6 +61,8 @@ pub struct HostState {
     pub checkpoint_capacity: usize,
     pub identity_env: Option<IdentityEnvironment>,
     pub ca_bundle: String,
+    /// The data directory whose ID map the admin API lists and purges.
+    pub id_map_location: std::path::PathBuf,
     pub storage_key: AccountKey,
 }
 
@@ -241,6 +243,7 @@ pub async fn start(
         checkpoint_capacity: args.checkpoint_capacity,
         identity_env,
         ca_bundle: ca_bundle.display().to_string(),
+        id_map_location: data.path.clone(),
         storage_key: account_key,
     });
 

@@ -10,6 +10,7 @@ mod cli;
 mod client;
 mod explore;
 mod host;
+mod id_map;
 mod observe;
 mod storage_auth;
 mod up;
@@ -24,7 +25,7 @@ use azuniverse_ui::MUTATION_HEADER;
 use clap::Parser as _;
 use ohno::{AppError, IntoAppError as _};
 
-use cli::{CaCommand, Cli, Command, EnvArgs, HostArgs};
+use cli::{CaCommand, Cli, Command, EnvArgs, HostArgs, IdMapCommand};
 use storage_auth::{ACCOUNT_KEY_ENV, AccountKey};
 
 azuniverse_runtime::rallocator::rallocator!(backend = dynamic, default = system);
@@ -70,6 +71,13 @@ fn run(cli: Cli, account_key: AccountKey) -> Result<(), AppError> {
                 ohno::app_err!("ca export reads --location; --in-memory has no CA")
             })?;
             ca::export(&location, format, output.as_deref(), &password)
+        }
+        Command::IdMap { command } => {
+            let config = cli.runtime.resolve(&defaults)?;
+            let location = config.location.ok_or_else(|| {
+                ohno::app_err!("id-map reads --location; --in-memory keeps no ID map")
+            })?;
+            id_map_command(&location, &command)
         }
         Command::Serve(args) => {
             let config = cli.runtime.resolve(&defaults)?;
@@ -124,6 +132,31 @@ fn announce(running: &host::Running) {
     }
     let _ = writeln!(out, "ready");
     let _ = out.flush();
+}
+
+fn id_map_command(location: &std::path::Path, command: &IdMapCommand) -> Result<(), AppError> {
+    let (value, json, text) = match command {
+        IdMapCommand::List { json } => {
+            let listing = id_map::list(location).into_app_err("could not read the ID map")?;
+            let text = id_map::list_text(&listing);
+            (listing, *json, text)
+        }
+        IdMapCommand::Purge { source, all, json } => {
+            let what = match (source, all) {
+                (Some(source), false) => id_map::Purge::One(source),
+                _ => id_map::Purge::All,
+            };
+            let outcome =
+                id_map::purge(location, what).into_app_err("could not purge the ID map")?;
+            let text = id_map::purge_text(&outcome);
+            (outcome, *json, text)
+        }
+    };
+    let output = if json { format!("{value}\n") } else { text };
+    std::io::stdout()
+        .lock()
+        .write_all(output.as_bytes())
+        .into_app_err("could not write the ID map")
 }
 
 fn print_env(args: &EnvArgs) -> Result<(), AppError> {

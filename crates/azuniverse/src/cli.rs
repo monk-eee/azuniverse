@@ -34,6 +34,33 @@ pub enum Command {
         #[command(subcommand)]
         command: CaCommand,
     },
+    /// List or purge the foreign-GUID map that seed imports keep in `--location`.
+    IdMap {
+        #[command(subcommand)]
+        command: IdMapCommand,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum IdMapCommand {
+    /// List every source GUID and the local GUID it maps to.
+    List {
+        /// Print JSON instead of one `source -> local` line per mapping.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove one mapping, or all; the next import generates new local GUIDs.
+    Purge {
+        /// The source GUID whose mapping to remove.
+        #[arg(required_unless_present = "all", conflicts_with = "all")]
+        source: Option<String>,
+        /// Remove every mapping.
+        #[arg(long)]
+        all: bool,
+        /// Print JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug, Clone)]
@@ -179,5 +206,16 @@ mod tests {
         assert_eq!(cli.runtime.in_memory, Some(true));
         assert_eq!(up.host.identity_port, IDENTITY_PORT);
         Ok(())
+    }
+
+    #[test]
+    fn id_map_purge_takes_a_source_or_all_but_not_both() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(["azuniverse", "id-map", "purge"].iter().chain(args)).is_ok()
+        };
+        assert!(parse(&["11111111-2222-4333-8444-555555555555"]));
+        assert!(parse(&["--all", "--json"]));
+        assert!(!parse(&[]));
+        assert!(!parse(&["11111111-2222-4333-8444-555555555555", "--all"]));
     }
 }
