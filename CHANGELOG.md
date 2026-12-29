@@ -70,6 +70,11 @@ changes until a product adopts them.
   and changes nothing. `Store::versions` lists every entry's version
   ([ADR-0025](docs/adr.d/0025-store-entry-versions-and-conditional-writes.md)).
 
+**On Windows, a relative `--location` gives an absolute certificate path.** `azuniverse env`
+printed `SSL_CERT_FILE` and `/status` showed the CA as a path relative to the folder the host
+started in, so a client started from another folder couldn't find it. Now both show the full
+path, as on Linux and macOS.
+
 ## [0.3.9] - 2026-12-24
 
 **Upgrading from 0.3.8:** Stop the host, replace the `azuniverse` binary and

@@ -534,6 +534,49 @@ fn env_prints_each_shell_and_needs_a_running_host() -> TestResult {
 }
 
 #[test]
+fn a_relative_location_is_reported_as_an_absolute_certificate_path() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let host = Host::start_in(
+        Some(dir.path()),
+        &[
+            "serve",
+            "--location",
+            "state",
+            "--admin-port",
+            "0",
+            "--identity-port",
+            "0",
+            "--shutdown-on-stdin-eof",
+        ],
+        &[],
+    )?;
+    let status = get(&host.admin, "/status")?.json()?;
+    let reported = status["ca_certificate"]
+        .as_str()
+        .ok_or("no ca_certificate")?;
+    let output = run(&["env", "--shell", "dotenv", "--admin-url", &host.admin])?;
+    assert!(host.stop()?.success());
+
+    let path = std::path::Path::new(reported);
+    assert!(path.is_absolute(), "{reported}");
+    assert_eq!(
+        fs::read_to_string(path)?,
+        fs::read_to_string(dir.path().join("state").join("ca-cert.pem"))?
+    );
+    let env = String::from_utf8(output.stdout)?;
+    let line = env
+        .lines()
+        .find(|line| line.starts_with("SSL_CERT_FILE="))
+        .ok_or("no SSL_CERT_FILE")?;
+    let exported = line.trim_start_matches("SSL_CERT_FILE=").trim_matches('"');
+    assert!(
+        std::path::Path::new(&exported.replace("\\\\", "\\")).is_absolute(),
+        "{line}"
+    );
+    Ok(())
+}
+
+#[test]
 fn ca_export_reads_the_persisted_public_certificate() -> TestResult {
     let data = tempfile::tempdir()?;
     let location = data.path().join("state");
