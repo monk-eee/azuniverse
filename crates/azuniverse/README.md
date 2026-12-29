@@ -59,11 +59,12 @@ Local host for the az* emulator family: identity, CA, discovery, clock, UI
 Usage: azuniverse [OPTIONS] <COMMAND>
 
 Commands:
-  serve  Run the shared services: admin API and UI, token issuer, local CA and discovery
-  up     Run the shared services and launch products from PATH under one clock and identity
-  env    Print SDK environment variables from a running host
-  ca     Manage the local certificate authority
-  help   Print this message or the help of the given subcommand(s)
+  serve   Run the shared services: admin API and UI, token issuer, local CA and discovery
+  up      Run the shared services and launch products from PATH under one clock and identity
+  env     Print SDK environment variables from a running host
+  ca      Manage the local certificate authority
+  id-map  List or purge the foreign-GUID map that seed imports keep in `--location`
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
 ...
