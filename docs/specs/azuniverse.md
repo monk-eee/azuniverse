@@ -75,7 +75,7 @@ the admin token.
 | `azuniverse-runtime` | CLI skeleton (`serve`, `status`, `doctor`, `reset`, `conformance export`), admin HTTP server (`/healthz`, `/readyz`, `/status`, `/metrics`), graceful shutdown, structured logging | Extract from Azuifer |
 | `azuniverse-trace` | `x-ms-request-id`, `x-ms-client-request-id`, `traceparent` handling, credential redaction, bounded in-memory request log that feeds the UI | Extract from Azuifer, extend |
 | `azuniverse-faults` | Fault injection rules: status codes (`429`, `500`, `503`), `Retry-After`, latency, connection reset; per-route, per-percentage, seeded for determinism | Extract from Azuifer |
-| `azuniverse-seed` | Generic TOML seed loader (product supplies the schema), idempotent apply, `--seed` flag wiring | Extract from Azuifer |
+| `azuniverse-seed` | Generic TOML seed loader (product supplies the schema), idempotent apply, `--seed` flag wiring, and a reported import of data from outside the machine (see §6) | Extract from Azuifer, extend |
 | `azuniverse-tls` | Local CA (persisted under the data dir), leaf issuance with SANs, trust-store export (`PEM`, `PFX`), `--tls-generate`, `--tls-cert/--tls-key`, `--tls-pfx` | New (needed by Azcipher) |
 | `azuniverse-identity` | Bearer challenge middleware, token validation modes (`off`, `basic`, `jwks`), local token issuer, JWKS document, managed-identity endpoint (see §5) | New (needed by Azcipher) |
 | `azuniverse-events` | Event envelope types (Event Grid schema + CloudEvents 1.0), outbound publisher trait, retry/backoff, dead-letter to disk | New (needed by Event Grid product) |
@@ -98,6 +98,7 @@ Azuifer currently serialises every request through a single `Mutex<Connection>`.
 - **N reader connections** (default `num_cpus`, min 2) in WAL mode serve read-only operations concurrently.
 - **Read-your-writes:** a write returns only after commit, so a subsequent read on any reader sees it.
 - **`:memory:` mode** uses a shared-cache named in-memory database (`file:azuniverse-<uuid>?mode=memory&cache=shared`) so readers and the writer see the same data.
+- **Versioned entries:** products that opt in get a store-wide, never-reused version per entry (an ETag) and If-Match/If-None-Match writes that change nothing when they fail, checked in the same write transaction ([ADR-0025](../adr.d/0025-store-entry-versions-and-conditional-writes.md)).
 - **Long operations** (DFS recursive rename/delete) are chunked by the product where Azure semantics allow; where Azure requires atomicity they stay a single write transaction and are documented as `O(subtree)`.
 
 ### Adoption rule
@@ -162,6 +163,77 @@ A minimal role model products may opt into: role names mapped to allowed operati
 - **Sanitisers run before anything is written to disk:** secret values, tokens, account keys, SAS signatures, certificate private keys.
 - **Structural matchers** for fields that legitimately differ run-to-run: request IDs, ETags, timestamps, RSA-PSS/ECDSA signatures (verified by length and by verifying with the key, not byte equality).
 - `conformance export` builds the per-product conformance table from cassette results.
+
+### Operation IDs and coverage ledgers
+
+[ADR-0024](../adr.d/0024-name-operations-and-generate-coverage-ledgers.md)
+replaces hand-written "N of M operations" figures with ledgers built from code
+and tests. The platform only names operations and guarantees the refusal
+status; each product keeps its own error body, operation list and claims.
+
+To adopt it, a product:
+
+1. Declares one `azuniverse_runtime::OperationId` per operation its routes
+   answer, using the REST specification's `operationId`, and calls
+   `check_operation_ids` on that table from a test.
+2. Refuses a recognized but unimplemented operation with
+   `Unsupported::operation(id).respond(&envelope)`, where `envelope` renders
+   the product's Azure error body. With `axum`, it calls
+   `UnmatchedFallback::new(service, envelope).apply(router)` after adding its
+   last route; other servers call `UnmatchedFallback::answer`. The default
+   status is 501; `with_status` picks another 4xx or 5xx code.
+3. Pins each service's operations in a JSON file (`service`, optional `spec`
+   with `source`, `revision` and `api_version`, and `operations` with `id` and
+   optional `method` and `path`).
+4. Writes `// covers: <service> <operation>` directly above the attributes of
+   each HTTP test that sends the operation. The marked test must not be
+   skipped by `#[ignore]` or `#[cfg_attr(…, ignore)]`.
+5. Adds one test that builds the ledger with
+   `azuniverse_testkit::Ledger::build`, passing the pinned list, its
+   `OperationId` table as `(id.service(), id.operation())` pairs and
+   `scan_marker_dir("tests")`, then calls `Ledger::sync` with
+   `LedgerSync::Update` and asserts that no file was stale. A change that
+   leaves the ledger behind fails that test once, in CI and locally, and the
+   rewritten ledger goes into the same pull request.
+6. Replaces hand-written totals in its compatibility pages with a link to the
+   generated ledger. Scoped `exact`/`compatible` conformance stays in the
+   existing conformance manifests: a `covered` row means a marked test exists,
+   not that the behaviour matches Azure.
+
+### Seed import (`azuniverse-seed`)
+
+Data exported from Azure carries real tenant IDs, public-cloud URLs and
+sometimes secrets. [ADR-0029](../adr.d/0029-import-report-and-id-map.md)
+decides how a product imports it:
+
+- The product declares, by field path, which fields it models, which hold
+  secrets and which hold foreign GUIDs. The platform knows paths, not meanings.
+- Undeclared fields are dropped, secret values refused, and public-cloud URLs
+  rewritten to loopback origins the product maps from the one
+  `PUBLIC_CLOUD_HOSTS` table in `azuniverse-discovery`, which the test kit's
+  sanitizer also reads. The table covers the public cloud, Azure Government,
+  Azure operated by 21Vianet and Azure Germany. A URL with no mapping is
+  refused, and so is a string that names a cloud host outside an `http` or
+  `https` URL, such as an `sb://` endpoint or an `EndpointSuffix`, including
+  percent-encoded host names.
+- A string with a credential parameter, such as `sig`, `code`,
+  `access_token` or `AccountKey`, or one the product declares, in a URL query
+  or fragment or a connection string, is refused, even percent-encoded. The
+  names come from `CREDENTIAL_NAMES` in `azuniverse-discovery`, the list the
+  test kit's sanitizer also redacts.
+- Each foreign GUID maps to the same local GUID on every import, through a
+  bounded ID map saved privately to the user, also where the GUID sits inside
+  a longer string such as a resource ID or an authority URL. Local GUIDs
+  cannot alias another declared source GUID. A GUID inside a
+  string that no declared field makes known is reported or refused, as the
+  product declares.
+- `azuniverse id-map list|purge <source>|purge --all` and the admin routes
+  `GET`/`DELETE /id-map` and `DELETE /id-map/{source}` list and purge
+  the map, with text or JSON output. Every change holds a file lock beside the
+  map, so the CLI, the host and a product never lose each other's changes.
+- An import report, returned with the seed, lists every dropped, rewritten,
+  refused and unmapped field without secret values, parameter values or
+  source GUIDs.
 
 ---
 

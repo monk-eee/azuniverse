@@ -41,6 +41,15 @@ async fn server(responses: &[&'static str]) -> (SocketAddr, JoinHandle<Vec<Strin
     (addr, task)
 }
 
+/// Timers for retries against a real loopback socket, which answers in host time.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "loopback tests drive real sockets, so retry timers run on host time"
+)]
+fn host_timers() -> Clock {
+    Clock::new_tokio()
+}
+
 fn policy() -> GetPolicy {
     GetPolicy::new(8, CONNECT, BUDGET)
         .unwrap()
@@ -56,7 +65,7 @@ const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\
 
 #[tokio::test]
 async fn transient_503_retries_but_permanent_404_and_redirect_do_not() {
-    let clock = Clock::new_tokio();
+    let clock = host_timers();
     let client = client(&clock, CONNECT).unwrap();
     let (addr, received) = server(&[
         "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -92,7 +101,7 @@ async fn transient_503_retries_but_permanent_404_and_redirect_do_not() {
 
 #[tokio::test]
 async fn pinned_dial_preserves_authority_and_streaming_read_enforces_the_cap() {
-    let clock = Clock::new_tokio();
+    let clock = host_timers();
     let (addr, received) = server(&[OK]).await;
     let client = pinned_client(&clock, addr, CONNECT).unwrap();
     let uri = Uri::try_from("http://unresolvable.invalid:8443/probe").unwrap();
@@ -116,7 +125,7 @@ async fn pinned_dial_preserves_authority_and_streaming_read_enforces_the_cap() {
 
 #[tokio::test]
 async fn sixteen_concurrent_refreshes_share_one_loopback_request_without_caching() {
-    let clock = Clock::new_tokio();
+    let clock = host_timers();
     let client = client(&clock, CONNECT).unwrap();
     let (addr, received) = server(&[OK, OK]).await;
     let refresh = Refresh::<(), Result<Vec<u8>, Arc<GetError>>>::new();
@@ -177,7 +186,7 @@ fn exponential_backoff_validates_bounds_and_records_cap() {
 
 #[tokio::test]
 async fn exponential_backoff_retries_transient_failures_within_budget() {
-    let clock = Clock::new_tokio();
+    let clock = host_timers();
     let client = client(&clock, CONNECT).unwrap();
     let (addr, received) = server(&[
         "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",

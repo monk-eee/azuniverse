@@ -33,6 +33,11 @@ pub fn parse_seed_str<T: DeserializeOwned>(text: &str) -> Result<T, SeedError> {
 /// Returns [`SeedError`] if the file cannot be read, is not a regular file,
 /// exceeds `max_bytes`, is not UTF-8, or does not parse as `T`.
 pub fn load_seed_file<T: DeserializeOwned>(path: &Path, max_bytes: u64) -> Result<T, SeedError> {
+    parse_seed_str(&read_bounded_text(path, max_bytes)?)
+}
+
+/// Reads a UTF-8 file of at most `max_bytes`, refusing growth while reading.
+pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, SeedError> {
     let file = File::open(path).map_err(SeedError::Io)?;
     let metadata = file.metadata().map_err(SeedError::Io)?;
     if !metadata.is_file() {
@@ -48,8 +53,7 @@ pub fn load_seed_file<T: DeserializeOwned>(path: &Path, max_bytes: u64) -> Resul
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max_bytes {
         return Err(SeedError::TooLarge { limit: max_bytes });
     }
-    let text = String::from_utf8(bytes).map_err(|_| SeedError::NotUtf8)?;
-    parse_seed_str(&text)
+    String::from_utf8(bytes).map_err(|_| SeedError::NotUtf8)
 }
 
 /// A seed document could not be loaded.
@@ -72,6 +76,10 @@ pub enum SeedError {
         /// Byte offset of the problem.
         offset: usize,
     },
+    /// An imported document, after its unmodelled fields were dropped, does
+    /// not match the product schema. No offset exists for the cleaned
+    /// document, and the parser's message may quote values, so none is kept.
+    Schema,
 }
 
 impl fmt::Display for SeedError {
@@ -82,6 +90,7 @@ impl fmt::Display for SeedError {
             Self::TooLarge { limit } => write!(f, "the seed file exceeds {limit} bytes"),
             Self::NotUtf8 => f.write_str("the seed file is not UTF-8"),
             Self::Toml { offset } => write!(f, "invalid seed TOML at byte {offset}"),
+            Self::Schema => f.write_str("the imported seed does not match the product schema"),
         }
     }
 }

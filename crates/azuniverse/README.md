@@ -19,6 +19,56 @@ azuniverse env --shell bash
 
 # Export the local CA's public certificate for trust stores
 azuniverse ca export --format pem > azuniverse-ca.pem
+
+# List or purge the source-to-local GUID map that seed imports keep
+azuniverse --location azuniverse-data id-map list --json
+azuniverse --location azuniverse-data id-map purge 0b6f3f9e-8d0c-4b51-9f7e-2c1d4a5b6c7d
+azuniverse --location azuniverse-data id-map purge --all
+```
+
+With the default `--location`, the host keeps its CA in `azuniverse-data`
+under the directory you start it from, shown here as `<run>`. `env` prints
+the absolute path, and `ca export` prints the certificate:
+
+<!-- replay -->
+```console
+$ azuniverse serve &
+admin: http://127.0.0.1:10010
+admin token file: <run>/azuniverse-data/admin-token
+identity: http://127.0.0.1:10011
+ready
+$ azuniverse env --shell bash
+export SSL_CERT_FILE='<run>/azuniverse-data/ca-cert.pem'
+$ azuniverse env --shell dotenv
+SSL_CERT_FILE="<run>/azuniverse-data/ca-cert.pem"
+$ azuniverse ca export --format pem
+-----BEGIN CERTIFICATE-----
+...
+-----END CERTIFICATE-----
+```
+
+`env` also prints variables for registered products and enabled host
+features. Here there are none, so it prints only the CA path.
+
+Each command has its own `--help`:
+
+<!-- replay -->
+```console
+$ azuniverse -h
+Local host for the az* emulator family: identity, CA, discovery, clock, UI
+
+Usage: azuniverse [OPTIONS] <COMMAND>
+
+Commands:
+  serve   Run the shared services: admin API and UI, token issuer, local CA and discovery
+  up      Run the shared services and launch products from PATH under one clock and identity
+  env     Print SDK environment variables from a running host
+  ca      Manage the local certificate authority
+  id-map  List or purge the foreign-GUID map that seed imports keep in `--location`
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+...
 ```
 
 ## Ports and defaults
@@ -65,6 +115,7 @@ requests can change which records appear on a page.
 | `GET`/`POST /checkpoints`, `POST /checkpoints/{name}/restore` | Host clock and fault rules only |
 | `GET /discovery/services`, `POST /discovery/register`, `DELETE /discovery/register/{name}` | Products announce loopback admin URLs |
 | `POST /env` | Environment export for `azuniverse env`, loopback only |
+| `GET /id-map`, `DELETE /id-map`, `DELETE /id-map/{source}` | Lists or purges the seed-import ID map in `--location`; loopback only ([ADR-0029](../../docs/adr.d/0029-import-report-and-id-map.md)) |
 
 Every `POST` and `DELETE` needs the `x-azuniverse-ui` header. A cross-site
 browser page can't send that header without a CORS preflight.

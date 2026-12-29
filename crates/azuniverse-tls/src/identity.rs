@@ -291,6 +291,17 @@ impl Identity {
             .map_err(|_| TlsError::UnusableIdentity)
     }
 
+    pub(crate) fn certified_key(&self) -> Result<rustls::sign::CertifiedKey, TlsError> {
+        let signing_key = provider()
+            .key_provider
+            .load_private_key(self.key.clone_key())
+            .map_err(|_| TlsError::InvalidPrivateKey)?;
+        Ok(rustls::sign::CertifiedKey::new(
+            self.chain.clone(),
+            signing_key,
+        ))
+    }
+
     pub(crate) fn validate(&self) -> Result<(), TlsError> {
         let cert = self.chain.first().ok_or(TlsError::InvalidCertificate)?;
         validate_key_pair(cert, &self.key)
@@ -322,7 +333,7 @@ fn validate_key_pair(
 }
 
 #[allow(deprecated)] // Azuniverse uses a ring-only TLS policy without aws-lc-rs.
-fn provider() -> CryptoProvider {
+pub(crate) fn provider() -> CryptoProvider {
     ring::default_provider()
 }
 

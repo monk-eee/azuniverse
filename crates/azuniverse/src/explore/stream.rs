@@ -173,7 +173,12 @@ impl<T> IdleIo<T> {
         result: Poll<io::Result<R>>,
     ) -> Poll<io::Result<R>> {
         if result.is_ready() {
-            self.timer.as_mut().reset(Instant::now() + IDLE);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the socket idle timeout runs on Tokio's timer clock, which tests pause"
+            )]
+            let deadline = Instant::now() + IDLE;
+            self.timer.as_mut().reset(deadline);
         } else if self.timer.as_mut().poll(cx).is_ready() {
             return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
         }
@@ -235,6 +240,10 @@ mod tests {
     use tokio::io::AsyncReadExt as _;
 
     #[tokio::test(start_paused = true)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "reads Tokio's paused clock, the one the idle timer runs on"
+    )]
     async fn stalled_transfer_expires_without_wall_clock_sleep() {
         let (socket, _peer) = tokio::io::duplex(8);
         let start = Instant::now();

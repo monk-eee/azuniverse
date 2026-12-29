@@ -43,6 +43,7 @@ azuniverse-discovery = { path = "../azuniverse-discovery", version = "=0.3.9" }
 azuniverse-faults = { path = "../azuniverse-faults", version = "=0.3.9" }
 azuniverse-identity = { path = "../azuniverse-identity", version = "=0.3.9" }
 azuniverse-runtime = { path = "../azuniverse-runtime", version = "=0.3.9" }
+azuniverse-seed = { path = "../azuniverse-seed", version = "=0.3.9" }
 azuniverse-tls = { path = "../azuniverse-tls", version = "=0.3.9" }
 azuniverse-trace = { path = "../azuniverse-trace", version = "=0.3.9" }
 azuniverse-ui = { path = "../azuniverse-ui", version = "=0.3.9", default-features = false }

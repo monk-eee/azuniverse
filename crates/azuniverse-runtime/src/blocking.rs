@@ -105,6 +105,10 @@ impl<J: Send + 'static> Pool<J> {
         }))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the pool schedules host threads by host monotonic time"
+    )]
     pub(crate) fn submit(&self, job: J) {
         let now = Instant::now();
         let mut state = self.0.state();
@@ -135,6 +139,10 @@ impl<J> State<J> {
 
 impl<J: Send + 'static> Shared<J> {
     /// Wakes idle threads, or starts new ones within the limit.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the pool schedules host threads by host monotonic time"
+    )]
     fn add_threads(self: &Arc<Self>, mut state: MutexGuard<'_, State<J>>, wanted: usize) {
         let now = Instant::now();
         let woken = wanted.min(state.idle.len());
@@ -177,6 +185,10 @@ impl<J: Send + 'static> Shared<J> {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the pool schedules host threads by host monotonic time"
+    )]
     fn work(self: Arc<Self>, id: usize) {
         (self.prepare)();
         let mut state = self.state();
@@ -237,6 +249,10 @@ impl<J: Send + 'static> Shared<J> {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the pool schedules host threads by host monotonic time"
+    )]
     fn keep_watch(self: Arc<Self>) {
         let mut last = Instant::now();
         loop {
@@ -360,6 +376,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "measures real host threads, so the deadline is host time"
+    )]
     fn many_slow_jobs_at_once_start_together() -> Result<(), Box<dyn std::error::Error>> {
         let pool = pool(512, KEEP);
         let everyone = Arc::new(std::sync::Barrier::new(500));
@@ -383,6 +403,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "measures real host threads, so the deadline is host time"
+    )]
     fn a_panic_leaves_the_thread_working_and_idle_ones_end()
     -> Result<(), Box<dyn std::error::Error>> {
         let pool = pool(1, Duration::from_millis(50));
@@ -400,6 +424,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "measures real host threads, so the deadline is host time"
+    )]
     fn dropping_the_pool_runs_what_waits_and_ends_every_thread() {
         let pool = pool(2, KEEP);
         let done = Arc::new(Mutex::new(0));
@@ -422,6 +450,10 @@ mod tests {
 
     /// Set `STRESS_SECONDS` for a long run.
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a stress run reads its length from STRESS_SECONDS and runs for real host time"
+    )]
     fn no_job_is_ever_left_behind() -> Result<(), Box<dyn std::error::Error>> {
         let seconds = std::env::var("STRESS_SECONDS")
             .ok()

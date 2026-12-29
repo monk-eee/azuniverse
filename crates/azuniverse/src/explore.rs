@@ -6,7 +6,7 @@ mod stream;
 use std::{
     path::PathBuf,
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -269,10 +269,7 @@ async fn forward_explore(
                 forward_headers.push(("x-ms-blob-content-type".into(), mime.into()));
             }
         }
-        let now = host
-            .clock
-            .as_ref()
-            .map_or_else(SystemTime::now, |clock| clock.now());
+        let now = host.now.now();
         storage_auth::maybe_sign_storage_request(
             endpoint_override.as_deref(),
             method.as_str(),
@@ -280,6 +277,7 @@ async fn forward_explore(
             &mut forward_headers,
             body.size_hint().exact().unwrap_or_default() as usize,
             now,
+            &host.storage_key,
         );
     }
     let mut builder = Request::builder()
@@ -807,6 +805,14 @@ fn service_bearer(host: &HostState, service: &ServiceSnapshot) -> Option<String>
         .and_then(|target| target.bearer())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "probe latency must use the same host monotonic clock as its start"
+)]
+fn probe_latency_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 fn probe_service(
     service: ServiceSnapshot,
     bearer: Option<&str>,
@@ -821,6 +827,10 @@ fn probe_service(
         && client::parse_base(&service.admin_url).is_some_and(|(_, auth)| is_loopback_host(auth))
     {
         let admin_url = &service.admin_url;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the probe measures real network latency, not elapsed service time"
+        )]
         let started = Instant::now();
         match client::send_loopback(
             admin_url,
@@ -834,11 +844,11 @@ fn probe_service(
             Ok(reply) if (200..300).contains(&reply.status) => {
                 state = "healthy";
                 ready = true;
-                latency_ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+                latency_ms = Some(probe_latency_ms(started));
             }
             Ok(reply) => {
                 state = "degraded";
-                latency_ms = Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+                latency_ms = Some(probe_latency_ms(started));
                 status_payload = Some(json!({ "readyz_status": reply.status }));
             }
             Err(_) => {
@@ -855,8 +865,7 @@ fn probe_service(
                     Ok(reply) if (200..300).contains(&reply.status) => {
                         state = "healthy";
                         ready = true;
-                        latency_ms =
-                            Some(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+                        latency_ms = Some(probe_latency_ms(started));
                     }
                     _ => {
                         state = "unreachable";

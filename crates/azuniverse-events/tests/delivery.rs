@@ -105,6 +105,15 @@ async fn receiver(statuses: &[u16]) -> (SocketAddr, JoinHandle<Vec<(String, Valu
     (address, task)
 }
 
+/// Timers for retries against a real loopback socket, which answers in host time.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "delivery tests drive real sockets, so retry timers run on host time"
+)]
+fn host_timers() -> tick::Clock {
+    tick::Clock::new_tokio()
+}
+
 fn publisher(
     address: SocketAddr,
     options: PublishOptions,
@@ -112,7 +121,7 @@ fn publisher(
 ) -> HttpPublisher {
     HttpPublisher::new(
         &format!("http://{address}/events"),
-        tick::Clock::new_tokio(),
+        host_timers(),
         Arc::new(TestClock::frozen(UNIX_EPOCH + Duration::from_millis(42))),
         options,
         store,

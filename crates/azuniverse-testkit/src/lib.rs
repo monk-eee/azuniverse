@@ -1,10 +1,12 @@
-//! Service-independent recording, replay comparison, and conformance reporting.
+//! Service-independent recording, replay comparison, conformance reporting,
+//! and operation coverage ledgers generated from code and tests.
 //!
 //! Based on the bounded fixture loading, structural projections, and scoped evidence
 //! in Azuifer's `tests/contracts` and `src/conformance.rs` at revision 1cfb1c0.
 
 mod cassette;
 mod conformance;
+mod ledger;
 mod matching;
 mod sanitize;
 
@@ -14,6 +16,11 @@ pub use cassette::{
     RecordingSource, Scope, Timing,
 };
 pub use conformance::{ConformanceError, ConformanceTable, OperationState, VerifiedLiveEvidence};
+pub use ledger::{
+    CoverMarker, CoverageState, Ledger, LedgerCounts, LedgerError, LedgerRow, LedgerSync,
+    MAX_LEDGER_INPUT_BYTES, PinnedOperation, PinnedOperations, PinnedSpec, scan_marker_dir,
+    scan_markers,
+};
 pub use matching::{
     Difference, DifferenceKind, FieldRule, MatchReport, Matcher, compare, compare_exchanges,
     compare_projected,

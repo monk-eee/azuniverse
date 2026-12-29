@@ -28,6 +28,10 @@ const PRODUCT: &str = "fake-product";
 
 type Case = (&'static str, fn() -> TestResult);
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test binary doubles as a fake product, selected by its environment at startup"
+)]
 fn main() -> ExitCode {
     if let Ok(log) = env::var("FAKE_PRODUCT_LOG") {
         return match product(&log) {
@@ -274,6 +278,10 @@ fn allowed_cpus() -> io::Result<String> {
         .ok_or_else(|| io::Error::other("missing CPU mask"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the fake product reads the arguments and environment `up` passes it, as a real product's startup does"
+)]
 fn product(log: &str) -> io::Result<ExitCode> {
     if env::args().any(|arg| arg == "--help") {
         let limited = env::current_exe()?

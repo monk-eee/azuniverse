@@ -4,9 +4,9 @@ use std::{
     fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
+use azuniverse_clock::{Clock as _, SystemClock};
 use azuniverse_runtime::{create_private_temp_dir, write_public_file};
 use azuniverse_tls::{CA_BUNDLE_NAME, LocalCa};
 use ohno::{AppError, IntoAppError as _};
@@ -58,7 +58,7 @@ impl DataDir {
 ///
 /// Fails when the CA cannot be loaded or created, or the certificate cannot be written.
 pub fn prepare(dir: &Path) -> Result<PathBuf, AppError> {
-    let ca = LocalCa::load_or_create(dir, SystemTime::now())
+    let ca = LocalCa::load_or_create(dir, SystemClock.now())
         .into_app_err_with(|| format!("could not load the local CA in {}", dir.display()))?;
     let public = dir.join(PUBLIC_CERT_NAME);
     refuse_existing_link(&public)?;
@@ -103,7 +103,7 @@ pub fn export(
             ));
         }
     }
-    let ca = LocalCa::load_or_create(dir, SystemTime::now())
+    let ca = LocalCa::load_or_create(dir, SystemClock.now())
         .into_app_err_with(|| format!("could not load the local CA in {}", dir.display()))?;
     let bytes = match format {
         CaFormat::Pem => ca.certificate_pem().as_bytes().to_vec(),
@@ -140,8 +140,9 @@ fn create_private_dir(path: &Path) -> Result<(), AppError> {
 
 /// Resolves ancestor links, such as macOS's /var -> /private/var, after the
 /// caller refused a linked final component; the CA refuses any linked component.
-/// Windows keeps the path as given, because its canonical form is a verbatim
-/// \\?\ device path.
+/// Windows only makes the path absolute, because its canonical form is a verbatim
+/// \\?\ device path; a relative path would otherwise reach SSL_CERT_FILE and
+/// /status, and mean a different file once a client runs from another directory.
 fn resolve(path: &Path) -> Result<PathBuf, AppError> {
     #[cfg(unix)]
     {
@@ -149,7 +150,8 @@ fn resolve(path: &Path) -> Result<PathBuf, AppError> {
     }
     #[cfg(not(unix))]
     {
-        Ok(path.to_path_buf())
+        std::path::absolute(path)
+            .into_app_err_with(|| format!("could not resolve {}", path.display()))
     }
 }
 

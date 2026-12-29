@@ -9,7 +9,7 @@ use crate::{
 
 /// The operating-system time source every public constructor runs on.
 fn system_source() -> Arc<dyn Clock> {
-    Arc::new(tick::SimpleClock::new_system())
+    Arc::new(crate::SystemClock)
 }
 
 /// A controllable clock for tests and `--test-clock` mode.

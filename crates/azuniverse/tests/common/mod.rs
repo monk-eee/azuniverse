@@ -34,21 +34,45 @@ pub struct Host {
 
 impl Host {
     pub fn start(args: &[&str], envs: &[(&str, &str)]) -> TestResult<Self> {
-        Self::start_with_token(args, envs, Some(TOKEN))
+        Self::start_in(None, args, envs)
     }
 
+    /// Starts the host with `cwd` as its working directory, or the test's own without one.
+    pub fn start_in(
+        cwd: Option<&std::path::Path>,
+        args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> TestResult<Self> {
+        Self::launch(cwd, args, envs, Some(TOKEN))
+    }
+
+    /// Starts the host with `token` in `AZUNIVERSE_ADMIN_TOKEN`, or without
+    /// one so that it generates its own.
     pub fn start_with_token(
         args: &[&str],
         envs: &[(&str, &str)],
         token: Option<&str>,
     ) -> TestResult<Self> {
+        Self::launch(None, args, envs, token)
+    }
+
+    fn launch(
+        cwd: Option<&std::path::Path>,
+        args: &[&str],
+        envs: &[(&str, &str)],
+        token: Option<&str>,
+    ) -> TestResult<Self> {
         let mut command = Command::new(BIN);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
         command.env_remove("AZUNIVERSE_ADMIN_TOKEN");
         if let Some(token) = token {
             command.env("AZUNIVERSE_ADMIN_TOKEN", token);
         }
         let mut child = command
             .args(args)
+            .env_remove("AZUIFER_ACCOUNT_KEY")
             .env_remove("AZUNIVERSE_ADMIN_BIND")
             .env_remove("AZUNIVERSE_ADMIN_TOKEN_FILE")
             .envs(envs.iter().copied())
@@ -92,6 +116,10 @@ impl Host {
     }
 
     /// Closes standard input and waits for the process to exit on its own.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "waits for a real child process, so the deadline is host time"
+    )]
     pub fn stop(mut self) -> TestResult<ExitStatus> {
         self.stdin = None;
         let deadline = Instant::now() + WAIT;
@@ -201,6 +229,10 @@ pub fn run(args: &[&str]) -> TestResult<Output> {
         .output()?)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "polls a real child process, so the deadline is host time"
+)]
 pub fn eventually(mut check: impl FnMut() -> TestResult<bool>) -> TestResult {
     let deadline = Instant::now() + WAIT;
     while !check()? {
