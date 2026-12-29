@@ -46,6 +46,16 @@ like everything else the host serves. `azuniverse serve` and `azuniverse up` rea
 the computer's clock, randomness or environment where it should take them from the caller
 ([ADR-0023](docs/adr.d/0023-enforce-injected-time-randomness-and-configuration.md)).
 
+**For product authors: name operations and generate coverage ledgers**
+([ADR-0024](docs/adr.d/0024-name-operations-and-generate-coverage-ledgers.md)).
+`azuniverse-runtime` adds `OperationId` and `Unsupported`, and
+`UnmatchedFallback` answers a request no route matches with 501, or another
+4xx or 5xx status, and a body in the product's own error format that names the
+operation. It never answers 2xx. `azuniverse-testkit` adds `Ledger`, which
+builds an operation ledger from a pinned list, the product's operation table and
+`// covers:` markers on tests, and finds a stale checked-in ledger. Nothing
+changes until a product adopts them.
+
 ## [0.3.9] - 2026-12-24
 
 **Upgrading from 0.3.8:** Stop the host, replace the `azuniverse` binary and
