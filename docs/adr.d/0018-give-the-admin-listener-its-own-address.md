@@ -1,6 +1,7 @@
 # ADR-0018: Give the admin listener its own address
 
-- **Status:** Proposed
+- **Status:** Accepted
+- **Decider:** Maintainer
 
 ## Context
 

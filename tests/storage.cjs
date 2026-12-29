@@ -1,15 +1,21 @@
 // Opt-in Chromium proof with the real loopback host and Azuifer.
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
+const { randomBytes } = require("node:crypto");
 const { once } = require("node:events");
 const fs = require("node:fs");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { chromium } = require("playwright-core");
-const { start, stop } = require("./azforge-browser/proof.cjs");
+const { start, stop, hostFetch, unlock } = require("./azforge-browser/proof.cjs");
 
 async function checkErrors(host, browser) {
   const server = require("node:http").createServer((req, res) => {
+    if (req.method === "GET") {
+      assert(!req.headers.authorization, "the host bearer reached a data endpoint");
+      res.end("download fixture");
+      return;
+    }
     req.once("data", () => {
       res.writeHead(413, { "Content-Length": "12", Connection: "close" });
       res.flushHeaders();
@@ -25,12 +31,13 @@ async function checkErrors(host, browser) {
   const url = `http://127.0.0.1:${port}`;
   const page = await browser.newPage();
   try {
-    const register = await fetch(`${host.admin}/discovery/register`, {
+    const register = await hostFetch(host, "/discovery/register", {
       method: "POST", headers: { "content-type": "application/json", "x-azuniverse-ui": "1" },
       body: JSON.stringify({ name: "azuifer", admin_url: url, endpoints: [{ name: "blob", port, url }] }),
     });
     assert(register.ok);
     await page.goto(`${host.admin}/ui/`);
+    await unlock(page, host);
     const submit = () => page.evaluate(async () => {
       const { exploreCall } = await import("/ui/views/api.js");
       try {
@@ -40,6 +47,14 @@ async function checkErrors(host, browser) {
       } catch (err) { return err.message; }
     });
     const reason = await submit();
+    const receipt = page.waitForEvent("download");
+    await page.evaluate(async () => {
+      const { download } = await import("/ui/views/api.js");
+      await download("azuifer", "devstoreaccount1/files/example", "fixture.txt", "blob");
+    });
+    const file = await receipt;
+    assert.equal(file.suggestedFilename(), "fixture.txt");
+    assert.equal(fs.readFileSync(await file.path(), "utf8"), "download fixture");
     server.close();
     const down = await submit();
     console.log({ reason, down });
@@ -51,7 +66,7 @@ async function checkErrors(host, browser) {
   }
 }
 
-async function checkLake(api, upload, page) {
+async function checkLake(api, upload, page, fetch) {
   const path = `${api}/testdfs/sample.txt`;
   const call = async (endpoint, query, method, headers) => {
     const response = await fetch(`${path}?__endpoint=${endpoint}&${query}`, {
@@ -136,7 +151,7 @@ async function checkLake(api, upload, page) {
   return async () => assert.deepEqual(await properties(), original);
 }
 
-async function checkFiles(page, api) {
+async function checkFiles(page, api, host, fetch) {
   const base = `${api}/testfiles`;
   const original = `${base}/.upload-${"a".repeat(32)}?__endpoint=files`;
   assert((await fetch(original, { method: "PUT", headers: {
@@ -145,6 +160,7 @@ async function checkFiles(page, api) {
   async function open() {
     const tab = await page.context().newPage();
     await tab.goto(page.url());
+    await unlock(tab, host);
     await tab.locator('[data-tab="files"]').click();
     await tab.getByPlaceholder("file.txt").waitFor();
     return tab;
@@ -235,12 +251,14 @@ async function run() {
   let host, product, browser;
   try {
     host = await start(binary, ["--in-memory", "--no-identity"], env, cwd);
+    const fetch = (url, options) => hostFetch(host, url, options);
     browser = await chromium.launch({ executablePath: process.env.BROWSER_EXE, timeout: 30000 });
     if (process.argv[4] === "wire") return await checkErrors(host, browser);
     const child = spawn(storage, ["serve", "--in-memory", "--memory-limit", "1073741824", "--shutdown-on-stdin-eof",
       "--port", "0", "--admin-port", "0", "--dfs-port", "0", "--file-port", "0",
       "--services", "blob,dfs,file", "--hns-accounts", "devstoreaccount1"],
-    { cwd, env: { ...env, AZUNIVERSE_ADMIN_URL: host.admin }, stdio: ["pipe", "ignore", "ignore"] });
+    { cwd, env: { ...env, AZUNIVERSE_ADMIN_URL: host.admin, AZUNIVERSE_ADMIN_TOKEN_FILE: host.tokenFile,
+      AZUIFER_ADMIN_TOKEN: randomBytes(32).toString("hex") }, stdio: ["pipe", "ignore", "ignore"] });
     product = { child, exited: once(child, "close") };
     const until = Date.now() + 30000;
     while (!(await (await fetch(`${host.admin}/discovery/services`)).json()).services.some(s => s.name === "azuifer")) {
@@ -269,6 +287,7 @@ async function run() {
       }
     });
     await page.goto(`${host.admin}/ui/#storage`, { waitUntil: "domcontentloaded" });
+    await unlock(page, host);
     const button = name => page.getByRole("button", { name, exact: true });
     for (const [endpoint, resource, name, mib] of [
       ["files", "share", "file.txt", 5], ["dfs", "filesystem", "dir/file.json", 101],
@@ -305,7 +324,7 @@ async function run() {
       await page.getByText("sample.txt", { exact: true }).click();
       await page.getByText("Empty file", { exact: true }).waitFor();
       await upload("original");
-      const verify = endpoint === "dfs" && await checkLake(api, upload, page);
+      const verify = endpoint === "dfs" && await checkLake(api, upload, page, fetch);
       const file = path.join(cwd, "sample.txt");
       const size = mib * 1024 * 1024;
       const fd = fs.openSync(file, "w");
@@ -336,7 +355,7 @@ async function run() {
       assert.equal((await page.locator("tbody").innerText()).includes(".upload-"), false);
       if (endpoint === "blob") assert.equal(count, 33);
       console.log(endpoint, "empty preview, failed overwrite and", mib, "MiB replacement passed");
-      if (endpoint === "files") await checkFiles(page, api);
+      if (endpoint === "files") await checkFiles(page, api, host, fetch);
     }
     assert(!failure);
   } finally {

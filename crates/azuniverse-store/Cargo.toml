@@ -18,6 +18,7 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 arty.workspace = true
+bolero.workspace = true
 future_assert.workspace = true
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync"] }

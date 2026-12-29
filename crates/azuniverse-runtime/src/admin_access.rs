@@ -160,7 +160,7 @@ impl AdminAccess {
     pub fn check(&self, uri: &Uri, headers: &HeaderMap) -> Result<(), AdminRefusal> {
         let mut origins = headers.get_all(ORIGIN).iter();
         let origin = origins.next();
-        if origin.is_none() && matches!(uri.path(), "/healthz" | "/readyz") {
+        if origin.is_none() && crate::OPEN_ADMIN_PATHS.contains(&uri.path()) {
             return Ok(());
         }
         let (name, port) = target(uri, headers).ok_or(AdminRefusal::Host)?;

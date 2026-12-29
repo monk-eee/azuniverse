@@ -29,6 +29,7 @@ fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
 
 fn defaults() -> RuntimeDefaults {
     RuntimeDefaults {
+        product: "demo",
         admin_port: 10005,
         location: PathBuf::from("data"),
     }
@@ -309,5 +310,311 @@ fn products_can_supply_their_own_defaults_and_help() -> TestResult {
         status.get_one::<String>("admin_url").map(String::as_str),
         Some("http://127.0.0.1:10005")
     );
+    Ok(())
+}
+
+fn resolve_with(args: &[&str], env: &[(&str, &str)]) -> Result<RuntimeConfig, Box<dyn Error>> {
+    Ok(parse(args)?
+        .runtime
+        .resolve_in(&defaults(), &ProductEnv::from_pairs(env.iter().copied()))?)
+}
+
+fn resolve_err(args: &[&str], env: &[(&str, &str)]) -> Result<ConfigError, Box<dyn Error>> {
+    let result = parse(args)?
+        .runtime
+        .resolve_in(&defaults(), &ProductEnv::from_pairs(env.iter().copied()));
+    Ok(result.err().ok_or("accepted")?)
+}
+
+#[test]
+fn the_admin_address_follows_the_table_in_adr_0018() -> TestResult {
+    let v4_loopback = "127.0.0.1";
+    // (--bind, --admin-bind, expected admin address, moved by default)
+    let table = [
+        (None, None, v4_loopback, false),
+        (None, Some("loopback"), v4_loopback, false),
+        (None, Some("same"), v4_loopback, false),
+        (Some("127.0.0.1"), None, v4_loopback, false),
+        (Some("127.0.0.1"), Some("same"), v4_loopback, false),
+        (Some("127.0.0.2"), Some("loopback"), "127.0.0.2", false),
+        (Some("::1"), None, "::1", false),
+        (Some("::1"), Some("same"), "::1", false),
+        (Some("::1"), Some("loopback"), "::1", false),
+        (Some("0.0.0.0"), None, v4_loopback, true),
+        (Some("0.0.0.0"), Some("loopback"), v4_loopback, false),
+        (Some("0.0.0.0"), Some("same"), "0.0.0.0", false),
+        (Some("192.0.2.1"), None, v4_loopback, true),
+        (Some("192.0.2.1"), Some("same"), "192.0.2.1", false),
+        (Some("::"), None, v4_loopback, true),
+        (Some("::"), Some("loopback"), v4_loopback, false),
+        (Some("::"), Some("same"), "::", false),
+        (Some("2001:db8::1"), None, v4_loopback, true),
+        (Some("2001:db8::1"), Some("same"), "2001:db8::1", false),
+    ];
+    for (bind, admin_bind, expected, moved) in table {
+        let expected: IpAddr = expected.parse()?;
+        let mut flags = vec!["serve"];
+        flags.extend(bind.iter().flat_map(|bind| ["--bind", *bind]));
+        flags.extend(
+            admin_bind
+                .iter()
+                .flat_map(|choice| ["--admin-bind", *choice]),
+        );
+        let config = resolve_with(&flags, &[])?;
+        assert_eq!(
+            config.admin_addr,
+            SocketAddr::new(expected, 10005),
+            "{flags:?}"
+        );
+        assert_eq!(config.admin_moved_by_default(), moved, "{flags:?}");
+
+        // The variable gives the same answer as the flag.
+        let mut flags = vec!["serve"];
+        flags.extend(bind.iter().flat_map(|bind| ["--bind", *bind]));
+        let env: Vec<_> = admin_bind
+            .iter()
+            .map(|choice| ("DEMO_ADMIN_BIND", *choice))
+            .collect();
+        let config = resolve_with(&flags, &env)?;
+        assert_eq!(
+            config.admin_addr,
+            SocketAddr::new(expected, 10005),
+            "{env:?}"
+        );
+        assert_eq!(config.admin_moved_by_default(), moved, "{env:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_admin_bind_flag_wins_over_the_variable() -> TestResult {
+    let config = resolve_with(
+        &["serve", "--bind", "0.0.0.0", "--admin-bind", "loopback"],
+        &[("DEMO_ADMIN_BIND", "same")],
+    )?;
+    assert_eq!(config.admin_addr.ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+    assert_eq!(config.admin_bind, Some(AdminBind::Loopback));
+
+    let config = resolve_with(
+        &["serve", "--bind", "0.0.0.0", "--admin-bind", "same"],
+        &[("DEMO_ADMIN_BIND", "loopback")],
+    )?;
+    assert_eq!(config.admin_addr.ip(), IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+
+    // A configuration file read after `with_env` sees the variable's choice.
+    let args = parse(&["serve"])?.runtime.with_env(
+        "demo",
+        &ProductEnv::from_pairs([("DEMO_ADMIN_BIND", "same")]),
+    )?;
+    assert_eq!(args.admin_bind, Some(AdminBind::Same));
+    Ok(())
+}
+
+#[test]
+fn an_invalid_admin_bind_names_the_flag_or_the_variable() -> TestResult {
+    let error = parse(&["serve", "--admin-bind", "0.0.0.0"])
+        .err()
+        .ok_or("accepted")?;
+    assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+    assert!(error.to_string().contains("--admin-bind"), "{error}");
+
+    for value in ["", "0.0.0.0", "Same", "all"] {
+        let error = resolve_err(&["serve"], &[("DEMO_ADMIN_BIND", value)])?;
+        assert_eq!(
+            error,
+            ConfigError::InvalidVariable {
+                name: "DEMO_ADMIN_BIND".into(),
+                expected: "loopback or same"
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "DEMO_ADMIN_BIND is invalid; it may hold loopback or same"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn loopback_only_features_refuse_either_address_off_loopback() -> TestResult {
+    for flag in ["--test-clock", "--fault-injection"] {
+        for choice in ["loopback", "same"] {
+            let args = ["serve", "--bind", "0.0.0.0", "--admin-bind", choice, flag];
+            assert_eq!(
+                resolve_err(&args, &[])?,
+                ConfigError::RequiresLoopback { flag },
+                "{args:?}"
+            );
+        }
+        let config = resolve_with(&["serve", flag], &[("DEMO_ADMIN_BIND", "same")])?;
+        assert!(config.admin_addr.ip().is_loopback());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_contradiction_names_both_choices_until_one_is_made() -> TestResult {
+    let open = resolve_with(&["serve", "--bind", "0.0.0.0"], &[])?;
+    let error = open
+        .require_admin_bind_choice("--allow-remote-admin-mint")
+        .err()
+        .ok_or("accepted")?;
+    let text = error.to_string();
+    for part in [
+        "--allow-remote-admin-mint",
+        "--admin-bind same",
+        "--admin-bind loopback",
+        "DEMO_ADMIN_BIND",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
+    for (flags, env) in [
+        (
+            &["serve", "--bind", "0.0.0.0", "--admin-bind", "same"][..],
+            &[][..],
+        ),
+        (
+            &["serve", "--bind", "0.0.0.0", "--admin-bind", "loopback"][..],
+            &[][..],
+        ),
+        (
+            &["serve", "--bind", "0.0.0.0"][..],
+            &[("DEMO_ADMIN_BIND", "same")][..],
+        ),
+        (
+            &["serve", "--bind", "0.0.0.0"][..],
+            &[("DEMO_ADMIN_BIND", "loopback")][..],
+        ),
+        (&["serve"][..], &[][..]),
+        (&["serve", "--bind", "::1"][..], &[][..]),
+    ] {
+        let config = resolve_with(flags, env)?;
+        assert_eq!(
+            config.require_admin_bind_choice("--allow-remote-admin-mint"),
+            Ok(()),
+            "{flags:?} {env:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn commands_on_this_machine_find_the_admin_listener() -> TestResult {
+    for (flags, url) in [
+        (&["status"][..], "http://127.0.0.1:10005"),
+        (
+            &["status", "--bind", "0.0.0.0"][..],
+            "http://127.0.0.1:10005",
+        ),
+        (
+            &["status", "--bind", "0.0.0.0", "--admin-bind", "same"][..],
+            "http://127.0.0.1:10005",
+        ),
+        (
+            &["status", "--bind", "::", "--admin-bind", "same"][..],
+            "http://[::1]:10005",
+        ),
+        (&["status", "--bind", "::1"][..], "http://[::1]:10005"),
+        (
+            &["status", "--bind", "192.0.2.1", "--admin-bind", "same"][..],
+            "http://192.0.2.1:10005",
+        ),
+    ] {
+        assert_eq!(resolve_with(flags, &[])?.admin_url(), url, "{flags:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_admin_token_comes_from_the_flag_a_variable_or_the_data_folder() -> TestResult {
+    let token = "a-token-someone-chose-0123456789abcdef";
+    assert_eq!(
+        resolve_with(&["serve"], &[])?.admin_token,
+        AdminTokenSource::Generated
+    );
+    assert_eq!(
+        resolve_with(&["serve"], &[("DEMO_ADMIN_TOKEN", token)])?.admin_token,
+        AdminTokenSource::Variable {
+            name: "DEMO_ADMIN_TOKEN".into(),
+            token: AdminToken::parse(token)?
+        }
+    );
+    assert_eq!(
+        resolve_with(
+            &["serve"],
+            &[("DEMO_ADMIN_TOKEN_FILE", "/run/secrets/admin")]
+        )?
+        .admin_token,
+        AdminTokenSource::File("/run/secrets/admin".into())
+    );
+    assert_eq!(
+        resolve_with(
+            &["serve", "--admin-token-file", "mine"],
+            &[
+                ("DEMO_ADMIN_TOKEN", token),
+                ("DEMO_ADMIN_TOKEN_FILE", "other")
+            ]
+        )?
+        .admin_token,
+        AdminTokenSource::File("mine".into())
+    );
+    assert_eq!(
+        resolve_err(
+            &["serve"],
+            &[
+                ("DEMO_ADMIN_TOKEN", token),
+                ("DEMO_ADMIN_TOKEN_FILE", "other")
+            ]
+        )?
+        .to_string(),
+        "set DEMO_ADMIN_TOKEN or DEMO_ADMIN_TOKEN_FILE, not both"
+    );
+    let error = resolve_err(&["serve"], &[("DEMO_ADMIN_TOKEN", "short")])?;
+    assert!(
+        error.to_string().starts_with("DEMO_ADMIN_TOKEN is invalid"),
+        "{error}"
+    );
+    assert!(!error.to_string().contains("short"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn debug_output_of_the_settings_never_shows_a_token() -> TestResult {
+    let token = "a-token-someone-chose-0123456789abcdef";
+    let env = ProductEnv::from_pairs([("DEMO_ADMIN_TOKEN", token)]);
+    assert!(!format!("{env:?}").contains(token));
+    let config = parse(&["serve"])?.runtime.resolve_in(&defaults(), &env)?;
+    let text = format!("{config:?}");
+    assert!(!text.contains(token), "{text}");
+    assert!(text.contains("DEMO_ADMIN_TOKEN"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn serve_and_status_agree_on_the_generated_token() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let location = folder.path().join("data");
+    let location = location.to_str().ok_or("path")?;
+    let config = resolve_with(&["serve", "--location", location], &[])?;
+    assert_eq!(config.find_admin_token()?, None);
+    let auth = config.load_admin_token()?;
+    let path = auth.file().ok_or("no file")?.to_owned();
+    assert_eq!(path, folder.path().join("data").join(ADMIN_TOKEN_FILE));
+    assert_eq!(config.find_admin_token()?.as_ref(), Some(auth.token()));
+    let client = config.admin_client()?;
+    assert!(client.has_token());
+    assert_eq!(client.url(), "http://127.0.0.1:10005");
+
+    // A second start reads the same token.
+    assert_eq!(config.load_admin_token()?.token(), auth.token());
+
+    let in_memory = resolve_with(&["serve", "--in-memory"], &[])?;
+    assert_eq!(in_memory.find_admin_token()?, None);
+    let temporary = in_memory.load_admin_token()?;
+    let temporary_path = temporary.file().ok_or("no file")?.to_owned();
+    assert_eq!(AdminToken::read_file(&temporary_path)?, *temporary.token());
+    assert_ne!(temporary.token(), auth.token());
+    drop(temporary);
+    assert!(!temporary_path.exists());
     Ok(())
 }

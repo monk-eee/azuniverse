@@ -11,8 +11,7 @@ use azuniverse_ui::{
 
 #[test]
 fn embedded_assets_and_security_headers_are_available_without_axum() {
-    assert_eq!(ASSETS.len(), 12);
-    for (path, content_type, marker) in [
+    let expected = [
         (
             "/ui",
             "text/html; charset=utf-8",
@@ -23,6 +22,11 @@ fn embedded_assets_and_security_headers_are_available_without_axum() {
             "/ui/app.js",
             "text/javascript; charset=utf-8",
             "./views/api.js",
+        ),
+        (
+            "/ui/download.js",
+            "text/javascript; charset=utf-8",
+            "event.respondWith",
         ),
         (
             "/ui/views/api.js",
@@ -65,7 +69,9 @@ fn embedded_assets_and_security_headers_are_available_without_axum() {
             "renderAzforge",
         ),
         ("/ui/app.css", "text/css; charset=utf-8", "--border"),
-    ] {
+    ];
+    assert_eq!(ASSETS.len(), expected.len());
+    for (path, content_type, marker) in expected {
         let entry = asset(path);
         assert!(entry.is_some(), "missing asset {path}");
         if let Some(entry) = entry {

@@ -4,13 +4,14 @@ use azuniverse_clock::{ClockReply, TestClock, answer_clock_request};
 use hyper::header::{ALLOW, CONTENT_TYPE, HeaderMap, HeaderValue};
 use hyper::{Method, Response, StatusCode, Uri};
 
-use crate::{AdminAccess, TestClockSetting};
+use crate::{AdminAccess, AdminAuth, TestClockSetting};
 
 /// `GET /clock` and `POST /clock/set`, `/clock/advance`, `/clock/freeze` and
 /// `/clock/resume` for an admin listener.
 ///
 /// Each request is checked in this order: whether another website sent it (403),
-/// whether the user turned on `--test-clock` (404), and only then what it asks
+/// whether it has the admin token (401), whether the user turned on
+/// `--test-clock` (404), and only then what it asks
 /// for. A product that keeps its own handler for one of these paths calls
 /// [`Self::answer`] from it, because `axum` doesn't accept a path twice.
 ///
@@ -21,17 +22,25 @@ pub struct TestClockRoutes {
     setting: TestClockSetting,
     clock: Option<TestClock>,
     access: AdminAccess,
+    auth: AdminAuth,
 }
 
 impl TestClockRoutes {
     /// Routes for `clock`, which `setting` turns on. Pass the setting even if the
     /// product always has a clock internally. `access` is the listener's own
-    /// policy, with the names from `--allow-admin-host`.
-    pub fn new(setting: TestClockSetting, clock: Option<TestClock>, access: AdminAccess) -> Self {
+    /// policy, with the names from `--allow-admin-host`, and `auth` checks the
+    /// admin token.
+    pub fn new(
+        setting: TestClockSetting,
+        clock: Option<TestClock>,
+        access: AdminAccess,
+        auth: AdminAuth,
+    ) -> Self {
         Self {
             setting,
             clock,
             access,
+            auth,
         }
     }
 
@@ -50,6 +59,9 @@ impl TestClockRoutes {
         }
         if let Err(refusal) = self.access.check(uri, headers) {
             return Some(respond(StatusCode::FORBIDDEN, refusal.to_json()));
+        }
+        if let Err(refusal) = self.auth.check(uri.path(), headers) {
+            return Some(refusal.into_response());
         }
         let clock = self.clock.as_ref().filter(|_| self.setting.is_enabled());
         let reply = answer_clock_request(method.as_str(), uri.path(), uri.query(), clock)?;

@@ -5,13 +5,16 @@ use std::{fmt, ops::Range};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use crate::privacy::{Credential, MASK};
-const SENSITIVE_NAMES: [&str; 10] = [
+const SENSITIVE_NAMES: [&str; 13] = [
     "sig",
     "signature",
     "sas",
     "sastoken",
     "token",
     "access_token",
+    "admin_token",
+    "admin-token",
+    "x-azuniverse-upstream-authorization",
     "accountkey",
     "key",
     "popreceipt",
@@ -252,6 +255,13 @@ impl Redactor {
     }
 
     fn field(&self, bytes: &[u8], index: usize, query: bool) -> Option<Range<usize>> {
+        if let Some(hex) = bytes[index..].strip_prefix(b"azadm_")
+            && hex
+                .get(..64)
+                .is_some_and(|value| value.iter().all(u8::is_ascii_hexdigit))
+        {
+            return Some(index..index + 70);
+        }
         if (index == 0 || !bytes[index - 1].is_ascii_alphanumeric())
             && let Some(credential) = match_scheme_prefix(bytes, index)
         {

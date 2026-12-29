@@ -12,6 +12,7 @@ use crate::{FORBIDDEN_BODY, FORBIDDEN_CONTENT_TYPE, SECURITY_HEADERS, UiOptions,
 
 pub(crate) const INDEX: &str = include_str!("../assets/index.html");
 pub(crate) const SCRIPT: &str = include_str!("../assets/app.js");
+const DOWNLOAD_SCRIPT: &str = include_str!("../assets/download.js");
 pub(crate) const STYLE: &str = include_str!("../assets/app.css");
 pub(crate) const VIEW_API: &str = include_str!("../assets/views/api.js");
 pub(crate) const VIEW_WORKBENCH: &str = include_str!("../assets/views/workbench.js");
@@ -79,6 +80,11 @@ pub const ASSETS: &[Asset] = &[
         body: SCRIPT,
     },
     Asset {
+        path: "/ui/download.js",
+        content_type: JAVASCRIPT,
+        body: DOWNLOAD_SCRIPT,
+    },
+    Asset {
         path: "/ui/app.css",
         content_type: CSS,
         body: STYLE,
@@ -144,11 +150,19 @@ pub(crate) fn routes(options: UiOptions) -> Router {
     for entry in ASSETS {
         let content_type = entry.content_type;
         let body = entry.body;
+        let is_download_worker = entry.path == "/ui/download.js";
         router = router.route(
             entry.path,
             get(
                 move |State(opts): State<UiOptions>, headers: HeaderMap| async move {
-                    serve_bytes(opts, &headers, content_type, body.as_bytes())
+                    let mut response = serve_bytes(opts, &headers, content_type, body.as_bytes());
+                    if is_download_worker && response.status() == StatusCode::OK {
+                        response.headers_mut().insert(
+                            HeaderName::from_static("service-worker-allowed"),
+                            HeaderValue::from_static("/ui"),
+                        );
+                    }
+                    response
                 },
             ),
         );

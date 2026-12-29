@@ -350,6 +350,8 @@ dependencies = [
  "azuniverse-faults",
  "azuniverse-identity",
  "azuniverse-runtime",
+ "azuniverse-seed",
+ "azuniverse-testkit",
  "azuniverse-tls",
  "azuniverse-trace",
  "azuniverse-ui",
@@ -482,6 +484,7 @@ dependencies = [
  "clap",
  "fundle",
  "future_assert",
+ "getrandom 0.3.4",
  "hyper",
  "hyper-util",
  "many_cpus",
@@ -490,6 +493,7 @@ dependencies = [
  "rcgen",
  "seismograph",
  "serde_json",
+ "subtle",
  "tempfile",
  "tokio",
  "tokio-rustls",
@@ -503,8 +507,11 @@ dependencies = [
 name = "azuniverse-seed"
 version = "0.3.9"
 dependencies = [
+ "azuniverse-discovery",
+ "azuniverse-runtime",
  "base64",
  "serde",
+ "tempfile",
  "toml",
 ]
 
@@ -515,6 +522,7 @@ dependencies = [
  "anyspawn",
  "arty",
  "azuniverse-runtime",
+ "bolero",
  "future_assert",
  "rusqlite",
  "tempfile",
@@ -526,12 +534,15 @@ dependencies = [
 name = "azuniverse-testkit"
 version = "0.3.9"
 dependencies = [
+ "azuniverse-discovery",
+ "azuniverse-runtime",
  "bolero",
  "httpdate",
  "percent-encoding",
  "serde",
  "serde_json",
  "time",
+ "toml",
 ]
 
 [[package]]

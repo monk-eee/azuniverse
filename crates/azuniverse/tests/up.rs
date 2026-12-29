@@ -20,6 +20,7 @@ use std::{
     thread,
 };
 
+use azuniverse_runtime::{AdminToken, RuntimeArgs, RuntimeDefaults};
 use common::{BIN, Host, TestResult, eventually, get, post};
 use tempfile::TempDir;
 
@@ -27,6 +28,10 @@ const PRODUCT: &str = "fake-product";
 
 type Case = (&'static str, fn() -> TestResult);
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test binary doubles as a fake product, selected by its environment at startup"
+)]
 fn main() -> ExitCode {
     if let Ok(log) = env::var("FAKE_PRODUCT_LOG") {
         return match product(&log) {
@@ -147,7 +152,10 @@ fn up_launches_products_fans_out_the_clock_and_stops_them() -> TestResult {
         ),
         "{lines}"
     );
-    assert!(lines.contains("registered HTTP/1.1 200"), "{lines}");
+    assert!(
+        lines.lines().any(|line| line == "registered 200"),
+        "{lines}"
+    );
     assert!(
         lines.contains("request POST /clock/advance?by=PT1H"),
         "{lines}"
@@ -270,6 +278,10 @@ fn allowed_cpus() -> io::Result<String> {
         .ok_or_else(|| io::Error::other("missing CPU mask"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the fake product reads the arguments and environment `up` passes it, as a real product's startup does"
+)]
 fn product(log: &str) -> io::Result<ExitCode> {
     if env::args().any(|arg| arg == "--help") {
         let limited = env::current_exe()?
@@ -301,10 +313,12 @@ fn product(log: &str) -> io::Result<ExitCode> {
 
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let admin_url = format!("http://{}", listener.local_addr()?);
+    let token = AdminToken::generate()?;
+    let server_token = token.clone();
     let server_log = Arc::clone(&log);
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            if let Ok(line) = answer(stream)
+            if let Ok(line) = answer(stream, &server_token)
                 && let Ok(mut file) = server_log.lock()
             {
                 let _ = writeln!(file, "request {line}");
@@ -314,9 +328,23 @@ fn product(log: &str) -> io::Result<ExitCode> {
     });
 
     let host = env::var("AZUNIVERSE_ADMIN_URL").map_err(io::Error::other)?;
-    let body = format!(r#"{{"name":"{PRODUCT}","admin_url":"{admin_url}"}}"#);
-    let status = register(&host, &body)?;
-    write(format!("registered {status}"))?;
+    let client = RuntimeArgs::default()
+        .resolve(&RuntimeDefaults {
+            product: "azuniverse",
+            location: PathBuf::from("azuniverse-data"),
+            admin_port: 10010,
+        })
+        .map_err(io::Error::other)?
+        .admin_client_at(&host)
+        .map_err(io::Error::other)?;
+    let reply = client
+        .send_json(
+            "POST",
+            "/discovery/register",
+            &serde_json::json!({"name": PRODUCT, "admin_url": admin_url, "admin_token": token.expose()}),
+        )
+        .map_err(io::Error::other)?;
+    write(format!("registered {}", reply.status))?;
 
     io::copy(&mut io::stdin().lock(), &mut io::sink())?;
     write("stopped".to_owned())?;
@@ -324,11 +352,12 @@ fn product(log: &str) -> io::Result<ExitCode> {
 }
 
 /// Reads one request and answers `200 {}`; returns the request line.
-fn answer(stream: TcpStream) -> io::Result<String> {
+fn answer(stream: TcpStream, token: &AdminToken) -> io::Result<String> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request_line = String::new();
     reader.read_line(&mut request_line)?;
     let mut length = 0;
+    let mut authorized = false;
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header)? == 0 || header == "\r\n" {
@@ -338,25 +367,24 @@ fn answer(stream: TcpStream) -> io::Result<String> {
             && name.eq_ignore_ascii_case("content-length")
         {
             length = value.trim().parse().unwrap_or(0);
+        } else if let Some((name, value)) = header.split_once(':')
+            && name.eq_ignore_ascii_case("authorization")
+            && let Some(value) = value.trim().strip_prefix("Bearer ")
+        {
+            authorized = token.matches(value.as_bytes());
         }
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body)?;
     let mut stream = stream;
-    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")?;
-    Ok(request_line.trim_end().to_owned())
-}
-
-fn register(base: &str, body: &str) -> io::Result<String> {
-    let authority = base.trim_start_matches("http://");
-    let mut stream = TcpStream::connect(authority)?;
+    let status = if authorized {
+        "200 OK"
+    } else {
+        "401 Unauthorized"
+    };
     write!(
         stream,
-        "POST /discovery/register HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\
-         x-azuniverse-ui: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
+        "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
     )?;
-    let mut reply = String::new();
-    stream.read_to_string(&mut reply)?;
-    Ok(reply.lines().next().unwrap_or_default().to_owned())
+    Ok(request_line.trim_end().to_owned())
 }

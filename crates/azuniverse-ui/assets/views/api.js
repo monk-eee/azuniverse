@@ -2,6 +2,8 @@
 // textContent-only DOM creation, zero external origins, zero secret persistence.
 
 export const MUTATION_HEADER = "x-azuniverse-ui";
+let adminToken = "";
+let unlock;
 
 export const PATHS = {
   status: "/status",
@@ -215,11 +217,34 @@ function explorerUrl(service, path, endpoint) {
   return `${base}${pathname ? `/${pathname}` : ""}${qs ? `?${qs}` : ""}`;
 }
 
-export function download(service, path, filename, endpoint) {
-  const link = el("a");
-  link.href = explorerUrl(service, path, endpoint);
-  link.download = filename;
-  link.click();
+export async function download(service, path, filename, endpoint) {
+  await tryRun(async () => {
+    if (!navigator.serviceWorker || !crypto.randomUUID) {
+      throw new Error("Streaming downloads require a secure Workbench origin (loopback or HTTPS).");
+    }
+    await apiCall("GET", PATHS.status);
+    await navigator.serviceWorker.register("/ui/download.js", { scope: "/ui" });
+    const worker = (await navigator.serviceWorker.ready).active;
+    const id = crypto.randomUUID();
+    const channel = new MessageChannel();
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        channel.port1.close();
+        reject(new Error("The browser download worker did not answer."));
+      }, 5000);
+      channel.port1.onmessage = ({ data }) => {
+        clearTimeout(timer);
+        channel.port1.close();
+        if (data === id) resolve();
+        else reject(new Error("The browser download worker refused the request."));
+      };
+      worker.postMessage({ id, url: explorerUrl(service, path, endpoint), token: adminToken, filename }, [channel.port2]);
+    });
+    const link = el("a");
+    link.href = `/ui/download/${id}`;
+    // A navigation reaches the worker; Chromium bypasses it for an <a download>.
+    link.click();
+  });
 }
 
 export async function exploreCall(service, path, options = {}) {
@@ -243,21 +268,76 @@ function refusal(text) {
   }
 }
 
+function requestAdminToken() {
+  if (!unlock) {
+    unlock = new Promise((resolve, reject) => {
+      const dialog = el("dialog");
+      const form = el("form");
+      const token = inp("Admin token", "", "password");
+      token.setAttribute("aria-label", "Admin token");
+      token.autocomplete = "off";
+      token.required = true;
+      const submit = el("button", "Unlock Workbench", "btn-primary");
+      form.append(el("p", "Use the admin token from the file or variable named at host startup."),
+        token, submit, btn("Cancel", () => dialog.close()));
+      dialog.append(form);
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        reject(new Error("Workbench is locked. Reload to enter the admin token."));
+      }, { once: true });
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        adminToken = token.value.trim();
+        token.value = "";
+        resolve(adminToken);
+        dialog.close();
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+    }).finally(() => { unlock = undefined; });
+  }
+  return unlock;
+}
+
+function adminChallenge(response) {
+  return response.status === 401 &&
+    response.headers.get("www-authenticate")?.startsWith('Bearer realm="azuniverse admin"');
+}
+
 async function request(url, { method = "GET", headers, body, preview, signal, keepalive }) {
-  headers = { ...headers };
+  if (new URL(url, location.href).origin !== location.origin) {
+    throw new Error("Workbench API calls must stay on the same origin.");
+  }
+  headers = new Headers(headers);
+  if (headers.has("authorization")) {
+    headers.set("x-azuniverse-upstream-authorization", headers.get("authorization"));
+    headers.delete("authorization");
+  }
   if (method === "GET" || method === "HEAD") body = undefined;
-  else headers[MUTATION_HEADER] = "1";
+  else headers.set(MUTATION_HEADER, "1");
   if (body && typeof body === "object" && !(body instanceof Uint8Array) && !(body instanceof Blob)) {
-    headers["Content-Type"] = headers["Content-Type"] || "application/json";
+    if (!headers.has("content-type")) headers.set("content-type", "application/json");
     body = JSON.stringify(body);
   }
 
-  const response = await fetch(url, {
-    method, headers, body, signal, keepalive,
-    cache: "no-store",
-    credentials: "same-origin",
-    redirect: "error",
-  });
+  const send = (token) => {
+    if (token) headers.set("authorization", `Bearer ${token}`);
+    return fetch(url, {
+      method, headers, body, signal, keepalive,
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+    });
+  };
+  const sent = adminToken;
+  let response = await send(sent);
+  if (adminChallenge(response)) {
+    await response.body?.cancel();
+    if (adminToken === sent) adminToken = "";
+    const replacement = adminToken || await requestAdminToken();
+    response = await send(replacement);
+    if (adminChallenge(response) && adminToken === replacement) adminToken = "";
+  }
   const respHeaders = Object.fromEntries(response.headers);
   if (preview || !response.ok) {
     const bytes = new Uint8Array(response.ok ? preview : 4096);

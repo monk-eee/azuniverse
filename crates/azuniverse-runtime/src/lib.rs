@@ -5,6 +5,9 @@
 //!   test-clock and fault-injection features on loopback.
 //! - [`AdminAccess`]: which `Host` and `Origin` an admin listener answers,
 //!   with the shared `--allow-admin-host` flag in [`AdminAccessArgs`].
+//! - [`AdminAuth`] and [`AdminToken`]: the bearer token every admin route
+//!   except `/healthz` and `/readyz` requires, from
+//!   [`RuntimeConfig::load_admin_token`].
 //! - [`TestClockRoutes`]: the shared `/clock` admin routes behind
 //!   `--test-clock`, with or without `axum`.
 //! - [`DataHosts`] and [`PageOrigin`]: which `Host` names a data listener
@@ -14,11 +17,15 @@
 //!   never waits for whoever reads it. [`LogWriter`] is the same without `tracing`.
 //! - [`prepare_data_dir`], [`write_private_file`] and [`keep_database_private`]: a data
 //!   folder, keys and databases that other users of this computer can't open.
-//! - [`admin_get`]: the blocking client a `status` command uses.
+//! - [`AdminClient`]: the blocking client a `status` command uses, with the
+//!   token; [`admin_get`] for the open probes.
 //! - [`boot`], [`exec`], [`ArtyExecutor`], [`health`] and [`Readiness`]:
 //!   thread-per-core `arty` execution with a 1-thread passive Tokio reactor
 //!   (Azuifer ADR-0082), opt-in Seismograph monitor, `anyspawn` task spawning,
 //!   and component health probes.
+//! - [`OperationId`], [`Unsupported`] and [`UnmatchedFallback`]: a stable name for
+//!   each product operation, and a refusal that names the operation, never
+//!   succeeds, and uses the product's own error body (ADR-0024).
 //! - [`PanicGuard`]: keeps the product running after a panic in one request or
 //!   connection. Products opt in once their locks and clean-up are safe.
 //! - Feature `axum` (enabled by default): [`Admin`], [`bind_admin`],
@@ -42,6 +49,7 @@
 #[cfg(feature = "axum")]
 mod admin;
 mod admin_access;
+mod admin_token;
 mod blocking;
 pub mod boot;
 mod cli;
@@ -62,18 +70,26 @@ mod shutdown;
 mod threads;
 #[cfg(feature = "tls")]
 mod tls_listener;
+mod unsupported;
 
 #[cfg(feature = "axum")]
 pub use admin::{
     Admin, MetricsRenderer, StatusFields, bind_admin, serve_admin, serve_admin_guarded,
 };
 pub use admin_access::{AdminAccess, AdminAccessArgs, AdminRefusal, AllowedHost, InvalidHost};
+pub use admin_token::{
+    ADMIN_TOKEN_FILE, ADMIN_TOKEN_PREFIX, AdminAuth, AdminToken, AdminTokenError, AdminTokenSource,
+    AdminUnauthorized, InvalidAdminToken, OPEN_ADMIN_PATHS,
+};
 pub use boot::{BootOptions, DEFAULT_BLOCKING_THREADS};
 pub use cli::{
-    ConfigError, ConformanceCommand, ConformanceFormat, RuntimeArgs, RuntimeCommand, RuntimeConfig,
-    RuntimeDefaults, ServeArgs, StatusArgs, TestClockSetting, validate_bind_safety,
+    AdminBind, ConfigError, ConformanceCommand, ConformanceFormat, ProductEnv, RuntimeArgs,
+    RuntimeCommand, RuntimeConfig, RuntimeDefaults, ServeArgs, StatusArgs, TestClockSetting,
+    validate_bind_safety,
 };
-pub use client::{AdminResponse, ClientError, MAX_ADMIN_RESPONSE_BYTES, admin_get, format_uptime};
+pub use client::{
+    AdminClient, AdminResponse, ClientError, MAX_ADMIN_RESPONSE_BYTES, admin_get, format_uptime,
+};
 pub use clock_routes::TestClockRoutes;
 pub use data_hosts::{DataHosts, UnknownHost};
 pub use exec::ArtyExecutor;
@@ -97,4 +113,8 @@ pub use shutdown::{Shutdown, shutdown_on_signal};
 #[cfg(feature = "tls")]
 pub use tls_listener::{TlsConnection, TlsListener};
 pub use tracing_subscriber::filter::LevelFilter;
+pub use unsupported::{
+    ErrorBody, ErrorEnvelope, InvalidOperationIds, MAX_NAMED_PATH_CHARS, OperationId, Requested,
+    UnmatchedFallback, Unsupported, UnsupportedStatus, check_operation_ids,
+};
 pub use {anyspawn, arty, fundle, ohno, rallocator, seismograph};

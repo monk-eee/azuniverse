@@ -147,15 +147,15 @@ jobs:
             azuniverse-discovery
             azuniverse-faults
             azuniverse-http
-            azuniverse-seed
-            azuniverse-testkit
             azuniverse-trace
             azuniverse-ui
           )
           stage2=(
             azuniverse-runtime
+            azuniverse-testkit
           )
           stage3=(
+            azuniverse-seed
             azuniverse-store
             azuniverse-tls
             azuniverse-identity

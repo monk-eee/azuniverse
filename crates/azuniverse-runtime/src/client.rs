@@ -3,6 +3,8 @@ use std::io::{self, Read as _, Write as _};
 use std::net::{TcpStream, ToSocketAddrs as _};
 use std::time::Duration;
 
+use crate::AdminToken;
+
 /// Largest admin response body read, so a misbehaving peer cannot exhaust memory.
 pub const MAX_ADMIN_RESPONSE_BYTES: u64 = 1024 * 1024;
 
@@ -17,19 +19,120 @@ pub struct AdminResponse {
     pub body: String,
 }
 
-/// Sends a blocking `GET path` to an `http://host:port` admin URL, as the
-/// `status` command does. Uses HTTP/1.0 with a three-second timeout.
+/// Sends a blocking `GET path` to an `http://host:port` admin URL without a
+/// token, as a readiness check does. Only `/healthz` and `/readyz` answer it;
+/// use [`AdminClient`] for every other route. Uses HTTP/1.0 with a
+/// three-second timeout.
 ///
 /// # Errors
 ///
 /// Returns [`ClientError`] for an invalid URL, a network failure, or a
 /// malformed or oversized response.
 pub fn admin_get(admin_url: &str, path: &str) -> Result<AdminResponse, ClientError> {
+    admin_request(admin_url, "GET", path, None, false, b"")
+}
+
+/// A blocking client for one product's admin API that sends its token, as the
+/// `status` command does. Get one from
+/// [`RuntimeConfig::admin_client`](crate::RuntimeConfig::admin_client).
+#[derive(Clone, Debug)]
+pub struct AdminClient {
+    url: String,
+    token: Option<AdminToken>,
+}
+
+impl AdminClient {
+    /// A client for `url` that sends `token` when there is one.
+    pub fn new(url: impl Into<String>, token: Option<AdminToken>) -> Self {
+        Self {
+            url: url.into(),
+            token,
+        }
+    }
+
+    /// The admin URL.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Whether the client has a token to send.
+    pub fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
+    /// Sends `GET path`.
+    ///
+    /// # Errors
+    ///
+    /// As [`admin_get`].
+    pub fn get(&self, path: &str) -> Result<AdminResponse, ClientError> {
+        self.send("GET", path, b"")
+    }
+
+    /// Sends `method path` with `body`.
+    ///
+    /// # Errors
+    ///
+    /// As [`admin_get`].
+    pub fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+    ) -> Result<AdminResponse, ClientError> {
+        admin_request(&self.url, method, path, self.token.as_ref(), false, body)
+    }
+
+    /// Sends a JSON control-plane request with the mutation header.
+    ///
+    /// # Errors
+    ///
+    /// As [`admin_get`].
+    pub fn send_json(
+        &self,
+        method: &str,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<AdminResponse, ClientError> {
+        admin_request(
+            &self.url,
+            method,
+            path,
+            self.token.as_ref(),
+            true,
+            body.to_string().as_bytes(),
+        )
+    }
+}
+
+fn admin_request(
+    admin_url: &str,
+    method: &str,
+    path: &str,
+    token: Option<&AdminToken>,
+    json: bool,
+    body: &[u8],
+) -> Result<AdminResponse, ClientError> {
     let authority = admin_url
         .strip_prefix("http://")
         .ok_or(ClientError::InvalidUrl)?
         .trim_end_matches('/');
-    let target = if authority.contains(':') {
+    if !admin_url.parse::<hyper::Uri>().is_ok_and(|uri| {
+        uri.authority()
+            .is_some_and(|value| value.as_str() == authority)
+            && uri.path() == "/"
+            && uri.query().is_none()
+    }) || authority.contains('@')
+        || method.parse::<hyper::Method>().is_err()
+        || !path.starts_with('/')
+        || path.contains('#')
+        || !path.bytes().all(|byte| byte.is_ascii_graphic())
+    {
+        return Err(ClientError::InvalidUrl);
+    }
+    let target = if crate::admin_access::split_host_port(authority)
+        .is_some_and(|(_, port)| port.is_some())
+    {
         authority.to_owned()
     } else {
         format!("{authority}:80")
@@ -42,8 +145,20 @@ pub fn admin_get(admin_url: &str, path: &str) -> Result<AdminResponse, ClientErr
     let mut stream = TcpStream::connect_timeout(&address, TIMEOUT)?;
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
-    let request = format!("GET {path} HTTP/1.0\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
+    let mut request =
+        format!("{method} {path} HTTP/1.0\r\nHost: {authority}\r\nConnection: close\r\n");
+    if let Some(token) = token {
+        request.push_str(&format!("Authorization: {}\r\n", token.bearer()));
+    }
+    if json {
+        request.push_str("Content-Type: application/json\r\nX-Azuniverse-UI: 1\r\n");
+    }
+    if !body.is_empty() || method != "GET" {
+        request.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    request.push_str("\r\n");
     stream.write_all(request.as_bytes())?;
+    stream.write_all(body)?;
     let mut raw = Vec::new();
     stream
         .take(MAX_ADMIN_RESPONSE_BYTES + 1)

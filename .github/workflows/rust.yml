@@ -28,6 +28,9 @@ jobs:
       - run: cargo fetch --locked
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - name: Verify the determinism lint fixture
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p azuniverse-testkit --test disallowed_methods -- --ignored
       - run: cargo test --locked --workspace --all-features
       - name: Test the start as a Windows service account
         if: runner.os == 'Windows'
@@ -35,6 +38,31 @@ jobs:
       - name: Test a certificate that is mounted as a single file
         if: runner.os == 'Linux'
         run: cargo test --locked --workspace --all-features --test new_folders -- --ignored
+      # A private network namespace gives the client a non-loopback source
+      # address without publishing a port on the runner (ADR-0029, ADR-0031).
+      - name: Refuse the ID map to a non-loopback admin client
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_name=the_routes_refuse_a_non_loopback_client_in_shared_bind_mode
+          binary=$(cargo test --locked --workspace --all-features --test id_map --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "id_map" and .executable != null) | .executable')
+          "$binary" --list --ignored | grep -Fx "$test_name: test"
+          sudo -n unshare --net -- bash -euo pipefail -c '
+            ip link set lo up
+            ip link add idmap0 type veth peer name idmap1
+            ip addr add 192.0.2.2/32 dev idmap0
+            ip link set idmap0 up
+            ip link set idmap1 up
+            exec runuser -u "$1" -- env AZUNIVERSE_TEST_NON_LOOPBACK_IP=192.0.2.2 \
+              "$2" --ignored --exact "$3"
+          ' bash "$(id -un)" "$binary" "$test_name"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Replay documented commands against the build
+        run: python scripts/replay-docs.py
 
   # Macs are scarce. This runs in release previews, once a night if main changed, and
   # on pull requests with the mac label, but not on every push to main. The nightly
@@ -47,6 +75,22 @@ jobs:
     env:
       RUSTFLAGS: -D warnings
     steps: *check-steps
+
+  # When the full Intel job is skipped, check macOS code on an Apple silicon runner.
+  mac-lint:
+    name: Rust lint (macos-latest)
+    if: github.event_name != 'schedule' && !(contains(github.event.pull_request.labels.*.name, 'mac') || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - run: cargo fetch --locked
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
   dependencies:
     if: github.event_name != 'schedule'

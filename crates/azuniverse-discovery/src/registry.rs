@@ -45,6 +45,27 @@ pub struct ServiceAnnouncement {
     pub endpoints: Vec<EndpointEntry>,
     #[serde(default)]
     pub connection_strings: Vec<ConnectionStringEntry>,
+    /// The bearer token the host sends to this service's admin API
+    /// (ADR-0031). It never enters a snapshot or an environment export.
+    #[serde(default)]
+    pub admin_token: Option<Secret>,
+}
+
+/// Where the host reaches one service's admin API, with its token.
+#[derive(Debug, Clone)]
+pub struct AdminTarget {
+    pub name: String,
+    pub admin_url: String,
+    pub admin_token: Option<Secret>,
+}
+
+impl AdminTarget {
+    /// The `Authorization` header value, when the service gave a token.
+    pub fn bearer(&self) -> Option<String> {
+        self.admin_token
+            .as_ref()
+            .map(|token| format!("Bearer {}", token.expose()))
+    }
 }
 
 /// Public metadata only. Connection-string values never enter this type.
@@ -135,6 +156,22 @@ impl ServiceRegistry {
         })
     }
 
+    /// Where to reach every registered admin API, with its token.
+    pub fn admin_targets(&self) -> Vec<AdminTarget> {
+        let services = self.services.read().unwrap_or_else(PoisonError::into_inner);
+        services.values().map(admin_target).collect()
+    }
+
+    /// Where to reach `name`'s admin API, with its token. The name is
+    /// compared without regard to case.
+    pub fn admin_target(&self, name: &str) -> Option<AdminTarget> {
+        let services = self.services.read().unwrap_or_else(PoisonError::into_inner);
+        services
+            .values()
+            .find(|service| service.name.eq_ignore_ascii_case(name))
+            .map(admin_target)
+    }
+
     pub(crate) fn connection_strings(&self) -> Result<BTreeMap<String, Secret>, DiscoveryError> {
         let services = self.services.read().unwrap_or_else(PoisonError::into_inner);
         Ok(services
@@ -146,6 +183,14 @@ impl ServiceRegistry {
                     .map(|entry| (entry.env.clone(), entry.value.clone()))
             })
             .collect())
+    }
+}
+
+fn admin_target(service: &ServiceAnnouncement) -> AdminTarget {
+    AdminTarget {
+        name: service.name.clone(),
+        admin_url: service.admin_url.clone(),
+        admin_token: service.admin_token.clone(),
     }
 }
 
@@ -165,6 +210,9 @@ fn validate_name(name: &str) -> Result<(), DiscoveryError> {
 fn validate(announcement: &ServiceAnnouncement) -> Result<BTreeSet<String>, DiscoveryError> {
     validate_name(&announcement.name)?;
     endpoint_port(&announcement.admin_url)?;
+    if let Some(token) = &announcement.admin_token {
+        validate_value(token.expose())?;
+    }
     if announcement.endpoints.len() > MAX_ENTRIES
         || announcement.connection_strings.len() > MAX_ENTRIES
     {
@@ -235,6 +283,7 @@ mod tests {
             admin_url: "http://127.0.0.1:10021".to_owned(),
             endpoints: Vec::new(),
             connection_strings: Vec::new(),
+            admin_token: None,
         };
         assert!(!registry.register(announce("azcipher"))?);
         let panicked = catch_unwind(AssertUnwindSafe(|| {

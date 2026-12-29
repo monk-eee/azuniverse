@@ -68,6 +68,10 @@ pub trait Clock: Send + Sync {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "SystemClock is the platform's injected source of host wall-clock time"
+    )]
     fn now(&self) -> SystemTime {
         tick::SimpleClock::new_system().system_time()
     }
@@ -170,6 +174,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "checks SystemClock against the host clock it wraps"
+    )]
     fn system_clock_reports_consistent_millis() {
         let clock = SystemClock;
         let before = to_unix_millis(SystemTime::now());
