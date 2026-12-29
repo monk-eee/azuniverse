@@ -701,6 +701,10 @@ async fn a_refused_host_gets_403_before_the_token_is_checked() -> TestResult {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "bounds a real socket wait, so the deadline is host time"
+)]
 async fn a_refused_request_does_not_wait_for_its_body() -> TestResult {
     let (admin, calls) = counting_admin()?;
     let server = Running::start(admin).await?;

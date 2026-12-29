@@ -124,6 +124,10 @@ impl ProductEnv {
 
     /// Reads `<PRODUCT>_ADMIN_BIND`, `<PRODUCT>_ADMIN_TOKEN` and
     /// `<PRODUCT>_ADMIN_TOKEN_FILE` from this process.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the CLI startup seam reads the product's own admin variables once"
+    )]
     pub fn from_process(product: &str) -> Self {
         Self::from_pairs(Self::SUFFIXES.iter().filter_map(|suffix| {
             let name = product_variable(product, suffix);

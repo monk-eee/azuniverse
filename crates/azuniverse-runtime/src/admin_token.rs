@@ -43,7 +43,12 @@ impl AdminToken {
     /// Returns the error if the operating system has no random numbers.
     pub fn generate() -> io::Result<Self> {
         let mut bytes = [0_u8; RANDOM_BYTES];
-        getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the admin token is key material, so it reads the operating system's random source"
+        )]
+        let filled = getrandom::fill(&mut bytes);
+        filled.map_err(io::Error::other)?;
         let mut value = String::with_capacity(ADMIN_TOKEN_PREFIX.len() + 2 * RANDOM_BYTES);
         value.push_str(ADMIN_TOKEN_PREFIX);
         for byte in bytes {
