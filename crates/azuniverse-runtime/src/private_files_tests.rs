@@ -225,6 +225,39 @@ mod windows {
     }
 
     #[test]
+    fn who_cannot_open_the_database_leaves_side_files_untouched() -> TestResult {
+        let folder = open_folder()?;
+        let path = |name: &str| folder.path().join(name);
+        fs::write(path("x.db"), "x")?;
+        icacls(
+            &path("x.db"),
+            &["/inheritance:r", "/grant", &format!("{STRANGER}:F")],
+        )?;
+        assert!(fs::File::open(path("x.db")).is_err());
+        assert!(keep_database_private(&path("x.db")).is_err());
+        for name in ["x.db-wal", "x.db-shm"] {
+            assert!(!path(name).exists(), "{name}");
+            fs::write(path(name), b"")?;
+        }
+        fs::write(path("x.db-shm"), b"the owner's index")?;
+        assert!(keep_database_private(&path("x.db")).is_err());
+        assert_eq!(fs::read(path("x.db-wal"))?, b"");
+        assert_eq!(fs::read(path("x.db-shm"))?, b"the owner's index");
+        Ok(())
+    }
+
+    #[test]
+    fn a_database_that_is_not_a_file_leaves_no_side_files_behind() -> TestResult {
+        let folder = open_folder()?;
+        let database = folder.path().join("x.db");
+        fs::create_dir(&database)?;
+        assert!(keep_database_private(&database).is_err());
+        assert!(!folder.path().join("x.db-wal").exists());
+        assert!(!folder.path().join("x.db-shm").exists());
+        Ok(())
+    }
+
+    #[test]
     fn a_neighbour_that_nobody_may_read_does_not_stop_the_protection() -> TestResult {
         let folder = open_folder()?;
         let path = |name: &str| folder.path().join(name);
@@ -496,7 +529,7 @@ mod windows {
 mod unix {
     use std::os::unix::fs::PermissionsExt as _;
 
-    use super::super::system::folder_problem;
+    use super::super::system::{advice, folder_problem};
     use super::*;
 
     fn mode(path: &Path) -> io::Result<u32> {
@@ -559,11 +592,106 @@ mod unix {
         fs::write(path("x.db-wal"), "content")?;
         set(&path("x.db"), 0o644)?;
         assert!(!keep_database_private(&path("x.db"))?);
-        for name in ["x.db", "x.db-wal", "x.db-shm"] {
+        for name in ["x.db", "x.db-wal"] {
             assert_eq!(mode(&path(name))?, 0o600, "{name}");
         }
         assert_eq!(fs::read(path("x.db-wal"))?, b"content");
         Ok(())
+    }
+
+    /// Two users who take turns: whoever can't open the database must not leave side files behind.
+    #[test]
+    fn side_files_are_left_to_sqlite_and_only_useless_ones_go() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let path = |name: &str| folder.path().join(name);
+        assert!(keep_database_private(&path("x.db"))?);
+        assert!(!path("x.db-wal").exists() && !path("x.db-shm").exists());
+        for (content, closed, stays) in [("", true, false), ("", false, true), ("x", true, true)] {
+            fs::write(path("x.db-wal"), content)?;
+            set(&path("x.db-wal"), if closed { 0 } else { 0o600 })?;
+            // The administrator can open every file.
+            let refused = fs::File::open(path("x.db-wal")).is_err();
+            assert!(!keep_database_private(&path("x.db"))?);
+            assert_eq!(
+                path("x.db-wal").exists(),
+                stays || !refused,
+                "{content:?}, closed: {closed}"
+            );
+        }
+        Ok(())
+    }
+
+    /// The owner may have the database open in another program, which uses the empty log.
+    #[test]
+    fn who_cannot_open_the_database_deletes_nothing() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let path = |name: &str| folder.path().join(name);
+        for name in ["x.db", "x.db-wal", "x.db-shm"] {
+            fs::write(path(name), "")?;
+            set(&path(name), 0)?;
+        }
+        keep_database_private(&path("x.db"))?;
+        for name in ["x.db", "x.db-wal", "x.db-shm"] {
+            // The administrator can open the database.
+            let allowed = fs::File::open(path("x.db")).is_ok();
+            assert!(allowed || path(name).exists(), "{name} is gone");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn side_files_stay_open_while_the_database_does() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let path = |name: &str| folder.path().join(name);
+        fs::write(path("target"), "x")?;
+        // Like the database of another user, a link can't be made private.
+        std::os::unix::fs::symlink(path("target"), path("x.db"))?;
+        fs::write(path("x.db-wal"), "content")?;
+        set(&path("x.db-wal"), 0o666)?;
+        keep_database_private(&path("x.db"))?;
+        assert_eq!(mode(&path("x.db-wal"))?, 0o666);
+        Ok(())
+    }
+
+    #[test]
+    fn a_dangling_link_is_not_private() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let link = folder.path().join("key");
+        std::os::unix::fs::symlink(folder.path().join("missing"), &link)?;
+        assert!(keep_private(&link).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_advice_does_not_lock_out_the_product() {
+        // With rootless Podman, only a folder of user 0 belongs to whoever reads the advice.
+        for (owner, user, unshare) in [(1001, 1001, true), (1001, 0, true), (0, 0, false)] {
+            let text = advice("/data", owner, Some(user));
+            assert!(
+                text.contains("an administrator: `chmod go-w '/data'`"),
+                "{text}"
+            );
+            assert!(!text.contains("chown"), "{text}");
+            assert_eq!(text.contains("podman unshare"), unshare, "{text}");
+        }
+        let text = advice("/data", 0, Some(65532));
+        assert!(
+            text.contains("chown 65532 '/data' && chmod go-w '/data'"),
+            "{text}"
+        );
+        assert!(text.contains("podman unshare"), "{text}");
+        let unknown_user = advice("/data", 1001, None);
+        assert!(unknown_user.contains("user could not be determined"));
+        assert!(!unknown_user.contains("chown") && !unknown_user.contains("chmod"));
+    }
+
+    #[test]
+    fn the_advice_quotes_the_folder_for_the_shell() {
+        let text = advice("/srv/it's", 1001, Some(65532));
+        assert!(
+            text.contains(r"chown 65532 '/srv/it'\''s' && chmod go-w '/srv/it'\''s'"),
+            "{text}"
+        );
     }
 
     #[test]

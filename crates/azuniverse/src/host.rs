@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Map;
 use tokio::net::TcpListener;
 
-use crate::{admin_api, ca, cli::HostArgs, observe};
+use crate::{admin_api, ca, cli::HostArgs, observe, storage_auth::AccountKey};
 
 pub(crate) const PRODUCT: &str = "azuniverse";
 const TOKEN_TTL: Duration = Duration::from_secs(3_600);
@@ -52,6 +52,8 @@ pub struct HostState {
     pub listener_ports: Vec<u16>,
     pub admin_loopback: bool,
     pub clock: Option<TestClock>,
+    /// The time the host serves: the test clock when enabled, else the system clock.
+    pub now: Arc<dyn Clock>,
     pub faults: Option<Faults>,
     pub requests: RequestLog,
     pub registry: ServiceRegistry,
@@ -59,6 +61,7 @@ pub struct HostState {
     pub checkpoint_capacity: usize,
     pub identity_env: Option<IdentityEnvironment>,
     pub ca_bundle: String,
+    pub storage_key: AccountKey,
 }
 
 /// The running shared services.
@@ -100,7 +103,11 @@ impl Running {
 /// # Errors
 ///
 /// Fails for unsafe options, unusable data directories or bind errors.
-pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, AppError> {
+pub async fn start(
+    config: &RuntimeConfig,
+    args: &HostArgs,
+    account_key: AccountKey,
+) -> Result<Running, AppError> {
     if config.seed.is_some() {
         return Err(ohno::app_err!(
             "the host has no seed file; pass --seed to products instead"
@@ -226,6 +233,7 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
         listener_ports,
         admin_loopback: config.admin_addr.ip().is_loopback(),
         clock: test_clock,
+        now: Arc::clone(&clock),
         faults,
         requests,
         registry,
@@ -233,6 +241,7 @@ pub async fn start(config: &RuntimeConfig, args: &HostArgs) -> Result<Running, A
         checkpoint_capacity: args.checkpoint_capacity,
         identity_env,
         ca_bundle: ca_bundle.display().to_string(),
+        storage_key: account_key,
     });
 
     let shutdown = Shutdown::new();

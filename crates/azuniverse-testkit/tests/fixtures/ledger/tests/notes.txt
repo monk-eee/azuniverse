@@ -1,0 +1,1 @@
+Not Rust, so not scanned: // covers: demo-vault PurgeDeletedSecret

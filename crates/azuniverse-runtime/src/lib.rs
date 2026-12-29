@@ -19,6 +19,9 @@
 //!   thread-per-core `arty` execution with a 1-thread passive Tokio reactor
 //!   (Azuifer ADR-0082), opt-in Seismograph monitor, `anyspawn` task spawning,
 //!   and component health probes.
+//! - [`OperationId`], [`Unsupported`] and [`UnmatchedFallback`]: a stable name for
+//!   each product operation, and a refusal that names the operation, never
+//!   succeeds, and uses the product's own error body (ADR-0024).
 //! - [`PanicGuard`]: keeps the product running after a panic in one request or
 //!   connection. Products opt in once their locks and clean-up are safe.
 //! - Feature `axum` (enabled by default): [`Admin`], [`bind_admin`],
@@ -62,6 +65,7 @@ mod shutdown;
 mod threads;
 #[cfg(feature = "tls")]
 mod tls_listener;
+mod unsupported;
 
 #[cfg(feature = "axum")]
 pub use admin::{
@@ -97,4 +101,8 @@ pub use shutdown::{Shutdown, shutdown_on_signal};
 #[cfg(feature = "tls")]
 pub use tls_listener::{TlsConnection, TlsListener};
 pub use tracing_subscriber::filter::LevelFilter;
+pub use unsupported::{
+    ErrorBody, ErrorEnvelope, InvalidOperationIds, MAX_NAMED_PATH_CHARS, OperationId, Requested,
+    UnmatchedFallback, Unsupported, UnsupportedStatus, check_operation_ids,
+};
 pub use {anyspawn, arty, fundle, ohno, rallocator, seismograph};

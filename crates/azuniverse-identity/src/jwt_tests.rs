@@ -28,6 +28,10 @@ pub(crate) fn rsa_jwks(kid: &str) -> Result<String, Box<dyn std::error::Error>> 
     ))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ring signs and generates test keys only with the operating system's RNG"
+)]
 pub(crate) fn rs256(header: &str, claims: &str) -> Result<String, Box<dyn std::error::Error>> {
     let input = format!(
         "{}.{}",
@@ -46,6 +50,10 @@ pub(crate) fn rs256(header: &str, claims: &str) -> Result<String, Box<dyn std::e
     Ok(format!("{input}.{}", URL_SAFE_NO_PAD.encode(signature)))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ring signs and generates test keys only with the operating system's RNG"
+)]
 fn p256_key() -> Result<EcdsaKeyPair, Box<dyn std::error::Error>> {
     let rng = SystemRandom::new();
     let der =
@@ -56,6 +64,10 @@ fn p256_key() -> Result<EcdsaKeyPair, Box<dyn std::error::Error>> {
     )
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ring signs and generates test keys only with the operating system's RNG"
+)]
 fn es256(
     key: &EcdsaKeyPair,
     header: &str,

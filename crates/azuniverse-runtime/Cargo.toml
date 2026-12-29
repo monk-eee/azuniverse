@@ -33,6 +33,10 @@ required-features = ["axum"]
 name = "unread_log"
 required-features = ["axum"]
 
+[[test]]
+name = "unsupported"
+required-features = ["axum"]
+
 [dependencies]
 anyspawn.workspace = true
 arty.workspace = true

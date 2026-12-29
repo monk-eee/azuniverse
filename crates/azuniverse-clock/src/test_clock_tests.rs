@@ -36,6 +36,10 @@ fn controlled_clock_follows_its_tick_control_plus_the_offset() -> TestResult {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "checks SystemClock against the host clock it wraps"
+)]
 fn system_clock_reads_tick_system_time() {
     let before = to_unix_millis(SystemTime::now());
     let read = crate::SystemClock.now_millis();
