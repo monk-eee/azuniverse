@@ -5,6 +5,13 @@ a patch release never does.
 
 ## Unreleased
 
+**New: products can serve local host names with their own certificate each.**
+`azuniverse_tls::HostCertificates` picks a certificate by the name the client asks for,
+for names under `localhost` such as `*.vault.example.localhost`, and issues it from the
+local certificate authority. Products use it so SDKs can keep their security checks on
+(ADR-0026). `TlsError` gains `NonLocalName` and `TooManyHostPatterns`, so a `match` that
+lists every variant needs a new arm; this ships in a minor release.
+
 **Containers that get only the certificate as a file of the host start again.** With 0.3.9,
 a product stopped with "Device or resource busy" if you mounted only `<product>-ca.pem`
 and the file was empty or held something else. The certificate is written into that file
@@ -31,6 +38,37 @@ in the container. The warning also quotes folder names containing an apostrophe.
 
 On Windows, if the database can't be opened for writing, startup fails without
 changing its SQLite side files. A dangling link is no longer treated as private.
+
+**For product owners: update these crates together with Azuniverse.** They are part of
+its API, so a product that names an older version itself won't compile:
+
+- `rusqlite` 0.44 (`azuniverse-store`)
+- `anyspawn` 0.14 (`azuniverse-runtime` and `azuniverse-store`)
+- `arty` 0.9 and `rallocator` 0.6 (`azuniverse-runtime`)
+
+**The request log follows the test clock.** With `--test-clock`, `azuniverse` stamped the
+identity requests in its log with the computer's time. They now carry the test clock's time,
+like everything else the host serves. `azuniverse serve` and `azuniverse up` read
+`AZUIFER_ACCOUNT_KEY` once when they start, and a new check in CI makes sure no code reads
+the computer's clock, randomness or environment where it should take them from the caller
+([ADR-0023](docs/adr.d/0023-enforce-injected-time-randomness-and-configuration.md)).
+
+**For product authors: name operations and generate coverage ledgers**
+([ADR-0024](docs/adr.d/0024-name-operations-and-generate-coverage-ledgers.md)).
+`azuniverse-runtime` adds `OperationId` and `Unsupported`, and
+`UnmatchedFallback` answers a request no route matches with 501, or another
+4xx or 5xx status, and a body in the product's own error format that names the
+operation. It never answers 2xx. `azuniverse-testkit` adds `Ledger`, which
+builds an operation ledger from a pinned list, the product's operation table and
+`// covers:` markers on tests, and finds a stale checked-in ledger. Nothing
+changes until a product adopts them.
+
+- `azuniverse-store`: opt-in entry versions and conditional writes. Add
+  `versions_migration` to a schema, then use `Store::write_if` and
+  `Store::delete_if` with a `Precondition` (`If-Match` and `If-None-Match`,
+  by version or `*`); a failed precondition returns `PreconditionFailed`
+  and changes nothing. `Store::versions` lists every entry's version
+  ([ADR-0025](docs/adr.d/0025-store-entry-versions-and-conditional-writes.md)).
 
 ## [0.3.9] - 2026-12-24
 

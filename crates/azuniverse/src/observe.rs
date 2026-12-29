@@ -2,7 +2,7 @@
 
 use std::{
     sync::Arc,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 use axum::{
@@ -25,6 +25,10 @@ pub async fn identity(
     request: Request,
     next: Next,
 ) -> Response {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "request latency starts on the host's monotonic clock, not the service clock"
+    )]
     let started = Instant::now();
     let method = request.method().as_str().to_owned();
     let path = request.uri().path().to_owned();
@@ -77,6 +81,11 @@ pub async fn identity(
     if let Ok(value) = HeaderValue::from_str(&request_id) {
         response.headers_mut().insert("x-ms-request-id", value);
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "request latency must use the same host monotonic clock as its start"
+    )]
+    let elapsed = started.elapsed();
     // The request log is diagnostic; a failure to record must not fail the request.
     let _ = host.requests.record(
         &Seen {
@@ -89,9 +98,9 @@ pub async fn identity(
             client_request_id: &client_request_id,
             status: response.status().as_u16(),
             error_code: &error_code,
-            elapsed: started.elapsed(),
+            elapsed,
         },
-        SystemTime::now(),
+        host.now.now(),
     );
     response
 }

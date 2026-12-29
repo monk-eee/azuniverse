@@ -22,6 +22,7 @@ pub const DEVSTORE_KEY: &str =
 pub const DEFAULT_STORAGE_VERSION: &str = "2023-11-03";
 
 /// Optional environment variable overriding the signing key for `devstoreaccount1`.
+/// `main` reads it once at startup into an [`AccountKey`].
 pub const ACCOUNT_KEY_ENV: &str = "AZUIFER_ACCOUNT_KEY";
 
 const SIGNED_HEADERS: [&str; 11] = [
@@ -47,6 +48,7 @@ pub fn maybe_sign_storage_request(
     headers: &mut Vec<(String, String)>,
     body_len: usize,
     now: SystemTime,
+    key: &AccountKey,
 ) {
     if endpoint.is_some_and(|e| e.eq_ignore_ascii_case("admin")) {
         return;
@@ -71,7 +73,7 @@ pub fn maybe_sign_storage_request(
         return;
     }
 
-    let Some(key_bytes) = resolve_signing_key() else {
+    let Some(key_bytes) = key.0.as_deref() else {
         return;
     };
 
@@ -112,23 +114,44 @@ pub fn maybe_sign_storage_request(
         )
     };
 
-    let sig = sign_hmac_sha256(&key_bytes, &string_to_sign);
+    let sig = sign_hmac_sha256(key_bytes, &string_to_sign);
     headers.push((
         "authorization".to_owned(),
         format!("{scheme} {account}:{sig}"),
     ));
 }
 
-fn resolve_signing_key() -> Option<Vec<u8>> {
-    if let Ok(raw) = std::env::var(ACCOUNT_KEY_ENV) {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty()
-            && let Ok(decoded) = STANDARD.decode(trimmed)
-        {
-            return Some(decoded);
-        }
+/// The key the explorer signs `devstoreaccount1` requests with.
+///
+/// `main` builds it once at startup from [`ACCOUNT_KEY_ENV`]
+/// and the host passes it to each request, so a request never reads the
+/// process environment.
+#[derive(Clone)]
+pub struct AccountKey(Option<Vec<u8>>);
+
+impl AccountKey {
+    /// The key a base64 value names, or [`DEVSTORE_KEY`] when the value is
+    /// missing, blank or not base64.
+    #[must_use]
+    pub fn from_value(raw: Option<&str>) -> Self {
+        let custom = raw
+            .map(str::trim)
+            .filter(|trimmed| !trimmed.is_empty())
+            .and_then(|trimmed| STANDARD.decode(trimmed).ok());
+        Self(custom.or_else(|| STANDARD.decode(DEVSTORE_KEY).ok()))
     }
-    STANDARD.decode(DEVSTORE_KEY).ok()
+}
+
+impl Default for AccountKey {
+    fn default() -> Self {
+        Self::from_value(None)
+    }
+}
+
+impl std::fmt::Debug for AccountKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AccountKey(..)")
+    }
 }
 
 fn split_path_query(upstream_path: &str) -> (&str, Option<&str>) {
@@ -383,6 +406,7 @@ mod tests {
             &mut headers,
             0,
             fixed,
+            &AccountKey::from_value(None),
         );
         let auth = header_value(&headers, "authorization").unwrap_or("");
         assert!(
@@ -399,6 +423,7 @@ mod tests {
             &mut pre_auth,
             0,
             fixed,
+            &AccountKey::from_value(None),
         );
         assert_eq!(
             header_value(&pre_auth, "authorization"),
@@ -414,6 +439,7 @@ mod tests {
             &mut sas_headers,
             0,
             fixed,
+            &AccountKey::from_value(None),
         );
         assert!(header_value(&sas_headers, "authorization").is_none());
 
@@ -426,7 +452,51 @@ mod tests {
             &mut admin_headers,
             0,
             fixed,
+            &AccountKey::from_value(None),
         );
         assert!(header_value(&admin_headers, "authorization").is_none());
+    }
+
+    fn table_authorization(key: &AccountKey) -> Option<String> {
+        let mut headers = Vec::new();
+        maybe_sign_storage_request(
+            Some("table"),
+            "GET",
+            "/devstoreaccount1/Tables",
+            &mut headers,
+            0,
+            UNIX_EPOCH + Duration::from_secs(1_797_588_000),
+            key,
+        );
+        header_value(&headers, "authorization").map(str::to_owned)
+    }
+
+    #[test]
+    fn a_configured_account_key_signs_the_request() {
+        let custom = STANDARD.encode(b"a-custom-account-key");
+        let auth = table_authorization(&AccountKey::from_value(Some(&format!(" {custom} "))));
+        let canonical = "Fri, 18 Dec 2026 10:00:00 GMT\n/devstoreaccount1/devstoreaccount1/Tables";
+        let tag = hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, b"a-custom-account-key"),
+            canonical.as_bytes(),
+        );
+        assert_eq!(
+            auth.as_deref(),
+            Some(format!("SharedKeyLite devstoreaccount1:{}", STANDARD.encode(tag)).as_str())
+        );
+        assert_ne!(auth, table_authorization(&AccountKey::from_value(None)));
+    }
+
+    #[test]
+    fn a_missing_blank_or_invalid_account_key_signs_with_the_emulator_key() {
+        let emulator = table_authorization(&AccountKey::from_value(Some(DEVSTORE_KEY)));
+        assert!(emulator.is_some());
+        for raw in [None, Some(""), Some("   "), Some("not base64!")] {
+            assert_eq!(
+                table_authorization(&AccountKey::from_value(raw)),
+                emulator,
+                "{raw:?}"
+            );
+        }
     }
 }

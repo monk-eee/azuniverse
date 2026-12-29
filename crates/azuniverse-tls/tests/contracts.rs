@@ -763,6 +763,10 @@ print("strict-ok")
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Python checks the certificates against the host clock"
+)]
 fn python_313_strict_x509_handshake_accepts_generated_ca_leaf_and_self_signed_leaf() {
     let Some(python) = find_python_313_plus() else {
         return;

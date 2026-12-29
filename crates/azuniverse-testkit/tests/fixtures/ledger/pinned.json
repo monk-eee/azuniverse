@@ -1,0 +1,15 @@
+{
+  "service": "demo-vault",
+  "spec": {
+    "source": "example/rest-specs demo-vault.json",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "api_version": "2025-07-01"
+  },
+  "operations": [
+    { "id": "SetSecret", "method": "PUT", "path": "/secrets/{name}" },
+    { "id": "GetSecret", "method": "GET", "path": "/secrets/{name}/{version}" },
+    { "id": "DeleteSecret", "method": "DELETE", "path": "/secrets/{name}" },
+    { "id": "PurgeDeletedSecret", "method": "DELETE", "path": "/deletedsecrets/{name}" },
+    { "id": "GetSecrets" }
+  ]
+}
