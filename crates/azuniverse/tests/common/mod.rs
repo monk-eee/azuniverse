@@ -5,6 +5,7 @@ use std::{
     error::Error,
     io::{BufRead as _, BufReader, Read as _, Write as _},
     net::TcpStream,
+    path::PathBuf,
     process::{Child, ChildStdin, Command, ExitStatus, Output, Stdio},
     thread,
     time::{Duration, Instant},
@@ -16,19 +17,40 @@ pub type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 pub const BIN: &str = env!("CARGO_BIN_EXE_azuniverse");
 pub const WAIT: Duration = Duration::from_secs(30);
 pub const UI: (&str, &str) = ("x-azuniverse-ui", "1");
+pub const TOKEN: &str = "test-host-admin-token-0123456789abcdef";
+pub const BEARER: (&str, &str) = (
+    "Authorization",
+    "Bearer test-host-admin-token-0123456789abcdef",
+);
 
 pub struct Host {
     pub child: Child,
     pub stdin: Option<ChildStdin>,
     pub admin: String,
+    pub admin_token_file: Option<PathBuf>,
     pub workbench: Option<String>,
     pub identity: Option<String>,
 }
 
 impl Host {
     pub fn start(args: &[&str], envs: &[(&str, &str)]) -> TestResult<Self> {
-        let mut child = Command::new(BIN)
+        Self::start_with_token(args, envs, Some(TOKEN))
+    }
+
+    pub fn start_with_token(
+        args: &[&str],
+        envs: &[(&str, &str)],
+        token: Option<&str>,
+    ) -> TestResult<Self> {
+        let mut command = Command::new(BIN);
+        command.env_remove("AZUNIVERSE_ADMIN_TOKEN");
+        if let Some(token) = token {
+            command.env("AZUNIVERSE_ADMIN_TOKEN", token);
+        }
+        let mut child = command
             .args(args)
+            .env_remove("AZUNIVERSE_ADMIN_BIND")
+            .env_remove("AZUNIVERSE_ADMIN_TOKEN_FILE")
             .envs(envs.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -38,10 +60,13 @@ impl Host {
         let stdout = child.stdout.take().ok_or("no stdout")?;
         let mut lines = BufReader::new(stdout).lines();
         let (mut admin, mut identity, mut workbench) = (None, None, None);
+        let mut admin_token_file = None;
         loop {
             let line = lines.next().ok_or("host exited before it was ready")??;
             if let Some(url) = line.strip_prefix("admin: ") {
                 admin = Some(url.to_owned());
+            } else if let Some(path) = line.strip_prefix("admin token file: ") {
+                admin_token_file = Some(PathBuf::from(path));
             } else if let Some(url) = line.strip_prefix("identity: ") {
                 identity = Some(url.to_owned());
             } else if let Some(url) = line.strip_prefix("workbench: ") {
@@ -56,6 +81,7 @@ impl Host {
             child,
             stdin,
             admin: admin.ok_or("no admin URL")?,
+            admin_token_file,
             workbench,
             identity,
         })
@@ -109,6 +135,13 @@ pub fn http(
 ) -> TestResult<Reply> {
     let authority = base.strip_prefix("http://").ok_or("not http")?;
     let mut fields = vec![("Host", authority)];
+    if !matches!(path, "/healthz" | "/readyz")
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+    {
+        fields.push(BEARER);
+    }
     fields.extend_from_slice(headers);
     raw_http(base, method, path, &fields, body)
 }
@@ -159,7 +192,13 @@ pub fn post(base: &str, path: &str, body: &str) -> TestResult<Reply> {
 }
 
 pub fn run(args: &[&str]) -> TestResult<Output> {
-    Ok(Command::new(BIN).args(args).stdin(Stdio::null()).output()?)
+    Ok(Command::new(BIN)
+        .args(args)
+        .env_remove("AZUNIVERSE_ADMIN_BIND")
+        .env_remove("AZUNIVERSE_ADMIN_TOKEN_FILE")
+        .env("AZUNIVERSE_ADMIN_TOKEN", TOKEN)
+        .stdin(Stdio::null())
+        .output()?)
 }
 
 pub fn eventually(mut check: impl FnMut() -> TestResult<bool>) -> TestResult {

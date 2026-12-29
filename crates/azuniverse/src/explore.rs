@@ -225,6 +225,18 @@ async fn forward_explore(
     };
 
     let mut forward_headers = collect_forward_headers(&incoming_headers);
+    let admin_target = endpoint_override.as_deref().map_or_else(
+        || service.endpoints.is_empty(),
+        |endpoint| endpoint.eq_ignore_ascii_case("admin"),
+    );
+    if admin_target
+        && !forward_headers
+            .iter()
+            .any(|(name, _)| name == "authorization")
+        && let Some(bearer) = service_bearer(&host, &service)
+    {
+        forward_headers.push(("authorization".to_owned(), bearer));
+    }
     if service_name.eq_ignore_ascii_case("azuifer") {
         if method == Method::PUT {
             if endpoint_override.as_deref() == Some("files")
@@ -419,13 +431,20 @@ fn build_upstream_path(raw_path: &str, query: Option<&str>) -> Option<String> {
     Some(path)
 }
 
+/// The request headers the explorer passes on. `Authorization` holds the
+/// host's admin token, so it never leaves the host; a caller sends the
+/// upstream service's own `Authorization` as [`UPSTREAM_AUTHORIZATION`].
 fn collect_forward_headers(headers: &HeaderMap) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (name, value) in headers {
         let lower = name.as_str().to_ascii_lowercase();
-        if !is_safe_request_header(&lower) {
+        let lower = if lower == UPSTREAM_AUTHORIZATION {
+            "authorization".to_owned()
+        } else if is_safe_request_header(&lower) {
+            lower
+        } else {
             continue;
-        }
+        };
         if let Ok(text) = value.to_str() {
             out.push((lower, text.to_owned()));
         }
@@ -433,12 +452,14 @@ fn collect_forward_headers(headers: &HeaderMap) -> Vec<(String, String)> {
     out
 }
 
+/// The header whose value the explorer forwards as `Authorization`.
+const UPSTREAM_AUTHORIZATION: &str = "x-azuniverse-upstream-authorization";
+
 fn is_safe_request_header(lower: &str) -> bool {
     matches!(
         lower,
         "accept"
             | "content-type"
-            | "authorization"
             | "if-match"
             | "if-none-match"
             | "range"
@@ -520,7 +541,10 @@ async fn fleet(State(host): Host) -> Response {
     let mut handles = Vec::with_capacity(registered_services.len());
     for service in registered_services {
         let ca = ca_bundle.clone();
-        handles.push(exec::spawn_blocking(move || probe_service(service, &ca)));
+        let bearer = service_bearer(&host, &service);
+        handles.push(exec::spawn_blocking(move || {
+            probe_service(service, bearer.as_deref(), &ca)
+        }));
     }
 
     let mut services = Vec::with_capacity(handles.len());
@@ -718,7 +742,8 @@ fn probe_local_default(
         return None;
     }
 
-    // If /status reports a different product name, avoid mis-registering an unrelated local app.
+    // Avoid registering an unrelated local app. A product whose admin API
+    // needs a token names itself in the challenge's realm instead of /status.
     if let Ok(reply) = client::send_loopback(
         &admin_url,
         "GET",
@@ -727,12 +752,24 @@ fn probe_local_default(
         &[],
         discover_timeout,
         Some(ca_bundle),
-    ) && (200..300).contains(&reply.status)
-        && let Ok(parsed) = serde_json::from_slice::<Value>(&reply.body)
-        && let Some(product) = parsed.get("product").and_then(Value::as_str)
-        && !product.eq_ignore_ascii_case(spec.service)
-    {
-        return None;
+    ) {
+        let product = if reply.status == 401 {
+            reply.challenge.as_deref().and_then(challenge_product)
+        } else if (200..300).contains(&reply.status) {
+            serde_json::from_slice::<Value>(&reply.body)
+                .ok()
+                .and_then(|parsed| {
+                    parsed
+                        .get("product")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+        } else {
+            None
+        };
+        if product.is_some_and(|product| !product.eq_ignore_ascii_case(spec.service)) {
+            return None;
+        }
     }
 
     Some(announce(spec))
@@ -752,10 +789,29 @@ fn announce(spec: &LocalDefaultSpec) -> ServiceAnnouncement {
             })
             .collect(),
         connection_strings: Vec::new(),
+        admin_token: None,
     }
 }
 
-fn probe_service(service: ServiceSnapshot, ca_bundle: &std::path::Path) -> Value {
+/// The product named by an admin API's challenge, `Bearer realm="<product> admin"`.
+fn challenge_product(challenge: &str) -> Option<String> {
+    let realm = challenge.split("realm=\"").nth(1)?.split('"').next()?;
+    realm.strip_suffix(" admin").map(str::to_owned)
+}
+
+/// The `Authorization` value for a registered service's admin API.
+fn service_bearer(host: &HostState, service: &ServiceSnapshot) -> Option<String> {
+    host.registry
+        .admin_target(&service.name)
+        .filter(|target| target.admin_url == service.admin_url)
+        .and_then(|target| target.bearer())
+}
+
+fn probe_service(
+    service: ServiceSnapshot,
+    bearer: Option<&str>,
+    ca_bundle: &std::path::Path,
+) -> Value {
     let mut state = "unknown";
     let mut ready = false;
     let mut latency_ms: Option<u64> = None;
@@ -809,12 +865,16 @@ fn probe_service(service: ServiceSnapshot, ca_bundle: &std::path::Path) -> Value
             }
         }
 
+        let auth: Vec<(&str, &str)> = bearer
+            .map(|value| ("authorization", value))
+            .into_iter()
+            .collect();
         if ready
             && let Ok(reply) = client::send_loopback(
                 admin_url,
                 "GET",
                 "/status",
-                &[],
+                &auth,
                 &[],
                 PROBE_TIMEOUT,
                 Some(ca_bundle),
@@ -892,8 +952,9 @@ async fn traces(State(host): Host, Query(query): Query<TraceQuery>) -> Response 
         }
         let ca = ca_bundle.clone();
         let name = service.name.clone();
+        let bearer = service_bearer(&host, &service);
         handles.push(exec::spawn_blocking(move || {
-            fetch_service_traces(&name, &admin_url, &ca)
+            fetch_service_traces(&name, &admin_url, bearer.as_deref(), &ca)
         }));
     }
 
@@ -924,13 +985,18 @@ async fn traces(State(host): Host, Query(query): Query<TraceQuery>) -> Response 
 fn fetch_service_traces(
     service_name: &str,
     admin_url: &str,
+    bearer: Option<&str>,
     ca_bundle: &std::path::Path,
 ) -> Option<(String, Vec<Value>)> {
+    let auth: Vec<(&str, &str)> = bearer
+        .map(|value| ("authorization", value))
+        .into_iter()
+        .collect();
     let reply = client::send_loopback(
         admin_url,
         "GET",
         "/requests?limit=200",
-        &[],
+        &auth,
         &[],
         PROBE_TIMEOUT,
         Some(ca_bundle),

@@ -11,8 +11,23 @@ and graceful shutdown. The Oxidizer runtime bootstrap uses `arty` and
 any port, and refuses requests that another website sends. If the listener
 isn't bound to loopback, it also answers IP addresses, single-label names such
 as Compose services, and private suffixes. `/healthz` and `/readyz` answer any
-name, for container probes. Everything else gets 403. This isn't
-authentication: any local program can call the admin API.
+name, for container probes. Invalid hosts or origins get 403. The two probes
+need no token; all other admin routes (including `/status`) need a bearer
+credential. Missing or invalid credentials get a 401 bearer challenge.
+
+The admin address follows the data listener on loopback. With a non-loopback
+data bind, it defaults to `127.0.0.1`; use `--admin-bind same` or
+`<PRODUCT>_ADMIN_BIND=same` to match data, never to bind more widely. Use
+`RuntimeConfig::require_admin_bind_choice` when a product option requires an
+explicit decision and `RuntimeConfig::log_admin_address` after binding.
+
+Set `RuntimeDefaults::product` and resolve the shared flags before starting.
+`load_admin_token` reads `--admin-token-file`, `<PRODUCT>_ADMIN_TOKEN_FILE`,
+or `<PRODUCT>_ADMIN_TOKEN`; otherwise it creates a private `admin-token`
+under the data location (a private temporary file for an in-memory instance).
+Call it before starting the async runtime or on a blocking worker.
+Use `config.admin_client()` in admin CLIs. Readiness-only callers can send
+an unauthenticated `GET /readyz`.
 
 To let operators add names, flatten the shared flag and pass it on:
 
@@ -24,7 +39,8 @@ struct Serve {
 }
 
 let names = std::env::var("MYPRODUCT_ALLOW_ADMIN_HOST").ok();
-let admin = Admin::new("myproduct", "1.0.0")
+let auth = config.load_admin_token()?;
+let admin = Admin::new("myproduct", "1.0.0", auth)
     .with_access(serve.access.resolve(names.as_deref())?);
 ```
 
@@ -32,7 +48,9 @@ let admin = Admin::new("myproduct", "1.0.0")
 `Admin::with_routes`: routes added to the router that `into_router` returns are
 not checked. If you call `into_router` yourself, use
 `AdminAccess::for_listener`. Servers that don't use `axum` call
-`AdminAccess::check` before routing.
+`AdminAccess::check` first, then `AdminAuth::check` before routing. Retain the
+challenge from `AdminUnauthorized::into_response`. Never log the token or
+raw Authorization headers. Include the token in the configured trace redactor.
 
 Before you refuse a request yourself, pass its body to `discard_body`. Otherwise
 a caller on Windows can get a dropped connection instead of your reply.
@@ -57,8 +75,8 @@ the user trusts as web pages.
 
 ```rust,ignore
 let access = serve.access.resolve(names.as_deref())?;
-let clock_routes = TestClockRoutes::new(config.test_clock, test_clock, access.clone());
-let admin = Admin::new("myproduct", "1.0.0")
+let clock_routes = TestClockRoutes::new(config.test_clock, test_clock, access.clone(), auth.clone());
+let admin = Admin::new("myproduct", "1.0.0", auth)
     .with_access(access)
     .with_routes(clock_routes.into_router());
 ```

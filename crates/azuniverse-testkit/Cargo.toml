@@ -9,6 +9,7 @@ readme = "README.md"
 description = "Sanitized cassette recording and scoped conformance evidence"
 
 [dependencies]
+azuniverse-runtime = { path = "../azuniverse-runtime", version = "=0.3.9", default-features = false }
 httpdate = "1"
 percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }

@@ -7,7 +7,9 @@ pub async fn guard(request: Request, next: Next) -> Result<Response, StatusCode>
     let path = request.uri().path();
     if !matches!(
         path,
-        "/ui"
+        "/healthz"
+            | "/readyz"
+            | "/ui"
             | paths::STATUS
             | paths::REQUESTS
             | paths::SERVICES

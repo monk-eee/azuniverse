@@ -63,6 +63,7 @@ tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 
 [dev-dependencies]
+azuniverse-testkit = { path = "../azuniverse-testkit", version = "=0.3.9" }
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 

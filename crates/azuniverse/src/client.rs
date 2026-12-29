@@ -23,8 +23,11 @@ pub const MAX_HEAD_BYTES: usize = 16 * 1024;
 pub struct Reply {
     pub status: u16,
     pub body: Vec<u8>,
+    /// The `WWW-Authenticate` value of a 401.
+    pub challenge: Option<String>,
 }
 
+#[cfg(test)]
 impl Reply {
     pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
@@ -256,12 +259,16 @@ fn parse(raw: &[u8]) -> Result<Reply, ClientError> {
         .and_then(|code| code.parse().ok())
         .ok_or(ClientError::Malformed)?;
     let mut chunked = false;
+    let mut challenge = None;
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
             let n = name.trim();
             let v = value.trim();
             if n.eq_ignore_ascii_case("transfer-encoding") && v.eq_ignore_ascii_case("chunked") {
                 chunked = true;
+            }
+            if n.eq_ignore_ascii_case("www-authenticate") {
+                challenge = Some(v.to_owned());
             }
         }
     }
@@ -274,7 +281,11 @@ fn parse(raw: &[u8]) -> Result<Reply, ClientError> {
     if body.len() > ADMIN_REPLY_BYTES {
         return Err(ClientError::TooLarge);
     }
-    Ok(Reply { status, body })
+    Ok(Reply {
+        status,
+        body,
+        challenge,
+    })
 }
 
 fn dechunk(mut input: &[u8]) -> Result<Vec<u8>, ClientError> {

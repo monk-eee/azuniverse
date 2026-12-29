@@ -110,29 +110,45 @@ async fn forward_clock_change(State(host): Host, request: Request, next: Next) -
 
 /// Applies the same clock call to every registered product, one at a time.
 async fn clock_changed(host: Arc<HostState>, path: String) -> Response {
-    let targets: Vec<(String, String)> = host
+    let targets: Vec<(String, String, Option<String>)> = host
         .registry
-        .snapshot()
-        .map(|snapshot| snapshot.services)
-        .unwrap_or_default()
+        .admin_targets()
         .into_iter()
         .filter(|service| service.name != PRODUCT && is_loopback_admin_url(&service.admin_url))
-        .map(|service| (service.name, service.admin_url))
+        .map(|service| {
+            let bearer = service.bearer();
+            (service.name, service.admin_url, bearer)
+        })
         .collect();
     let products = exec::spawn_blocking(move || {
         targets
             .into_iter()
-            .map(|(name, admin_url)| {
-                let headers = [(MUTATION_HEADER, "1"), ("content-type", "application/json")];
-                match client::send(&admin_url, "POST", &path, &headers, b"{}", FANOUT_TIMEOUT) {
+            .map(|(name, admin_url, bearer)| {
+                let mut headers =
+                    vec![(MUTATION_HEADER, "1"), ("content-type", "application/json")];
+                if let Some(bearer) = &bearer {
+                    headers.push(("authorization", bearer));
+                }
+                match client::send_loopback(
+                    &admin_url,
+                    "POST",
+                    &path,
+                    &headers,
+                    b"{}",
+                    FANOUT_TIMEOUT,
+                    None,
+                ) {
                     Ok(reply) => json!({ "service": name, "status": reply.status }),
                     Err(problem) => json!({ "service": name, "error": problem.to_string() }),
                 }
             })
             .collect::<Vec<_>>()
     })
-    .await
-    .unwrap_or_default();
+    .await;
+    let products = match products {
+        Ok(products) => products,
+        Err(problem) => return error(StatusCode::INTERNAL_SERVER_ERROR, problem),
+    };
     Json(json!({ "clock": clock_json(&host), "products": products })).into_response()
 }
 

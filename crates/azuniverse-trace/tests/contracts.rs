@@ -32,6 +32,20 @@ fn configured_secrets_are_masked_in_raw_base64_and_url_forms() {
 }
 
 #[test]
+fn masks_a_generated_admin_token_and_an_explicit_admin_token_field() {
+    let redactor = Redactor::default();
+    let token = format!("azadm_{}", "ab".repeat(32));
+    assert_eq!(
+        redactor.text(&format!("value [{token}]")),
+        "value [REDACTED]"
+    );
+    assert_eq!(
+        redactor.text(r#"{"admin_token":"operator-provisioned", "note":"public"}"#),
+        r#"{"admin_token":"REDACTED", "note":"public"}"#
+    );
+}
+
+#[test]
 fn masks_builtin_and_extra_names_without_redacting_longer_names() {
     let redactor = Redactor::default().masking(["CacheBust", ""]);
     for name in [

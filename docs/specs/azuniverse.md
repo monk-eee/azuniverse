@@ -48,6 +48,22 @@ Azuifer (Storage) already contains roughly a platform's worth of non-storage cod
 5. **Same flags, same meaning, everywhere.** `--in-memory`, `--location`, `--bind`, `--test-clock`, `--fault-injection`, `--seed` behave identically in every product.
 6. **Localhost-safe by default.** Everything binds to `127.0.0.1` unless the user explicitly says otherwise.
 
+### Admin listener and authentication
+
+[ADR-0018](../adr.d/0018-give-the-admin-listener-its-own-address.md) keeps the
+admin listener on `127.0.0.1` when data uses a non-loopback `--bind`, unless the
+operator selects `--admin-bind same` (or the matching `<PRODUCT>_ADMIN_BIND`
+variable). It follows an IPv4 or IPv6 loopback data bind. Features needing an
+explicit decision must reject the ambiguous configuration.
+
+[ADR-0031](../adr.d/0031-authenticate-the-admin-api.md) proposes per-instance
+bearer authentication in 0.4.0 on top of the Host and Origin policy.
+`/healthz` and `/readyz` stay open; `/status`, metrics and extension routes
+require the token. Use `--admin-token-file`, `<PRODUCT>_ADMIN_TOKEN_FILE` or
+`<PRODUCT>_ADMIN_TOKEN`. Without an override, the runtime creates a private
+`admin-token` file. Neither discovery snapshots nor environment exports carry
+the admin token.
+
 ---
 
 ## 3. Crates
@@ -159,7 +175,8 @@ A minimal role model products may opt into: role names mapped to allowed operati
   3. **Faults:** toggle rules on and off.
   4. **Checkpoints:** save and restore the host test clock and fault rules, not product data.
   5. **Services:** discovery view with endpoints and copy-able connection strings.
-- The UI only uses the public admin API; anything the UI can do, a script can do.
+- The static UI calls the authenticated admin API with a token held in page
+  memory; anything the UI can do, an authenticated script can do.
 
 ---
 

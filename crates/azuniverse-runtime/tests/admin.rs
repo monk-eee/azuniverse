@@ -12,14 +12,33 @@ use axum::Router;
 use axum::routing::{get, post};
 use azuniverse_clock::{Clock, TestClock, from_unix_millis};
 use azuniverse_runtime::{
-    Admin, AdminAccess, AdminResponse, ComponentReport, HealthProbe, HealthRegistry, Readiness,
-    Shutdown, TestClockRoutes, TestClockSetting, admin_get, bind_admin, serve_admin,
+    Admin, AdminAccess, AdminAuth, AdminClient, AdminResponse, AdminToken, ComponentReport,
+    HealthProbe, HealthRegistry, InvalidAdminToken, Readiness, Shutdown, TestClockRoutes,
+    TestClockSetting, admin_get, bind_admin, serve_admin,
 };
 use serde_json::{Map, Value, json};
 use std::sync::Mutex;
 use tokio::task::JoinHandle;
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
+
+const TOKEN: &str = "azadm_0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+const BEARER: (&str, &str) = (
+    "Authorization",
+    "Bearer azadm_0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+);
+
+fn token() -> Result<AdminToken, InvalidAdminToken> {
+    AdminToken::parse(TOKEN)
+}
+
+fn auth() -> Result<AdminAuth, InvalidAdminToken> {
+    Ok(AdminAuth::new("demo", token()?))
+}
+
+fn admin(version: &str) -> Result<Admin, InvalidAdminToken> {
+    Ok(Admin::new("demo", version, auth()?))
+}
 
 struct Running {
     url: String,
@@ -44,13 +63,35 @@ impl Running {
         })
     }
 
+    /// Sends `GET path` with the token.
     async fn get(&self, path: &str) -> Result<AdminResponse, Box<dyn Error + Send + Sync>> {
+        let (client, path) = (
+            AdminClient::new(self.url.clone(), Some(token()?)),
+            path.to_owned(),
+        );
+        Ok(tokio::task::spawn_blocking(move || client.get(&path)).await??)
+    }
+
+    /// Sends `GET path` without a token.
+    async fn get_open(&self, path: &str) -> Result<AdminResponse, Box<dyn Error + Send + Sync>> {
         let (url, path) = (self.url.clone(), path.to_owned());
         Ok(tokio::task::spawn_blocking(move || admin_get(&url, &path)).await??)
     }
 
-    /// Sends exactly these headers, so a test controls `Host` and `Origin`.
+    /// Sends these headers and the token.
     async fn raw(
+        &self,
+        request_line: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<(u16, String), Box<dyn Error + Send + Sync>> {
+        let mut with_token = headers.to_vec();
+        with_token.push(BEARER);
+        self.raw_exact(request_line, &with_token).await
+    }
+
+    /// Sends exactly these headers, so a test controls `Host`, `Origin` and
+    /// `Authorization`.
+    async fn raw_exact(
         &self,
         request_line: &str,
         headers: &[(&str, &str)],
@@ -91,13 +132,16 @@ async fn the_ready_made_clock_routes_answer_on_the_admin_listener() -> TestResul
         TestClockSetting::Running,
         Some(clock.clone()),
         AdminAccess::new(),
+        auth()?,
     );
-    let server =
-        Running::start(Admin::new("demo", "1.2.3").with_routes(routes.into_router())).await?;
+    let server = Running::start(admin("1.2.3")?.with_routes(routes.into_router())).await?;
     let host = server.url.trim_start_matches("http://").to_owned();
     let own = [("Host", host.as_str()), ("Content-Length", "0")];
 
     let line = "POST /clock/advance?by=PT1S HTTP/1.1";
+    let (status, reply) = server.raw_exact(line, &own).await?;
+    assert_eq!(status, 401, "{reply}");
+    assert_eq!(clock.now_millis(), 1_000, "a request without the token ran");
     let (status, reply) = server.raw(line, &own).await?;
     assert_eq!(status, 200, "{reply}");
     assert!(reply.contains(r#""unix_ms":2000"#), "{reply}");
@@ -116,8 +160,7 @@ async fn the_ready_made_clock_routes_answer_on_the_admin_listener() -> TestResul
 #[tokio::test]
 async fn health_and_readiness_follow_the_shared_flag() -> TestResult {
     let readiness = Readiness::new();
-    let server =
-        Running::start(Admin::new("demo", "1.2.3").with_readiness(readiness.clone())).await?;
+    let server = Running::start(admin("1.2.3")?.with_readiness(readiness.clone())).await?;
 
     let health = server.get("/healthz").await?;
     assert_eq!((health.status, health.body.as_str()), (200, "ok\n"));
@@ -145,7 +188,7 @@ async fn status_reports_shared_and_product_fields() -> TestResult {
         fields.insert("version".into(), json!("shadowed"));
         fields
     });
-    let admin = Admin::new("demo", "1.2.3")
+    let admin = admin("1.2.3")?
         .with_status_fields(fields)
         .with_clock(Arc::new(clock.clone()) as Arc<dyn Clock>);
     admin.readiness().set_ready(true);
@@ -181,7 +224,7 @@ async fn status_reports_shared_and_product_fields() -> TestResult {
 
 #[tokio::test]
 async fn metrics_exist_only_when_a_renderer_is_registered() -> TestResult {
-    let plain = Running::start(Admin::new("demo", "1")).await?;
+    let plain = Running::start(admin("1")?).await?;
     assert_eq!(plain.get("/metrics").await?.status, 404);
     plain.stop().await?;
 
@@ -191,7 +234,7 @@ async fn metrics_exist_only_when_a_renderer_is_registered() -> TestResult {
             uptime.as_secs()
         )
     });
-    let server = Running::start(Admin::new("demo", "1").with_metrics(renderer)).await?;
+    let server = Running::start(admin("1")?.with_metrics(renderer)).await?;
     let metrics = server.get("/metrics").await?;
     assert_eq!(metrics.status, 200);
     assert!(
@@ -210,7 +253,7 @@ async fn product_routes_extend_but_cannot_replace_shared_routes() -> TestResult 
         .route("/clock", get(|| async { "clock\n" }))
         .route("/healthz", get(|| async { "shadow\n" }));
     let fault_routes = Router::new().route("/faults", post(|| async { "armed\n" }));
-    let admin = Admin::new("demo", "1")
+    let admin = admin("1")?
         .with_routes(clock_routes)
         .with_routes(fault_routes);
     let server = Running::start(admin).await?;
@@ -225,7 +268,7 @@ async fn product_routes_extend_but_cannot_replace_shared_routes() -> TestResult 
 
 #[tokio::test]
 async fn shutdown_stops_serving_and_returns_cleanly() -> TestResult {
-    let server = Running::start(Admin::new("demo", "1")).await?;
+    let server = Running::start(admin("1")?).await?;
     assert_eq!(server.get("/healthz").await?.status, 200);
     let url = server.url.clone();
     server.stop().await?;
@@ -257,7 +300,7 @@ async fn component_health_gates_liveness_and_readiness_and_appears_in_status() -
             *current = report;
         }
     };
-    let admin = Admin::new("demo", "1").with_health(registry);
+    let admin = admin("1")?.with_health(registry);
     let readiness = admin.readiness();
     let server = Running::start(admin).await?;
 
@@ -306,7 +349,7 @@ async fn component_health_gates_liveness_and_readiness_and_appears_in_status() -
 
 #[tokio::test]
 async fn admin_without_a_registry_reports_no_health_object() -> TestResult {
-    let server = Running::start(Admin::new("demo", "1")).await?;
+    let server = Running::start(admin("1")?).await?;
     let status = status_json(&server.get("/status").await?)?;
     assert!(!status.contains_key("health"));
     server.stop().await
@@ -334,7 +377,7 @@ fn send_head(address: &str, headers: &str, size: usize) -> std::io::Result<TcpSt
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_post_gets_its_reason_when_the_body_comes_later() -> TestResult {
-    let server = Running::start(Admin::new("demo", "1")).await?;
+    let server = Running::start(admin("1")?).await?;
     let address = server.url.trim_start_matches("http://").to_owned();
     tokio::task::spawn_blocking(move || -> TestResult {
         for (headers, reason) in refused_posts(&address) {
@@ -362,7 +405,7 @@ async fn a_refused_post_gets_its_reason_when_the_body_comes_later() -> TestResul
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_post_without_its_body_is_answered_and_does_not_block_shutdown() -> TestResult {
-    let server = Running::start(Admin::new("demo", "1")).await?;
+    let server = Running::start(admin("1")?).await?;
     let address = server.url.trim_start_matches("http://").to_owned();
     let refused = refused_posts(&address);
     let mut waiting = Vec::new();
@@ -396,18 +439,17 @@ fn admin_requests_run_on_arty_worker_threads_not_tokio() -> TestResult {
             "/thread",
             get(|| async { std::thread::current().name().unwrap_or_default().to_owned() }),
         );
-        let admin = Admin::new("demo", "1").with_routes(routes);
+        let admin = admin("1").ok()?.with_routes(routes);
         let server =
             azuniverse_runtime::exec::spawn(serve_admin(listener, admin, shutdown.clone()));
 
         let mut names = Vec::new();
         for _ in 0..4 {
-            let target = url.clone();
-            let reply =
-                azuniverse_runtime::exec::spawn_blocking(move || admin_get(&target, "/thread"))
-                    .await
-                    .ok()?
-                    .ok()?;
+            let target = AdminClient::new(url.clone(), token().ok());
+            let reply = azuniverse_runtime::exec::spawn_blocking(move || target.get("/thread"))
+                .await
+                .ok()?
+                .ok()?;
             if reply.status != 200 {
                 return None;
             }
@@ -446,7 +488,7 @@ fn admin_requests_run_on_arty_worker_threads_not_tokio() -> TestResult {
 }
 
 /// Counts the requests that reach a product route.
-fn counting_admin() -> (Admin, Arc<AtomicUsize>) {
+fn counting_admin() -> Result<(Admin, Arc<AtomicUsize>), InvalidAdminToken> {
     let calls = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&calls);
     let routes = Router::new().route(
@@ -459,12 +501,12 @@ fn counting_admin() -> (Admin, Arc<AtomicUsize>) {
             }
         }),
     );
-    (Admin::new("demo", "1").with_routes(routes), calls)
+    Ok((admin("1")?.with_routes(routes), calls))
 }
 
 #[tokio::test]
 async fn other_hosts_and_origins_are_refused_on_every_route_before_it_runs() -> TestResult {
-    let (admin, calls) = counting_admin();
+    let (admin, calls) = counting_admin()?;
     let server = Running::start(admin).await?;
     let own = server.url.trim_start_matches("http://").to_owned();
     let port = own.rsplit_once(':').ok_or("no port")?.1;
@@ -509,7 +551,7 @@ async fn other_hosts_and_origins_are_refused_on_every_route_before_it_runs() -> 
 
 #[tokio::test]
 async fn a_refusal_does_not_wait_for_the_request_body() -> TestResult {
-    let (admin, calls) = counting_admin();
+    let (admin, calls) = counting_admin()?;
     let server = Running::start(admin).await?;
     let headers = [("Host", "other.example"), ("Content-Length", "1000")];
     let (status, _) = server.raw("POST /change HTTP/1.1", &headers).await?;
@@ -520,22 +562,22 @@ async fn a_refusal_does_not_wait_for_the_request_body() -> TestResult {
 
 #[tokio::test]
 async fn container_probes_may_use_any_host_name() -> TestResult {
-    let admin = Admin::new("demo", "1");
+    let admin = admin("1")?;
     admin.readiness().set_ready(true);
     let server = Running::start(admin).await?;
     for path in ["/healthz", "/readyz"] {
         let line = format!("GET {path} HTTP/1.1");
-        let (status, _) = server.raw(&line, &[("Host", "demo:10051")]).await?;
+        let (status, _) = server.raw_exact(&line, &[("Host", "demo:10051")]).await?;
         assert_eq!(status, 200, "{path}");
         let page = [("Host", "demo:10051"), ("Origin", "https://other.example")];
-        assert_eq!(server.raw(&line, &page).await?.0, 403, "{path}");
+        assert_eq!(server.raw_exact(&line, &page).await?.0, 403, "{path}");
     }
     server.stop().await
 }
 
 #[tokio::test]
 async fn containers_reach_a_non_loopback_listener_by_service_name() -> TestResult {
-    let (admin, calls) = counting_admin();
+    let (admin, calls) = counting_admin()?;
     let server = Running::start_on(Ipv4Addr::UNSPECIFIED, admin).await?;
     let line = "POST /change HTTP/1.1";
     let peer = [("Host", "demo:10051")];
@@ -547,5 +589,127 @@ async fn containers_reach_a_non_loopback_listener_by_service_name() -> TestResul
         assert_eq!(server.raw(line, &headers).await?.0, 403, "{headers:?}");
     }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+    server.stop().await
+}
+
+/// The reply's status, `WWW-Authenticate` value and JSON body.
+fn refusal(reply: &str) -> Result<(String, Value), Box<dyn Error + Send + Sync>> {
+    let (head, body) = reply.split_once("\r\n\r\n").ok_or("no body")?;
+    let challenge = head
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("www-authenticate")
+                .then(|| value.trim().to_owned())
+        })
+        .ok_or("no WWW-Authenticate")?;
+    Ok((challenge, serde_json::from_str(body)?))
+}
+
+#[tokio::test]
+async fn every_route_but_the_probes_needs_the_admin_token() -> TestResult {
+    let (admin, calls) = counting_admin()?;
+    let admin = admin.with_metrics(Arc::new(|_| "demo_up 1\n".to_owned()));
+    admin.readiness().set_ready(true);
+    let server = Running::start(admin).await?;
+    let host = server.url.trim_start_matches("http://").to_owned();
+    let own = ("Host", host.as_str());
+    let length = ("Content-Length", "0");
+    let lines = [
+        "GET /status HTTP/1.1",
+        "GET /metrics HTTP/1.1",
+        "GET /missing HTTP/1.1",
+        "POST /change HTTP/1.1",
+        "GET /healthz/ HTTP/1.1",
+    ];
+    let wrong = "Bearer azadm_ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+    for line in lines {
+        let (status, reply) = server.raw_exact(line, &[own, length]).await?;
+        assert_eq!(status, 401, "{line}: {reply}");
+        let (challenge, body) = refusal(&reply)?;
+        assert_eq!(challenge, r#"Bearer realm="demo admin""#, "{line}");
+        assert_eq!(body.get("error"), Some(&json!("unauthorized")));
+        let description = body
+            .get("error_description")
+            .and_then(Value::as_str)
+            .ok_or("no description")?;
+        assert!(description.contains("DEMO_ADMIN_TOKEN"), "{description}");
+        assert!(description.contains("--admin-token-file"), "{description}");
+
+        for presented in [
+            wrong,
+            "Bearer azadm_0123456789abcdef0123456789abcdef0123456789abcdef012345678",
+            "Bearer azadm_0123456789abcdef0123456789abcdef0123456789abcdef01234567890",
+        ] {
+            let headers = [own, length, ("Authorization", presented)];
+            let (status, reply) = server.raw_exact(line, &headers).await?;
+            assert_eq!(status, 401, "{line} {presented}: {reply}");
+            let (challenge, _) = refusal(&reply)?;
+            assert_eq!(
+                challenge,
+                r#"Bearer realm="demo admin", error="invalid_token""#
+            );
+        }
+        for presented in [TOKEN.to_owned(), format!("Basic {TOKEN}"), String::new()] {
+            let headers = [own, length, ("Authorization", presented.as_str())];
+            let (status, reply) = server.raw_exact(line, &headers).await?;
+            assert_eq!(status, 401, "{line} {presented}: {reply}");
+            assert!(!reply.contains(TOKEN), "the refusal repeats the token");
+        }
+        let twice = [own, length, BEARER, BEARER];
+        assert_eq!(server.raw_exact(line, &twice).await?.0, 401, "{line}");
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "a refused request ran");
+
+    let expected = [200, 200, 404, 200, 404];
+    for (line, status) in lines.into_iter().zip(expected) {
+        assert_eq!(server.raw(line, &[own, length]).await?.0, status, "{line}");
+    }
+    for scheme in ["bearer", "BEARER"] {
+        let value = format!("{scheme}  {TOKEN} ");
+        let headers = [own, length, ("Authorization", value.as_str())];
+        assert_eq!(
+            server.raw_exact(lines[3], &headers).await?.0,
+            200,
+            "{scheme}"
+        );
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+    for path in ["/healthz", "/readyz"] {
+        assert_eq!(server.get_open(path).await?.status, 200, "{path}");
+        let line = format!("GET {path} HTTP/1.1");
+        let headers = [own, ("Authorization", wrong)];
+        assert_eq!(server.raw_exact(&line, &headers).await?.0, 200, "{path}");
+    }
+    server.stop().await
+}
+
+#[tokio::test]
+async fn a_refused_host_gets_403_before_the_token_is_checked() -> TestResult {
+    let (admin, calls) = counting_admin()?;
+    let server = Running::start(admin).await?;
+    let foreign = [("Host", "other.example"), ("Content-Length", "0")];
+    let (status, reply) = server.raw_exact("POST /change HTTP/1.1", &foreign).await?;
+    assert_eq!(status, 403, "{reply}");
+    assert!(
+        !reply.to_lowercase().contains("www-authenticate"),
+        "{reply}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    server.stop().await
+}
+
+#[tokio::test]
+async fn a_refused_request_does_not_wait_for_its_body() -> TestResult {
+    let (admin, calls) = counting_admin()?;
+    let server = Running::start(admin).await?;
+    let host = server.url.trim_start_matches("http://").to_owned();
+    let headers = [("Host", host.as_str()), ("Content-Length", "1000")];
+    let started = std::time::Instant::now();
+    let (status, _) = server.raw_exact("POST /change HTTP/1.1", &headers).await?;
+    assert_eq!(status, 401);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     server.stop().await
 }

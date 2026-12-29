@@ -5,6 +5,21 @@ a patch release never does.
 
 ## Unreleased
 
+### Breaking
+
+- Admin APIs require a bearer token, including `/status`, `/metrics`, discovery,
+  and Workbench API calls. `/healthz` and `/readyz` need no token. The host
+  generates a private `admin-token` file by default and reports its path;
+  provision `AZUNIVERSE_ADMIN_TOKEN_FILE` for separate clients and containers.
+  Workbench asks for the token and does not store it.
+- Non-loopback `--bind` defaults the shared admin listener to `127.0.0.1`.
+  The host refuses an ambiguous non-loopback start: choose `--admin-bind loopback`
+  or `--admin-bind same` (or `AZUNIVERSE_ADMIN_BIND`), and pass `--no-identity`
+  because the host issuer still requires loopback. Downstream products change
+  only when they adopt the new runtime API.
+
+### Fixes
+
 **Containers that get only the certificate as a file of the host start again.** With 0.3.9,
 a product stopped with "Device or resource busy" if you mounted only `<product>-ca.pem`
 and the file was empty or held something else. The certificate is written into that file
