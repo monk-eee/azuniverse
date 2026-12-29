@@ -140,8 +140,9 @@ fn create_private_dir(path: &Path) -> Result<(), AppError> {
 
 /// Resolves ancestor links, such as macOS's /var -> /private/var, after the
 /// caller refused a linked final component; the CA refuses any linked component.
-/// Windows keeps the path as given, because its canonical form is a verbatim
-/// \\?\ device path.
+/// Windows only makes the path absolute, because its canonical form is a verbatim
+/// \\?\ device path; a relative path would otherwise reach SSL_CERT_FILE and
+/// /status, and mean a different file once a client runs from another directory.
 fn resolve(path: &Path) -> Result<PathBuf, AppError> {
     #[cfg(unix)]
     {
@@ -149,7 +150,8 @@ fn resolve(path: &Path) -> Result<PathBuf, AppError> {
     }
     #[cfg(not(unix))]
     {
-        Ok(path.to_path_buf())
+        std::path::absolute(path)
+            .into_app_err_with(|| format!("could not resolve {}", path.display()))
     }
 }
 

@@ -40,3 +40,4 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0019: Let a product survive a panic in a single request](0019-survive-panics-in-single-requests.md) | Proposed |
 | [ADR-0020: Share one set of test clock routes](0020-share-one-set-of-test-clock-routes.md) | Accepted |
 | [ADR-0021: Keep keys and databases private to the user](0021-keep-keys-and-databases-private.md) | Proposed |
+| [ADR-0028: Replay documented commands against the workspace build](0028-replay-documented-commands.md) | Accepted |

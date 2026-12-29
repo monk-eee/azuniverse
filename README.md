@@ -39,9 +39,29 @@ latest admin request checks. For containers or remote access, see the
 Export shell environment variables for registered services or export the host's local dev CA:
 
 ```sh
-eval "$(azuniverse env --shell sh)"
+eval "$(azuniverse env --shell bash)"
+# The CA lives in the data directory, so start the host with --location ./data first
 azuniverse --location ./data ca export --format pem --output ./azuniverse-ca.pem
 ```
+
+To check that the host answers, probe its health endpoints. The [docs replay](CONTRIBUTING.md#docs-replay)
+runs this block against the workspace build:
+
+<!-- replay -->
+```console
+$ azuniverse --version
+azuniverse [version]
+$ azuniverse serve --in-memory &
+admin: http://127.0.0.1:10010
+identity: http://127.0.0.1:10011
+ready
+$ curl -fsS http://127.0.0.1:10010/readyz
+ready
+$ curl -fsS http://127.0.0.1:10010/healthz
+ok
+```
+
+`[version]` stands for the version you installed.
 
 To run several emulators together, see the [local stack guide](docs/local-stack.md).
 For separate product containers see [Workbench in a container](docs/workbench-container.md).
@@ -108,7 +128,7 @@ changes the bind address or sets up DNS.
 | **Local HTTPS certificates** (`azuniverse-tls`) | Creates a local development root CA and signs server certificates with it, with strict RFC 5280 extensions (`BasicConstraints`, `KeyUsage`, SKI/AKI) that pass Python 3.13+ `VERIFY_X509_STRICT`, .NET, Go, Java, and Node. | Use HTTPS in local tests without turning certificate checks off. Each product creates its own CA, even though they have the same name, so trust each product's `<product>-ca.pem`. `Azuifer` uses a self-signed certificate instead. |
 | **Shared `TestClock`** (`azuniverse-clock`) | `azuniverse serve --test-clock` has a clock you can set, advance, freeze and resume. It forwards each change to the registered products. | From 0.2.0, `Azbus` follows every change, so you can check message expiry and scheduled delivery without waiting. With current releases, `Azguard` follows when you advance, freeze or resume, for JWT `exp`/`nbf`, but not `set`. `Azcrate` only follows freeze and resume. For the other products, see the test clock in their own guides. |
 | **Deterministic Faults & Checkpoints** (`azuniverse-faults` + `/checkpoints`) | Products can opt into the shared `RuleSpec` fault engine (`service`, `method`, `path_prefix`, `status`, `delay_ms`, `percent`, `remaining`) and checkpoint contract. | Inject a `429` + `500 ms` delay on Key Vault or a `503` on Blob Storage to test SDK retry/circuit-breaker behaviour, then restore a clean baseline checkpoint in milliseconds. |
-| **Discovery & Private Env Export** (`azuniverse-discovery` + `azuniverse env`) | Registered emulators announce loopback endpoints and private connection-string env var names. Connection-string values never enter `/discovery/services` or `/ui`. | Run `eval "$(azuniverse env --shell sh)"` (or `bash`, `zsh`, `fish`, `powershell`) to wire endpoints, `SSL_CERT_FILE`, and `IDENTITY_ENDPOINT` into any local test runner. |
+| **Discovery & Private Env Export** (`azuniverse-discovery` + `azuniverse env`) | Registered emulators announce loopback endpoints and private connection-string env var names. Connection-string values never enter `/discovery/services` or `/ui`. | Run `eval "$(azuniverse env --shell bash)"` (or `powershell`, `cmd`, `dotenv`) to wire endpoints, `SSL_CERT_FILE`, and `IDENTITY_ENDPOINT` into any local test runner. |
 | **Cross-Service Event Delivery** (`azuniverse-events`) | Emits standard Azure Event Grid and CloudEvents 1.0 HTTP webhooks with bounded retries and metadata-only dead letters. | Trigger downstream consumers or local webhook handlers when resources change without coupling emulator internals. |
 | **Unified Redacted Observability** (`azuniverse-trace` + `/ui/api/traces`) | Shared W3C `traceparent` / `x-ms-request-id` correlation and credential redaction (`Authorization`, SAS `sig`, account keys, cookies) across all services. | Follow one request from token mint (`Azguard`) → secret lookup (`Azcipher`) → blob write (`Azuifer`) → queue message (`Azbus`) in one merged, redacted timeline. |
 

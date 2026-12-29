@@ -27,7 +27,20 @@ pub struct Host {
 
 impl Host {
     pub fn start(args: &[&str], envs: &[(&str, &str)]) -> TestResult<Self> {
-        let mut child = Command::new(BIN)
+        Self::start_in(None, args, envs)
+    }
+
+    /// Starts the host with `cwd` as its working directory, or the test's own without one.
+    pub fn start_in(
+        cwd: Option<&std::path::Path>,
+        args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> TestResult<Self> {
+        let mut command = Command::new(BIN);
+        if let Some(cwd) = cwd {
+            command.current_dir(cwd);
+        }
+        let mut child = command
             .args(args)
             .envs(envs.iter().copied())
             .stdin(Stdio::piped())

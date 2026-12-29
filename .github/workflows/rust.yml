@@ -35,6 +35,11 @@ jobs:
       - name: Test a certificate that is mounted as a single file
         if: runner.os == 'Linux'
         run: cargo test --locked --workspace --all-features --test new_folders -- --ignored
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Replay documented commands against the build
+        run: python scripts/replay-docs.py
 
   # Macs are scarce. This runs in release previews, once a night if main changed, and
   # on pull requests with the mac label, but not on every push to main. The nightly

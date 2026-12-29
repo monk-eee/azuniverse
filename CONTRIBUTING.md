@@ -77,6 +77,35 @@ verifies and packages release bundles. The Rust tests also run on Apple silicon
 before a release. Documentation-only changes do not need a
 Rust installation.
 
+### Docs replay
+
+Pages show what `azuniverse` prints, and the
+[docs replay](scripts/replay-docs.py) checks that the build still prints it
+([ADR-0028](docs/adr.d/0028-replay-documented-commands.md)). It builds the
+host with Cargo, then runs each marked block in a fresh temporary directory
+with its own loopback ports:
+
+```sh
+uv run scripts/replay-docs.py
+```
+
+Add `--binary <path>` to replay an existing build, name Markdown files to
+replay only those, or add `--check` to validate the markers without running
+anything. A mismatch prints a unified diff of the page and the build and exits 1.
+
+To mark a block, put `<!-- replay -->` on the line before its `console` code
+fence. Each line starting `$ ` is a command, and the
+lines after it are what it prints. Only `azuniverse` and loopback `curl`
+commands run, without a shell. A command ending in ` &` runs in the background
+until the block ends, and its output is what it prints up to `ready`. Use
+`[..]` for any text within a line and a line of `...` for any number of lines.
+Before comparing, the replay changes only the block's ports to `10010` and
+`10011`, its temporary directory to `<run>`, `azuniverse.exe` to
+`azuniverse`, the workspace version to `[version]`, and durations such as
+`12ms` to `[duration]`. Mark only blocks that need no products, network or
+shell. When the replay disagrees with a page, correct the page, not the
+product. CI runs the replay after the Rust tests on every system it checks.
+
 ## Mac checks
 
 Macs are scarce, so neither pull requests nor merges run the Mac checks. A change

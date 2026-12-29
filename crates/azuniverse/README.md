@@ -21,6 +21,49 @@ azuniverse env --shell bash
 azuniverse ca export --format pem > azuniverse-ca.pem
 ```
 
+With the default `--location`, the host keeps its CA in `azuniverse-data`
+under the directory you start it from, shown here as `<run>`. `env` prints
+the absolute path, and `ca export` prints the certificate:
+
+<!-- replay -->
+```console
+$ azuniverse serve &
+admin: http://127.0.0.1:10010
+identity: http://127.0.0.1:10011
+ready
+$ azuniverse env --shell bash
+export SSL_CERT_FILE='<run>/azuniverse-data/ca-cert.pem'
+$ azuniverse env --shell dotenv
+SSL_CERT_FILE="<run>/azuniverse-data/ca-cert.pem"
+$ azuniverse ca export --format pem
+-----BEGIN CERTIFICATE-----
+...
+-----END CERTIFICATE-----
+```
+
+`env` also prints variables for registered products and enabled host
+features. Here there are none, so it prints only the CA path.
+
+Each command has its own `--help`:
+
+<!-- replay -->
+```console
+$ azuniverse -h
+Local host for the az* emulator family: identity, CA, discovery, clock, UI
+
+Usage: azuniverse [OPTIONS] <COMMAND>
+
+Commands:
+  serve  Run the shared services: admin API and UI, token issuer, local CA and discovery
+  up     Run the shared services and launch products from PATH under one clock and identity
+  env    Print SDK environment variables from a running host
+  ca     Manage the local certificate authority
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+...
+```
+
 ## Ports and defaults
 
 | Listener | Default | Notes |
