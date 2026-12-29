@@ -1,0 +1,67 @@
+# Determinism lints (ADR-0023). Code reads time, generated values and
+# configuration only from injected sources, so tests control every input. A
+# genuine host read uses the narrowest #[expect(clippy::disallowed_methods,
+# reason = "...")] (or disallowed_types) that names why. Entries for crates a
+# package does not depend on are marked allow-invalid so the list stays valid in
+# every package. The disallowed_methods test in azuniverse-testkit checks every
+# entry against a single fixture use marked // lint.
+
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "inject time: read an azuniverse_clock::Clock (SystemClock only at the startup seam)" },
+    { path = "std::time::Instant::now", reason = "inject time: read an azuniverse_clock::Clock, or expect this with a reason for host-only latency or timeout measurement" },
+    { path = "std::time::SystemTime::elapsed", reason = "inject time: subtract two readings of an azuniverse_clock::Clock" },
+    { path = "std::time::Instant::elapsed", reason = "inject time: subtract two readings of an azuniverse_clock::Clock, or expect this with a reason for host-only latency or timeout measurement" },
+    { path = "tokio::time::Instant::now", reason = "inject time: Tokio's clock is host monotonic time outside a paused test; read an azuniverse_clock::Clock or tick::Clock, or expect this with a reason for host-only latency or timeout measurement", allow-invalid = true },
+    { path = "tokio::time::Instant::elapsed", reason = "inject time: Tokio's clock is host monotonic time outside a paused test; subtract two readings of an injected clock, or expect this with a reason for host-only latency or timeout measurement", allow-invalid = true },
+    { path = "time::Instant::now", reason = "inject time: read an azuniverse_clock::Clock", allow-invalid = true },
+    { path = "time::OffsetDateTime::now_utc", reason = "inject time: read an azuniverse_clock::Clock", allow-invalid = true },
+    { path = "time::OffsetDateTime::now_local", reason = "inject time: read an azuniverse_clock::Clock", allow-invalid = true },
+    { path = "time::UtcDateTime::now", reason = "inject time: read an azuniverse_clock::Clock", allow-invalid = true },
+    { path = "time::UtcOffset::current_local_offset", reason = "inject configuration: the host's time zone is configuration; take the offset from configuration", allow-invalid = true },
+    { path = "time::UtcOffset::local_offset_at", reason = "inject configuration: the host's time zone is configuration; take the offset from configuration", allow-invalid = true },
+    { path = "chrono::Utc::now", reason = "inject time: read an azuniverse_clock::Clock", allow-invalid = true },
+    { path = "chrono::Local::now", reason = "inject time: read an azuniverse_clock::Clock", allow-invalid = true },
+    { path = "chrono::Utc::today", reason = "inject time: read an azuniverse_clock::Clock", allow-invalid = true },
+    { path = "chrono::Local::today", reason = "inject time: read an azuniverse_clock::Clock", allow-invalid = true },
+    { path = "tick::SimpleClock::new_system", reason = "inject time: take an azuniverse_clock::Clock or TestClock; only azuniverse-clock builds the system tick clock", allow-invalid = true },
+    { path = "tick::Clock::new_tokio", reason = "inject time: take a tick::Clock from the caller; build the host timer clock only at a startup seam, under a scoped expect", allow-invalid = true },
+    { path = "tick::runtime::InactiveClock::new_isolated", reason = "inject time: take a tick::Clock from the caller; build the host timer clock only at a startup seam, under a scoped expect", allow-invalid = true },
+    { path = "tick::runtime::InactiveClock::new_shared", reason = "inject time: take a tick::Clock from the caller; build the host timer clock only at a startup seam, under a scoped expect", allow-invalid = true },
+    { path = "rand::rng", reason = "inject randomness: take a seeded generator from the caller; only key material reads the operating system's source", allow-invalid = true },
+    { path = "rand::thread_rng", reason = "inject randomness: take a seeded generator from the caller; only key material reads the operating system's source", allow-invalid = true },
+    { path = "rand::random", reason = "inject randomness: take a seeded generator from the caller; only key material reads the operating system's source", allow-invalid = true },
+    { path = "rand::random_iter", reason = "inject randomness: take a seeded generator from the caller; only key material reads the operating system's source", allow-invalid = true },
+    { path = "rand::random_range", reason = "inject randomness: take a seeded generator from the caller; only key material reads the operating system's source", allow-invalid = true },
+    { path = "rand::random_bool", reason = "inject randomness: take a seeded generator from the caller; only key material reads the operating system's source", allow-invalid = true },
+    { path = "rand::random_ratio", reason = "inject randomness: take a seeded generator from the caller; only key material reads the operating system's source", allow-invalid = true },
+    { path = "rand::fill", reason = "inject randomness: take a seeded generator from the caller; only key material reads the operating system's source", allow-invalid = true },
+    { path = "rand_core::SeedableRng::from_os_rng", reason = "inject randomness: seed the generator from a value the caller passes", allow-invalid = true },
+    { path = "rand_core::SeedableRng::try_from_os_rng", reason = "inject randomness: seed the generator from a value the caller passes", allow-invalid = true },
+    { path = "getrandom::fill", reason = "inject randomness: only key material reads the operating system's source, under a scoped expect", allow-invalid = true },
+    { path = "getrandom::fill_uninit", reason = "inject randomness: only key material reads the operating system's source, under a scoped expect", allow-invalid = true },
+    { path = "getrandom::u32", reason = "inject randomness: only key material reads the operating system's source, under a scoped expect", allow-invalid = true },
+    { path = "getrandom::u64", reason = "inject randomness: only key material reads the operating system's source, under a scoped expect", allow-invalid = true },
+    { path = "getrandom::getrandom", reason = "inject randomness: only key material reads the operating system's source, under a scoped expect", allow-invalid = true },
+    { path = "ring::rand::SystemRandom::new", reason = "inject randomness: only key material and signatures read the operating system's source, under a scoped expect", allow-invalid = true },
+    { path = "uuid::Uuid::new_v4", reason = "inject identifiers: the caller supplies the identifier; random IDs come only from the scoped azuniverse-trace and azuniverse-store sources", allow-invalid = true },
+    { path = "uuid::Uuid::now_v7", reason = "inject identifiers: the caller supplies the identifier; time-based IDs read the host clock", allow-invalid = true },
+    { path = "uuid::Uuid::now_v1", reason = "inject identifiers: the caller supplies the identifier; time-based IDs read the host clock", allow-invalid = true },
+    { path = "uuid::Uuid::now_v6", reason = "inject identifiers: the caller supplies the identifier; time-based IDs read the host clock", allow-invalid = true },
+    { path = "uuid::Timestamp::now", reason = "inject time: build the timestamp from an azuniverse_clock::Clock reading", allow-invalid = true },
+    { path = "std::env::var", reason = "inject configuration: parse the process environment once at the CLI/startup seam and pass the values" },
+    { path = "std::env::var_os", reason = "inject configuration: parse the process environment once at the CLI/startup seam and pass the values" },
+    { path = "std::env::vars", reason = "inject configuration: parse the process environment once at the CLI/startup seam and pass the values" },
+    { path = "std::env::vars_os", reason = "inject configuration: parse the process environment once at the CLI/startup seam and pass the values" },
+    { path = "std::env::args", reason = "inject configuration: take the arguments main passes to the CLI parser" },
+    { path = "std::env::args_os", reason = "inject configuration: take the arguments main passes to the CLI parser" },
+    { path = "std::env::temp_dir", reason = "inject configuration: take file locations from configuration or the test harness" },
+    { path = "std::env::home_dir", reason = "inject configuration: take file locations from configuration or the test harness" },
+    { path = "std::env::current_dir", reason = "inject configuration: take file locations from configuration or the test harness" },
+]
+
+# Unit structs that read the operating system's random source through trait
+# methods, which no disallowed method can name.
+disallowed-types = [
+    { path = "rand_core::OsRng", reason = "inject randomness: take a seeded generator from the caller; only key material reads the operating system's source", allow-invalid = true },
+    { path = "getrandom::SysRng", reason = "inject randomness: only key material reads the operating system's source, under a scoped expect", allow-invalid = true },
+]

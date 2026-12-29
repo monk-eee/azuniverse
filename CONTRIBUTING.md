@@ -67,8 +67,18 @@ cargo test --locked --workspace --all-features
 cargo deny --all-features --locked check
 ```
 
+For [determinism lint](docs/adr.d/0023-enforce-injected-time-randomness-and-configuration.md)
+changes, also run the fixture from a source checkout with Clippy installed:
+
+```sh
+cargo test --locked -p azuniverse-testkit --test disallowed_methods -- --ignored
+```
+
+Linux CI runs the fixture explicitly. Ordinary workspace and packed release
+tests do not invoke a compiler from inside a test binary.
+
 [CI](.github/workflows/ci.yml) runs formatting, Clippy, and tests on Linux
-and Windows, and on [macOS at night](#mac-checks), plus `cargo-deny` and LLVM coverage (`coverage.lcov`) on
+and Windows, Clippy on an Apple silicon Mac, and the full checks on [macOS at night](#mac-checks), plus `cargo-deny` and LLVM coverage (`coverage.lcov`) on
 Linux through the [reusable Rust workflow](.github/workflows/rust.yml). Run
 `cargo llvm-cov --workspace --all-features --locked` locally to inspect
 coverage. A newer push to a PR cancels that PR's older checks only. [Nightly quality](.github/workflows/quality.yml) runs scoped
@@ -108,8 +118,9 @@ product. CI runs the replay after the Rust tests on every system it checks.
 
 ## Mac checks
 
-Macs are scarce, so neither pull requests nor merges run the Mac checks. A change
-that breaks macOS shows up the next night or in a release preview:
+Macs are scarce, so neither pull requests nor merges run the full Mac checks. They
+only run Clippy on an Apple silicon Mac, so code that only macOS compiles is still
+linted. A change that breaks macOS otherwise shows up the next night or in a release preview:
 
 - **Every night** they run on `main`, but only if its newest commit hasn't passed them
   yet. If they fail, hang or never get a Mac, an issue opens automatically.

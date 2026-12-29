@@ -7,6 +7,7 @@
 mod ca;
 mod files;
 mod identity;
+mod sni;
 
 use std::{
     error::Error,
@@ -21,6 +22,7 @@ use zeroize::Zeroizing;
 pub use ca::{CA_BUNDLE_NAME, LocalCa, SELF_SIGNED_BUNDLE_NAME, SelfSignedLeaf};
 pub use files::FileLoadPolicy;
 pub use identity::{Identity, LoadOptions, SelectionPolicy};
+pub use sni::{HostCertificates, MAX_HOST_PATTERNS, WallClock};
 
 /// Which kind of development certificate [`Settings::Generate`] creates.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -222,6 +224,8 @@ pub enum TlsError {
     PfxExport,
     CertificateGeneration,
     UnusableIdentity,
+    NonLocalName,
+    TooManyHostPatterns,
 }
 
 impl TlsError {
@@ -268,6 +272,10 @@ impl fmt::Display for TlsError {
             Self::PfxExport => "could not encode PKCS#12 material",
             Self::CertificateGeneration => "could not generate certificate material",
             Self::UnusableIdentity => "certificate and private key do not match or are unusable",
+            Self::NonLocalName => {
+                "host certificates are issued only for localhost and names under .localhost"
+            }
+            Self::TooManyHostPatterns => "too many host certificate patterns",
         })
     }
 }

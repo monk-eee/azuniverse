@@ -82,6 +82,7 @@ Azuifer currently serialises every request through a single `Mutex<Connection>`.
 - **N reader connections** (default `num_cpus`, min 2) in WAL mode serve read-only operations concurrently.
 - **Read-your-writes:** a write returns only after commit, so a subsequent read on any reader sees it.
 - **`:memory:` mode** uses a shared-cache named in-memory database (`file:azuniverse-<uuid>?mode=memory&cache=shared`) so readers and the writer see the same data.
+- **Versioned entries:** products that opt in get a store-wide, never-reused version per entry (an ETag) and If-Match/If-None-Match writes that change nothing when they fail, checked in the same write transaction ([ADR-0025](../adr.d/0025-store-entry-versions-and-conditional-writes.md)).
 - **Long operations** (DFS recursive rename/delete) are chunked by the product where Azure semantics allow; where Azure requires atomicity they stay a single write transaction and are documented as `O(subtree)`.
 
 ### Adoption rule
@@ -146,6 +147,42 @@ A minimal role model products may opt into: role names mapped to allowed operati
 - **Sanitisers run before anything is written to disk:** secret values, tokens, account keys, SAS signatures, certificate private keys.
 - **Structural matchers** for fields that legitimately differ run-to-run: request IDs, ETags, timestamps, RSA-PSS/ECDSA signatures (verified by length and by verifying with the key, not byte equality).
 - `conformance export` builds the per-product conformance table from cassette results.
+
+### Operation IDs and coverage ledgers
+
+[ADR-0024](../adr.d/0024-name-operations-and-generate-coverage-ledgers.md)
+replaces hand-written "N of M operations" figures with ledgers built from code
+and tests. The platform only names operations and guarantees the refusal
+status; each product keeps its own error body, operation list and claims.
+
+To adopt it, a product:
+
+1. Declares one `azuniverse_runtime::OperationId` per operation its routes
+   answer, using the REST specification's `operationId`, and calls
+   `check_operation_ids` on that table from a test.
+2. Refuses a recognized but unimplemented operation with
+   `Unsupported::operation(id).respond(&envelope)`, where `envelope` renders
+   the product's Azure error body. With `axum`, it calls
+   `UnmatchedFallback::new(service, envelope).apply(router)` after adding its
+   last route; other servers call `UnmatchedFallback::answer`. The default
+   status is 501; `with_status` picks another 4xx or 5xx code.
+3. Pins each service's operations in a JSON file (`service`, optional `spec`
+   with `source`, `revision` and `api_version`, and `operations` with `id` and
+   optional `method` and `path`).
+4. Writes `// covers: <service> <operation>` directly above the attributes of
+   each HTTP test that sends the operation. The marked test must not be
+   skipped by `#[ignore]` or `#[cfg_attr(…, ignore)]`.
+5. Adds one test that builds the ledger with
+   `azuniverse_testkit::Ledger::build`, passing the pinned list, its
+   `OperationId` table as `(id.service(), id.operation())` pairs and
+   `scan_marker_dir("tests")`, then calls `Ledger::sync` with
+   `LedgerSync::Update` and asserts that no file was stale. A change that
+   leaves the ledger behind fails that test once, in CI and locally, and the
+   rewritten ledger goes into the same pull request.
+6. Replaces hand-written totals in its compatibility pages with a link to the
+   generated ledger. Scoped `exact`/`compatible` conformance stays in the
+   existing conformance manifests: a `covered` row means a marked test exists,
+   not that the behaviour matches Azure.
 
 ---
 

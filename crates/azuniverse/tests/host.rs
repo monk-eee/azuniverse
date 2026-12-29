@@ -374,6 +374,12 @@ fn clock_controls_and_checkpoints_change_the_shared_clock() -> TestResult {
     let restored = post(&host.admin, "/checkpoints/start/restore", "{}")?.json()?;
     assert_eq!(restored["clock"]["time"], "2030-01-01T00:00:00.000Z");
     assert_eq!(restored["clock"]["frozen"], true);
+    get(host.identity()?, "/jwks")?;
+    let logged = get(&host.admin, "/requests?path_prefix=/jwks")?.json()?;
+    assert_eq!(
+        logged["requests"][0]["timestamp"], "2030-01-01T00:00:00.000Z",
+        "the request log reads the host's test clock"
+    );
     assert_eq!(
         post(&host.admin, "/checkpoints/missing/restore", "{}")?.status,
         404
@@ -710,6 +716,10 @@ fn unsafe_binds_are_refused_before_listening() -> TestResult {
 #[cfg(windows)]
 #[test]
 #[ignore = "needs an administrator; CI runs it"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits on host time for a scheduled task the operating system runs"
+)]
 fn local_service_starts_with_a_new_data_folder_an_old_one_and_none() -> TestResult {
     let run = |program: &str, arguments: &[&str]| -> TestResult {
         let output = std::process::Command::new(program)

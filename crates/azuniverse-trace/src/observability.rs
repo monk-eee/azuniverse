@@ -96,6 +96,10 @@ impl EventProcessor for TracingBridgeProcessor {
 }
 
 #[must_use]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "diagnostic event timestamps are host time; products build the sink once at startup"
+)]
 pub fn build_sink(processors: Vec<Arc<dyn EventProcessor>>) -> Sink {
     Sink::builder("azuniverse")
         .clock(tick::SimpleClock::new_system())
