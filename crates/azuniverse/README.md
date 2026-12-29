@@ -34,7 +34,7 @@ the absolute path, and `ca export` prints the certificate:
 ```console
 $ azuniverse serve &
 admin: http://127.0.0.1:10010
-admin token file: <run>/azuniverse-data/admin-token
+admin token file: azuniverse-data[..]admin-token
 identity: http://127.0.0.1:10011
 ready
 $ azuniverse env --shell bash
