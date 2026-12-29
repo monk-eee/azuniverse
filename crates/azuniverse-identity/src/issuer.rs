@@ -41,6 +41,10 @@ impl SigningKey {
     /// # Errors
     ///
     /// Returns [`IssuerError::InvalidKey`].
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "ring needs the operating system's RNG to check a private key"
+    )]
     pub fn from_pkcs8(der: &[u8]) -> Result<Self, IssuerError> {
         let pair =
             EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, der, &SystemRandom::new())
@@ -55,6 +59,10 @@ impl SigningKey {
     /// # Errors
     ///
     /// Returns [`IssuerError::Random`] if the system RNG fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a private signing key must come from the operating system's RNG"
+    )]
     pub fn generate() -> Result<(Self, Vec<u8>), IssuerError> {
         let der =
             EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
@@ -98,6 +106,10 @@ impl SigningKey {
         self.pair.public_key().as_ref()
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "an ECDSA signature nonce must come from the operating system's RNG"
+    )]
     fn sign(&self, claims: &Value) -> Result<String, IssuerError> {
         let header = json!({ "alg": "ES256", "typ": "JWT", "kid": self.kid });
         let input = format!(
@@ -156,6 +168,10 @@ impl Secret {
     /// # Errors
     ///
     /// Returns [`IssuerError::Random`] if the system RNG fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a secret must come from the operating system's RNG"
+    )]
     pub fn generate() -> Result<Self, IssuerError> {
         let mut bytes = [0_u8; 32];
         SystemRandom::new()

@@ -39,6 +39,13 @@ its API, so a product that names an older version itself won't compile:
 - `anyspawn` 0.14 (`azuniverse-runtime` and `azuniverse-store`)
 - `arty` 0.9 and `rallocator` 0.6 (`azuniverse-runtime`)
 
+**The request log follows the test clock.** With `--test-clock`, `azuniverse` stamped the
+identity requests in its log with the computer's time. They now carry the test clock's time,
+like everything else the host serves. `azuniverse serve` and `azuniverse up` read
+`AZUIFER_ACCOUNT_KEY` once when they start, and a new check in CI makes sure no code reads
+the computer's clock, randomness or environment where it should take them from the caller
+([ADR-0023](docs/adr.d/0023-enforce-injected-time-randomness-and-configuration.md)).
+
 ## [0.3.9] - 2026-12-24
 
 **Upgrading from 0.3.8:** Stop the host, replace the `azuniverse` binary and

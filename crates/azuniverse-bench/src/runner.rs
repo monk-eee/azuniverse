@@ -165,6 +165,10 @@ where
     F: Fn(Operation) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<(), E>> + Send + 'static,
 {
+    #![expect(
+        clippy::disallowed_methods,
+        reason = "a benchmark measures real latency on the host's monotonic clock"
+    )]
     let start = Instant::now();
     let deadline = start
         .checked_add(config.max_duration)

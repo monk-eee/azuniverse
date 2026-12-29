@@ -2,19 +2,13 @@
 //! holds the only test that installs it.
 
 use std::error::Error;
-use std::path::PathBuf;
 
 use azuniverse_runtime::{LogFormat, LogSettings, LoggingError, drain_log, init_logging};
 
-fn temp_log() -> PathBuf {
-    std::env::temp_dir().join(format!("azuniverse-runtime-{}.log", std::process::id()))
-}
-
 #[test]
 fn json_logs_append_to_a_file_and_reinitialization_is_an_error() -> Result<(), Box<dyn Error>> {
-    let missing_dir = std::env::temp_dir()
-        .join(format!("azuniverse-runtime-missing-{}", std::process::id()))
-        .join("out.log");
+    let scratch = tempfile::tempdir()?;
+    let missing_dir = scratch.path().join("missing").join("out.log");
     let unopenable = init_logging(&LogSettings {
         file: Some(missing_dir),
         ..LogSettings::default()
@@ -29,8 +23,7 @@ fn json_logs_append_to_a_file_and_reinitialization_is_an_error() -> Result<(), B
         format!("could not open the log file: {reason}")
     );
 
-    let path = temp_log();
-    let _ = std::fs::remove_file(&path);
+    let path = scratch.path().join("azuniverse-runtime.log");
     let settings = LogSettings {
         format: LogFormat::Json,
         file: Some(path.clone()),

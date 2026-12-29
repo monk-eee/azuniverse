@@ -23,6 +23,10 @@ extern "C" fn foreign() {
     panic!("the last words");
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the child process takes its log file from the environment its parent test sets"
+)]
 fn child(kind: &str) -> Result<(), Box<dyn Error>> {
     init_logging(&LogSettings {
         file: std::env::var_os(LOG_FILE).map(Into::into),
@@ -55,6 +59,10 @@ fn child(kind: &str) -> Result<(), Box<dyn Error>> {
     Err("the panic did not end the process".into())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test binary selects its child role from the environment and waits for a real child process"
+)]
 fn main() -> Result<(), Box<dyn Error>> {
     if let Ok(kind) = std::env::var(CHILD) {
         return child(&kind);
