@@ -1,6 +1,6 @@
 # ADR-0028: Replay documented commands against the workspace build
 
-- **Status:** Accepted
+- **Status:** Proposed
 
 ## Context
 
