@@ -43,7 +43,7 @@ Azuifer (Storage) already contains roughly a platform's worth of non-storage cod
 
 1. **No service logic in the core.** If a type mentions a blob, secret, or queue, it does not belong here.
 2. **Extract, don't invent.** Code moves into Azuniverse only after it exists and works in a product. Generic helpers follow the rule of three; the platform contracts in §3 (clock, runtime, identity) are designed up front because every product needs them.
-3. **Products pin exact versions** (`=0.2.3` or a git tag until crates.io publish). Upgrading Azuniverse is a deliberate PR in each product, never automatic.
+3. **Products pin exact crates.io versions.** The [family table](../../README.md#the-az-family) lists each product's pins. Upgrading Azuniverse is a deliberate PR in each product, never automatic.
 4. **Cross-product calls use the real Azure protocols.** Azuifer talks to Azcipher the way Azure Storage talks to Key Vault (HTTP + Bearer token), never through shared memory or private APIs. Every integration is opt-in.
 5. **Same flags, same meaning, everywhere.** `--in-memory`, `--location`, `--bind`, `--test-clock`, `--fault-injection`, `--seed` behave identically in every product.
 6. **Localhost-safe by default.** Everything binds to `127.0.0.1` unless the user explicitly says otherwise.
@@ -189,19 +189,7 @@ emulator.
 
 ## 9. Port registry
 
-One registry so products never collide. Every port can be overridden.
-
-| Product | Ports | Notes |
-| --- | --- | --- |
-| Azuifer | `10000` Blob, `10001` Queue, `10002` Table, `10003` DFS, `10004` Files, `10005` admin | Unchanged (Azurite-compatible) |
-| Azuniverse | `10010` admin + UI, `10011` identity / token endpoint | Shared host |
-| Azcipher | `10020` vault (HTTPS), `10021` admin | Moves from 8443/8444 in the earlier draft |
-| Event Grid product | `10030` delivery/API, `10031` admin | Reserved |
-| Azbus | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WebSockets, `10042` admin | Service Bus |
-| Azguard | `10050` OIDC/OAuth 2.0/managed identity, `10051` admin | Microsoft Entra ID |
-| Azcrate | `10060` OCI v2 / ACR registry, `10061` admin | Azure Container Registry |
-| Azforge | `10070` Git and provider APIs, `10071` admin | GitHub and Azure Repos |
-| Future products | `10080+` in blocks of 10 | Reserved |
+Use the [port registry](../../README.md#port-registry) when assigning new defaults.
 
 ---
 
@@ -209,7 +197,7 @@ One registry so products never collide. Every port can be overridden.
 
 - SemVer. While `0.x`, a minor bump may break; patch never does.
 - MSRV declared in `Cargo.toml` and tested in CI.
-- Release via `release-plz` (changelog from conventional commits, not PR titles).
+- Releases follow the [release plan](../releases.md). Adopting `release-plz` (changelog from conventional commits, not PR titles) is still ahead.
 - **crates.io:** crates.io forbids git dependencies, so every `azuniverse-*` crate a product uses must be published before that product can publish. Reserve the crate names early.
 - Binaries: GitHub Releases (all platforms + SBOM + provenance), `cargo-binstall` metadata, GHCR image for the host binary, Homebrew tap (`monk-eee/tap`).
 - Licence metadata must say `MIT OR Apache-2.0` everywhere, including container labels. See [the release plan](../releases.md).
@@ -218,8 +206,8 @@ One registry so products never collide. Every port can be overridden.
 
 ## 11. Shared CI and governance
 
-- Reusable GitHub workflows: fmt, clippy, test, `cargo-deny`, `cargo-audit`, file-size gate, fuzz smoke, nightly mutation testing.
-- **Fix before reuse:** verify and fix the nightly mutation shard flag (`--shard 0/1` vs `1/1`) against the pinned `cargo-mutants` release before enabling mutation CI.
+- Reusable GitHub workflow (`rust.yml`): fmt, clippy, test and `cargo-deny`, which also checks RustSec advisories. The repository checks add the file-size gate; the nightly quality workflow runs Bolero fuzzing and scoped mutation testing.
+- The [nightly quality workflow](../../.github/workflows/quality.yml) uses the zero-indexed `--shard 0/1` default.
 - Shared `deny.toml`, `rustfmt.toml`, and `AGENTS.md` conventions across the family.
 - Downstream build and test evidence is required for downstream compatibility
   claims. The [Azuniverse CI checks](../../README.md#ci-and-release-pipelines)

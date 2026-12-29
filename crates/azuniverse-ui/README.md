@@ -83,7 +83,9 @@ Blob uploads above 256 MiB stage blocks in parallel and commit the block list
 only when all writes succeed. Azuifer's configured assembled-size limit still
 applies. To exercise all three endpoints with synthetic data, use the Chromium
 prerequisites above and run `node tests/storage.cjs "$HOST_BIN" "$AZUIFER_BIN"`
-with Azuifer 0.5.3. The test starts both services in memory on loopback.
+with Azuifer 0.5.3. Its Blob check expects that release's default upload limit
+to reject one oversized `PUT`; it does not test the current default limits.
+The test starts both services in memory on loopback.
 Append `wire` to check delayed rejection bodies and offline errors instead.
 
 ### Git Explorer

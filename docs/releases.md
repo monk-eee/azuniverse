@@ -8,7 +8,7 @@ SPDX SBOM, and signed build-provenance conventions.
 
 1. **Check the version:** Confirm `[workspace.package].version` in
    [Cargo.toml](../Cargo.toml), internal `azuniverse-*` path dependency pins
-   across all 15 crates, [Cargo.lock](../Cargo.lock), and
+   across every workspace crate, [Cargo.lock](../Cargo.lock), and
    [CHANGELOG.md](../CHANGELOG.md). Run `python packaging/release.py version` to
    verify the workspace version and internal pins offline.
 2. **Run a preview of the commit you will tag:** Once it's on `main`, run
@@ -19,8 +19,8 @@ SPDX SBOM, and signed build-provenance conventions.
    - a build and smoke test of the `azuniverse` host binary on six native targets,
      each packaged with `LICENSE-MIT` and `LICENSE-APACHE`
    - a check that both Linux archives run on glibc 2.35
-   - the Mac archives on one Intel Mac, with a check that they still run on macOS
-     10.12 (Intel) and 11.0 (Apple silicon)
+   - both Mac archives on one Intel Mac, checking their declared deployment
+     targets against macOS 10.12 (Intel) and 11.0 (Apple silicon)
    - on an Apple silicon Mac, the binary from the finished archive and the Rust tests
      that the Intel Mac compiled for it, without the tests in the documentation
    - the [Workbench](workbench-container.md) image built from the two Linux
@@ -30,8 +30,8 @@ SPDX SBOM, and signed build-provenance conventions.
    verified against every registry crate in `Cargo.lock`, `SHA256SUMS`, and
    `azuniverse.rb` for Homebrew. The image is in `image-candidate`.
 
-   GitHub sometimes has no Apple silicon Mac free for hours. That holds up only
-   this preview. If a job is dropped, choose **Re-run failed jobs**; the finished
+   The preview may wait for an available Apple silicon runner.
+   If a job is dropped, choose **Re-run failed jobs**; the finished
    ones are kept. After **Re-run all jobs** it's unclear which files were tested,
    so a tag refuses them. If `main` moves on, you can still tag the previewed commit.
 3. **Tag that commit:** Push a tag matching the workspace version (such as
@@ -46,6 +46,9 @@ SPDX SBOM, and signed build-provenance conventions.
    package visibility and anonymous pulls on both platforms before announcing it.
    Verify the published index with
    `gh attestation verify oci://ghcr.io/monk-eee/azuniverse@sha256:<digest> --repo monk-eee/azuniverse`.
+4. **Update the family table:** After publishing, update
+   [family.toml](family.toml) and [regenerate the docs](../CONTRIBUTING.md#family-table).
+   Track the released tag separately from the version in the workspace manifest.
 
 The tag's run fails without publishing if:
 
@@ -136,9 +139,9 @@ installation, use `brew install monk-eee/tap/azuniverse` instead of `brew upgrad
 
 ## crates.io publishing
 
-The GitHub workflow above does not upload to crates.io. All 15 workspace
-packages (fourteen libraries and the optional host binary) are published
-on [crates.io](https://crates.io/users/monk-eee) via GitHub OIDC
+The GitHub workflow above does not upload to crates.io. The
+[workspace packages](../README.md#crates) (the libraries and the optional host
+binary) are published on [crates.io](https://crates.io/users/monk-eee) via GitHub OIDC
 Trusted Publishing. The stage order below applies to every workspace release.
 Before approving a release, confirm the manifest, dependency graph, version
 pins and changelog at the selected commit.
@@ -182,7 +185,7 @@ around missing registry versions.
 ### Authenticate and publish
 
 Manual workflow [Publish crates](../.github/workflows/publish-crates.yml) runs
-the repository audits, then executes Stages 1 → 2 → 3 in the GitHub `release`
+the repository audits, then executes Stages 1 → 2 → 3 → 4 in the GitHub `release`
 environment (`dry_run: true` by default).
 
 - **To publish, wait for the tag's Release run to finish**, then start the
@@ -192,19 +195,11 @@ environment (`dry_run: true` by default).
   by pushing that tag at that commit. Previews don't count.
 - **A dry run** can start from any branch and runs the full 3-OS Rust checks.
 
-- **Bootstrap `0.1.0` with the `monk-eee` account (one-time API token).**
-  crates.io requires a crate to exist before Trusted Publishing can be
-  configured. For the initial `0.1.0` publish, create a short-lived
-  [scoped API token](https://crates.io/settings/tokens/new) with
-  **Publish new crates** limited to the 15 `azuniverse*` names. Store it
-  temporarily as `CARGO_REGISTRY_TOKEN` in the GitHub `release` environment (or
-  inject it locally in your shell; never put it in a command argument, file,
-  log, chat, or commit), then run **Publish crates** with
-  `auth_mode: bootstrap_token` and `dry_run: false`. Immediately delete
-  `CARGO_REGISTRY_TOKEN` from GitHub and revoke the bootstrap token on crates.io
-  once `0.1.0` is live.
 - **Use [Trusted Publishing](https://crates.io/docs/trusted-publishing) (GitHub
-  OIDC) for all subsequent versions.** Once each crate exists, open its
+  OIDC) for current releases.** The workspace packages were bootstrapped in
+  [the initial release](../CHANGELOG.md#010---2026-12-07); do not use
+  `auth_mode: bootstrap_token` to update them. For a crate that already exists,
+  open its
   crates.io **Settings → Trusted Publishing** page and register:
   - Repository owner: `monk-eee`
   - Repository name: `azuniverse`
@@ -222,9 +217,9 @@ Release for the same tag.
 
 ## Next distribution phases
 
-- **Registry automation:** `release-plz` is not active yet; adopt it after
-  validating end-to-end releases so downstream products can pin exact registry
-  versions without manual bump PRs.
+- **Registry automation:** `release-plz` is not active yet. Automating the
+  platform release does not change the separate PRs that update exact pins in
+  each product.
 - **Homebrew tap sync:** The tap is live. Automate the
   [separate update](#update-the-homebrew-tap) after verified stable releases.
 - **Workbench image:** The [non-root host image](workbench-container.md)

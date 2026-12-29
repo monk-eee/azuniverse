@@ -11,8 +11,8 @@ host networking or a shared network with untrusted containers. There is
 no login. Use synthetic data only. Processes sharing the namespace can use
 the full admin API. A loopback Host header isn't authentication.
 
-Use a published image digest, not a moving tag. Before the first image
-release, load the `image-candidate` from a [manual preview](releases.md)
+Use a published image digest, not a moving tag. To try an unpublished build,
+load `image-candidate` from a [manual preview](releases.md)
 with `skopeo copy oci-archive:azuniverse.oci.tar docker-daemon:azuniverse-proof-host:preview`
 and set `WORKBENCH_IMAGE=azuniverse-proof-host:preview` instead.
 
@@ -31,7 +31,7 @@ admin port needs to be published.
 
 Set `WORKBENCH_IMAGE`, `AZFORGE_IMAGE` and `AZUIFER_IMAGE` to the verified
 images for your platform, for example `ghcr.io/monk-eee/azuniverse@sha256:<digest>`
-for the host once published. Use Azforge 0.1.1 or newer.
+for the host. Use Azforge 0.1.1 or newer.
 Use the same synthetic, base64-encoded
 `AZUIFER_ACCOUNT_KEY` for Azuifer and the host. For a disposable run,
 `export AZUIFER_ACCOUNT_KEY="$(openssl rand -base64 32)"`. Don't put a real

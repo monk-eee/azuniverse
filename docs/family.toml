@@ -1,0 +1,127 @@
+# The `az*` family table in README.md is rendered from this file.
+# `uv run scripts/refresh-family.py` rewrites the release, availability and pin
+# fields from GitHub, crates.io, the Homebrew tap and GHCR; it keeps `title`, `crate`, `service`, `surface` and `ports`.
+# `crate` names the crates.io package when it differs from `name`.
+# `cargo test -p azuniverse --test family_table` fails when README.md differs, and
+# `cargo test -p azuniverse --test family_table -- --ignored` rewrites the table.
+#
+# `pins` and `dev_pins` are the direct Azuniverse requirements in the product's
+# manifests at its latest release tag; `main_pins` and `main_dev_pins` appear only
+# when the product's `main` branch requires something different.
+#
+# The same test checks that the pages it lists name each product's `release`, in
+# links, images, actions and prose such as "Azbus 0.2.1"; `--ignored` rewrites
+# them. A `[[tested]]` entry keeps a version a page names on purpose, such as the
+# release a test was run with; `why` says why. The refresh keeps these entries.
+
+[platform]
+repo = "azuniverse"
+service = "Optional shared host & platform libraries"
+surface = "`azuniverse-*` libraries + optional `azuniverse` host (`serve`, `up`, `env`, `ca export`), local CA, dev token issuer, service discovery, loopback explorer proxy, and embedded `/ui` Workbench"
+ports = "`10010` admin/UI, `10011` identity"
+release = "0.3.9"
+main = "0.3.9"
+packages = 15
+crates_io = 15
+archives = 6
+homebrew = true
+image = true
+
+[[product]]
+name = "azuifer"
+title = "Azuifer"
+service = "Azure Storage"
+surface = "Blob (block/append/page, leases, snapshots, SAS, conditional headers), Queue (peek/enqueue/visibility TTL), Table (OData query/batch), DFS (ADLS Gen2), and Azure Files — drop-in Azurite-compatible replacement built on `arty` + SQLite WAL"
+ports = "`10000` Blob, `10001` Queue, `10002` Table, `10003` DFS, `10004` Files, `10005` admin"
+release = "0.6.2"
+crates_io = true
+archives = 6
+homebrew = true
+image = true
+pins = { clock = "=0.3.9", faults = "=0.3.9", http = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", store = "=0.3.9", tls = "=0.3.9", trace = "=0.3.9" }
+dev_pins = { testkit = "=0.3.9" }
+
+[[product]]
+name = "azcipher"
+title = "Azcipher"
+crate = "azcipher-server"
+service = "Azure Key Vault"
+surface = "Secrets (versioning, soft-delete, purge, expiry), Cryptographic Keys (RSA/EC generate, sign/verify, wrap/unwrap, encrypt/decrypt), and Certificates over HTTPS using its own local dev CA"
+ports = "`10020` vault (HTTPS), `10021` admin"
+release = "0.2.6"
+crates_io = true
+archives = 6
+homebrew = true
+image = true
+pins = { clock = "=0.3.9", discovery = "=0.3.9", faults = "=0.3.9", http = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", store = "=0.3.9", tls = "=0.3.9" }
+dev_pins = {}
+
+[[product]]
+name = "azbus"
+title = "Azbus"
+service = "Azure Service Bus"
+surface = "Native AMQP 1.0 + HTTP/AtomPub management & WebSockets: queues, topics, subscriptions, SQL/correlation filter rules, sessions, PeekLock/ReceiveAndDelete, scheduled delivery, and Dead-Letter Queues (DLQ) with host discovery opt-in"
+ports = "`10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WS, `10042` admin"
+release = "0.2.1"
+crates_io = true
+archives = 6
+homebrew = true
+image = true
+pins = { clock = "=0.3.9", events = "=0.3.9", faults = "=0.3.9", http = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", store = "=0.3.9", tls = "=0.3.9" }
+dev_pins = { bench = "=0.3.9" }
+
+[[product]]
+name = "azguard"
+title = "Azguard"
+service = "Microsoft Entra ID"
+surface = "Pure-Rust `ring` RS256 OIDC discovery & JWKS, OAuth 2.0 (client credentials, auth code + PKCE `S256` with persona picker, rotating refresh tokens, device code, On-Behalf-Of `jwt-bearer`), App Service/IMDS Managed Identity, group overage + opt-in Graph shim, CAE instant revocation, live key rotation — verified with MISE 2.7.0 and all 5 official Azure SDKs"
+ports = "`10050` OIDC/OAuth/MI, `10051` admin"
+release = "0.3.2"
+crates_io = true
+archives = 6
+homebrew = true
+image = true
+pins = { clock = "=0.3.9", faults = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", store = "=0.3.9", tls = "=0.3.9" }
+dev_pins = { bench = "=0.3.9", identity = "=0.3.9" }
+
+[[product]]
+name = "azcrate"
+title = "Azcrate"
+service = "Azure Container Registry (ACR)"
+surface = "OCI Distribution v2 (`/v2/*` push/pull, chunked uploads, referrers/ORAS artifacts, multi-arch image indexes), ACR data APIs (`/acr/v1/*`), streaming upstream proxy, seeding, faults, and bearer auth against `Azguard`"
+ports = "`10060` OCI v2 / ACR, `10061` admin"
+release = "0.1.6"
+crates_io = true
+archives = 6
+homebrew = true
+image = true
+pins = { clock = "=0.3.9", faults = "=0.3.9", http = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", tls = "=0.3.9", trace = "=0.3.9" }
+dev_pins = { testkit = "=0.3.9" }
+
+[[product]]
+name = "azforge"
+title = "Azforge"
+service = "GitHub and Azure Repos"
+surface = "Clone, fetch and push with Git. [Browse files and commits](docs/local-stack.md#optional-local-git-with-azforge) in Azuniverse."
+ports = "`10070` Git and APIs, `10071` admin"
+release = "0.1.4"
+crates_io = false
+archives = 6
+homebrew = true
+image = true
+pins = { clock = "=0.3.9", discovery = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", tls = "=0.3.9" }
+dev_pins = {}
+
+[[product]]
+name = "eventgrid"
+title = "Event Grid emulator"
+service = "Azure Event Grid"
+surface = "Dedicated local Event Grid broker for Blob and custom topic subscriptions (delivery envelopes already live in `azuniverse-events`)"
+ports = "`10030` API, `10031` admin *(reserved)*"
+planned = true
+
+[[tested]]
+page = "crates/azuniverse-ui/README.md"
+product = "azuifer"
+version = "0.5.3"
+why = "tests/storage.cjs's blob check expects Azuifer 0.5.3 to reject one oversized PUT; Azuifer 0.6.2 accepts it"

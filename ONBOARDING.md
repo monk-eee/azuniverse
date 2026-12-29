@@ -8,24 +8,13 @@ Service Bus, Azguard owns Entra ID, and Azcrate owns Container Registry (OCI v2)
 behavior. Each runs standalone without the optional host. The host's local token
 issuer is separate from Azguard.
 
-The Cargo workspace has 15 packages on `main`: the optional
-[`azuniverse` host binary](crates/azuniverse) and fourteen platform libraries:
-[`azuniverse-clock`](crates/azuniverse-clock),
-[`azuniverse-runtime`](crates/azuniverse-runtime),
-[`azuniverse-seed`](crates/azuniverse-seed),
-[`azuniverse-trace`](crates/azuniverse-trace),
-[`azuniverse-store`](crates/azuniverse-store),
-[`azuniverse-faults`](crates/azuniverse-faults),
-[`azuniverse-testkit`](crates/azuniverse-testkit),
-[`azuniverse-http`](crates/azuniverse-http),
-[`azuniverse-identity`](crates/azuniverse-identity),
-[`azuniverse-tls`](crates/azuniverse-tls),
-[`azuniverse-bench`](crates/azuniverse-bench),
-[`azuniverse-discovery`](crates/azuniverse-discovery),
-[`azuniverse-events`](crates/azuniverse-events), and
-[`azuniverse-ui`](crates/azuniverse-ui).
+The [crate matrix](README.md#crates) lists the Cargo workspace packages: the
+optional [`azuniverse` host binary](crates/azuniverse) and the `azuniverse-*`
+platform libraries.
 See [GitHub Releases](https://github.com/monk-eee/azuniverse/releases/latest)
-for native downloads and [crates.io](https://crates.io/users/monk-eee) for all 15 packages
+for native downloads, [crates.io](https://crates.io/users/monk-eee) for the
+published packages and the [family table](README.md#the-az-family) for the
+latest release
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md),
 [ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md)). The
 five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,

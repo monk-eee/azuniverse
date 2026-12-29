@@ -49,7 +49,7 @@ requests can change which records appear on a page.
 | `GET /healthz`, `/readyz`, `/status` | Shared runtime endpoints |
 | `GET /ui` | Embedded UI, loopback only unless `--ui-allow-remote` |
 | `GET /requests` | Redacted log of token-issuer requests |
-| `GET /clock`, `POST /clock/set?at=`, `/clock/advance?by=`, `/clock/freeze`, `/clock/resume` | With `--test-clock`; changes are forwarded to registered products. Azbus follows them all from 0.2.0. With current releases, Azguard follows all but `set`, and Azcrate follows freeze and resume |
+| `GET /clock`, `POST /clock/set?at=`, `/clock/advance?by=`, `/clock/freeze`, `/clock/resume` | With `--test-clock`; changes are forwarded to [registered products that support them](../../README.md#interoperability) |
 | `GET`/`POST /faults`, `DELETE /faults/{id}` | With `--fault-injection`; applies to the token issuer |
 | `GET`/`POST /checkpoints`, `POST /checkpoints/{name}/restore` | Host clock and fault rules only |
 | `GET /discovery/services`, `POST /discovery/register`, `DELETE /discovery/register/{name}` | Products announce loopback admin URLs |
@@ -83,11 +83,11 @@ Before opening listeners or creating host data, `up` checks each requested
 clock and fault option with `<name> serve <option> --help`. Checks run in
 parallel (up to 16 at once) with a 30-second timeout per check. It reports the
 product and rejected option rather than silently dropping the control.
-Azuifer 0.6.1 accepts `--test-clock` and `--fault-injection` but not a
-timestamp. Azforge 0.1.3 accepts neither. To use the controls with Azuifer,
+Azuifer 0.6.2 accepts `--test-clock` and `--fault-injection` but not a
+timestamp. Azforge 0.1.4 accepts neither. To use the controls with Azuifer,
 start Azforge separately with `AZUNIVERSE_ADMIN_URL` set to the host URL.
 
-Azcipher 0.2.5 needs a TLS choice and Azcrate 0.1.5 needs `--registry`.
+Azcipher 0.2.6 needs a TLS choice and Azcrate 0.1.6 needs `--registry`.
 `up` can't pass those options. It tries to launch both products and suggests
 the missing option if one exits unsuccessfully before registration.
 To register them with a running host on the default port, run each command
