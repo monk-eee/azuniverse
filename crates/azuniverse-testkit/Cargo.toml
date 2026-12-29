@@ -17,6 +17,7 @@ time = { version = "0.3", features = ["parsing"] }
 
 [dev-dependencies]
 bolero.workspace = true
+toml = "1.2"
 
 [lints]
 workspace = true

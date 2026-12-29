@@ -102,10 +102,11 @@ impl TlsListener {
                     .retain(|handshake| !handshake.stop.is_closed());
             }
             let full = self.handshakes.len() >= self.limits.handshakes;
-            let oldest = self
+            let eviction = self
                 .handshakes
                 .front()
-                .map_or_else(Instant::now, |h| h.since);
+                .filter(|_| full)
+                .map(|oldest| oldest.since + self.limits.grace);
             tokio::select! {
                 biased;
                 finished = self.ready.recv() => {
@@ -113,7 +114,11 @@ impl TlsListener {
                         return connection;
                     }
                 }
-                () = sleep_until(oldest + self.limits.grace), if full => {
+                () = async {
+                    if let Some(deadline) = eviction {
+                        sleep_until(deadline).await;
+                    }
+                }, if eviction.is_some() => {
                     self.handshakes.pop_front();
                 }
                 accepted = self.tcp.accept(), if !full => match accepted {
@@ -131,10 +136,12 @@ impl TlsListener {
         // A failure only costs speed.
         let _ = stream.set_nodelay(true);
         let (stop, mut stopped) = oneshot::channel();
-        self.handshakes.push_back(Handshake {
-            since: Instant::now(),
-            stop,
-        });
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the handshake grace deadline must use the same Tokio clock as sleep_until"
+        )]
+        let since = Instant::now();
+        self.handshakes.push_back(Handshake { since, stop });
         let (acceptor, finished, limit) = (
             self.acceptor.clone(),
             self.finished.clone(),

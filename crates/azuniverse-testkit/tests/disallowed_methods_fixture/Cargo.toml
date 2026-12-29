@@ -1,0 +1,21 @@
+[package]
+name = "disallowed-methods-fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Uses each method and type the root clippy.toml disallows, so a test can check every ban fires"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+getrandom = "0.3"
+getrandom02 = { package = "getrandom", version = "0.2" }
+getrandom04 = { package = "getrandom", version = "0.4", features = ["sys_rng"] }
+rand = "0.9"
+rand_core = { version = "0.9", features = ["os_rng"] }
+ring = "0.17"
+tick = { version = "0.11", default-features = false, features = ["tokio"] }
+time = { version = "0.3", features = ["local-offset"] }
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+uuid = { version = "1", features = ["v1", "v4", "v6", "v7"] }
+
+[workspace]

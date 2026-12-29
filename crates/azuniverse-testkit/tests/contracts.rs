@@ -38,6 +38,10 @@ fn example() -> Cassette {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "names a unique scratch directory under the host's temporary directory"
+)]
 fn disk_writer_masks_credentials_and_rejects_sensitive_metadata_before_opening() {
     let root = std::env::temp_dir();
     let nonce = std::time::SystemTime::now()
@@ -366,6 +370,10 @@ struct DemoProjection {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "names a unique scratch directory under the host's temporary directory"
+)]
 fn projected_cassette_round_trips_bounds_size_and_refuses_unprojected_secrets() {
     let scope = Scope {
         service: "demo".into(),
