@@ -124,6 +124,10 @@ impl Admin {
     /// router with `route`, `merge` or `nest` is **not** checked. Wrap the final
     /// router with [`AdminAccess::protect`] if you can't avoid that.
     pub fn into_router(self, admin_url: impl Into<String>) -> Router {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "process uptime is host monotonic time, separate from the injected service clock"
+        )]
         let state = Arc::new(AdminState {
             product: self.product,
             version: self.version,
@@ -166,6 +170,14 @@ struct AdminState {
 }
 
 impl AdminState {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "process uptime is host monotonic time, separate from the injected service clock"
+    )]
+    fn uptime(&self) -> Duration {
+        self.started.elapsed()
+    }
+
     fn live(&self) -> bool {
         self.health
             .as_ref()
@@ -268,10 +280,7 @@ async fn status(State(admin): State<Arc<AdminState>>) -> Response {
     body.insert("version".into(), admin.version.clone().into());
     body.insert("admin_url".into(), admin.admin_url.clone().into());
     body.insert("ready".into(), admin.ready().into());
-    body.insert(
-        "uptime_seconds".into(),
-        admin.started.elapsed().as_secs().into(),
-    );
+    body.insert("uptime_seconds".into(), admin.uptime().as_secs().into());
     if let Some(clock) = &admin.clock {
         body.insert("clock_unix_ms".into(), clock.now_millis().into());
     }
@@ -289,7 +298,7 @@ async fn status(State(admin): State<Arc<AdminState>>) -> Response {
 }
 
 async fn metrics(State(admin): State<Arc<AdminState>>) -> Response {
-    let uptime = admin.started.elapsed();
+    let uptime = admin.uptime();
     let body = match admin.metrics.clone() {
         Some(render) => {
             match crate::exec::spawn_blocking(move || render(uptime)).await {

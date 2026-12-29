@@ -60,6 +60,10 @@ fn room_for(count: usize) -> usize {
     count * line.cost()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits on a real writer thread, so the deadline is host time"
+)]
 fn soon(condition: impl Fn() -> bool) {
     let started = Instant::now();
     while !condition() {
@@ -174,6 +178,10 @@ fn a_drain_writes_a_full_queue_to_a_slow_output() -> io::Result<()> {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "checks a drain limit that the writer measures in host time"
+)]
 fn a_drain_gives_up_on_a_blocked_output() -> io::Result<()> {
     let (_permit, permits) = channel();
     let (mut log, read) = start(until_released(permits), room_for(4), GATHER)?;
