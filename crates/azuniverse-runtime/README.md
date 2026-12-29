@@ -70,6 +70,24 @@ that all five paths answer 404 without the flag.
 Servers without `axum`, and products with their own handler for one of the paths,
 call `answer(method, uri, headers)`. It returns `None` for other paths.
 
+## Unsupported operations
+
+Give each operation your routes answer an `OperationId` with the REST
+specification's `operationId`, and check the table with `check_operation_ids`
+in a test. Refuse what you don't do with a reply that names it and can't
+succeed ([ADR-0024](../../docs/adr.d/0024-name-operations-and-generate-coverage-ledgers.md)):
+
+```rust,ignore
+const PURGE: OperationId = OperationId::new("key-vault", "PurgeDeletedSecret");
+let envelope = |refusal: &Unsupported| ErrorBody::new("application/json", my_error_json(refusal.message()));
+let reply = Unsupported::operation(PURGE).respond(&envelope); // 501, names PurgeDeletedSecret
+let router = UnmatchedFallback::new("key-vault", envelope).apply(router); // after the last route
+```
+
+The status is always 4xx or 5xx; `with_status` picks one other than 501. The
+envelope sets only the body, its content type and extra headers. An unmatched
+request is named `METHOD /path`, without its query.
+
 ## HTTPS listeners
 
 With the `tls` feature, `TlsListener::new(tcp, acceptor)` terminates TLS for

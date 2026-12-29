@@ -1,0 +1,57 @@
+{
+  "service": "demo-vault",
+  "spec": {
+    "source": "example/rest-specs demo-vault.json",
+    "revision": "0123456789abcdef0123456789abcdef01234567",
+    "api_version": "2025-07-01"
+  },
+  "counts": {
+    "pinned": 5,
+    "implemented": 4,
+    "covered": 3,
+    "uncovered": 1,
+    "unsupported": 1
+  },
+  "operations": [
+    {
+      "id": "DeleteSecret",
+      "method": "DELETE",
+      "path": "/secrets/{name}",
+      "state": "uncovered",
+      "tests": []
+    },
+    {
+      "id": "GetSecret",
+      "method": "GET",
+      "path": "/secrets/{name}/{version}",
+      "state": "covered",
+      "tests": [
+        "http.rs:3",
+        "http.rs:8"
+      ]
+    },
+    {
+      "id": "GetSecrets",
+      "state": "covered",
+      "tests": [
+        "http.rs:9"
+      ]
+    },
+    {
+      "id": "PurgeDeletedSecret",
+      "method": "DELETE",
+      "path": "/deletedsecrets/{name}",
+      "state": "unsupported",
+      "tests": []
+    },
+    {
+      "id": "SetSecret",
+      "method": "PUT",
+      "path": "/secrets/{name}",
+      "state": "covered",
+      "tests": [
+        "nested/more.rs:1"
+      ]
+    }
+  ]
+}
