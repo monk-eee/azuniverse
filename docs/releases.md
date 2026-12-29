@@ -148,10 +148,10 @@ pins and changelog at the selected commit.
 
 | Stage | Publish in this order | Workspace dependencies |
 | --- | --- | --- |
-| 1 | `azuniverse-bench`, `azuniverse-clock`, `azuniverse-discovery`, `azuniverse-faults`, `azuniverse-http`, `azuniverse-seed`, `azuniverse-testkit`, `azuniverse-trace`, `azuniverse-ui` | None |
-| 2 | `azuniverse-runtime` | Needs clock |
-| 3 | `azuniverse-store`, `azuniverse-tls`, `azuniverse-identity`, `azuniverse-events` | Store, TLS and identity need runtime; identity and events also need clock and HTTP |
-| 4 | [`azuniverse`](../crates/azuniverse) | Direct: clock, discovery, faults, trace and UI (Stage 1), runtime (Stage 2), identity and TLS (Stage 3). Transitive: HTTP (Stage 1) via identity. |
+| 1 | `azuniverse-bench`, `azuniverse-clock`, `azuniverse-discovery`, `azuniverse-faults`, `azuniverse-http`, `azuniverse-trace`, `azuniverse-ui` | None |
+| 2 | `azuniverse-runtime`, `azuniverse-testkit` | Runtime needs clock; testkit needs discovery |
+| 3 | `azuniverse-seed`, `azuniverse-store`, `azuniverse-tls`, `azuniverse-identity`, `azuniverse-events` | Seed needs discovery and runtime; store, TLS and identity need runtime; identity and events also need clock and HTTP |
+| 4 | [`azuniverse`](../crates/azuniverse) | Direct: clock, discovery, faults, trace and UI (Stage 1), runtime (Stage 2), identity, seed and TLS (Stage 3). Transitive: HTTP (Stage 1) via identity. |
 
 ### Package checks
 
@@ -177,7 +177,7 @@ contains the license texts. If a package lacks either license text or the
 intended README, fix the package before approving its upload. Confirm that each
 internal path dependency has a registry version matching its own release.
 Verifying an archive or running a publish dry run resolves internal
-dependencies from crates.io. Stage 2 needs the exact clock version in the index,
+dependencies from crates.io. Stage 2 needs the exact clock and discovery versions in the index,
 Stage 3 also the runtime and HTTP versions, and Stage 4 all of the host's
 dependencies. Do not skip verification to work
 around missing registry versions.

@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeSet,
-    ffi::OsString,
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
     time::Duration,
@@ -17,7 +17,7 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-use crate::{cli::UpArgs, host};
+use crate::{cli::UpArgs, host, storage_auth::AccountKey};
 
 /// Set on every product so it can register with the host.
 pub const ADMIN_URL_ENV: &str = "AZUNIVERSE_ADMIN_URL";
@@ -57,14 +57,14 @@ pub fn validate_names(names: &[String]) -> Result<(), AppError> {
 }
 
 /// Finds `name` (plus `.exe` on Windows) in the directories of `path`.
-pub fn find_on_path(name: &str, path: Option<OsString>) -> Option<PathBuf> {
+pub fn find_on_path(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     let candidates: &[String] = if cfg!(windows) {
         &[format!("{name}.exe")]
     } else {
         &[]
     };
     let path = path?;
-    std::env::split_paths(&path).find_map(|dir| {
+    std::env::split_paths(path).find_map(|dir| {
         std::iter::once(name.to_owned())
             .chain(candidates.iter().cloned())
             .map(|file| dir.join(file))
@@ -136,18 +136,27 @@ async fn preflight(programs: &[(String, PathBuf)], flags: &[String]) -> Result<(
     Ok(())
 }
 
-pub async fn run(config: RuntimeConfig, args: UpArgs) -> Result<(), AppError> {
+pub async fn run(
+    config: RuntimeConfig,
+    args: UpArgs,
+    account_key: AccountKey,
+) -> Result<(), AppError> {
     validate_names(&args.with)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "`up` resolves products on the host PATH once at startup"
+    )]
+    let search_path = std::env::var_os("PATH");
     let mut programs = Vec::new();
     for name in &args.with {
-        let program = find_on_path(name, std::env::var_os("PATH"))
+        let program = find_on_path(name, search_path.as_deref())
             .ok_or_else(|| ohno::app_err!("product `{name}` was not found on PATH"))?;
         programs.push((name.clone(), program));
     }
 
     let flags = controls(&config);
     preflight(&programs, &flags).await?;
-    let running = host::start(&config, &args.host).await?;
+    let running = host::start(&config, &args.host, account_key).await?;
     crate::announce(&running);
     // The watcher returns on its own once the host shuts down.
     drop(exec::spawn(shutdown_on_signal(
@@ -233,6 +242,16 @@ async fn launch(
     }
     command.args(flags);
     command.env(ADMIN_URL_ENV, &running.admin_url);
+    command.env_remove("AZUNIVERSE_ADMIN_TOKEN");
+    command.env_remove("AZUNIVERSE_ADMIN_TOKEN_FILE");
+    if let Some(path) = running.admin_auth.file() {
+        command.env("AZUNIVERSE_ADMIN_TOKEN_FILE", path);
+    } else {
+        command.env(
+            "AZUNIVERSE_ADMIN_TOKEN",
+            running.admin_auth.token().expose(),
+        );
+    }
     if let Some(identity) = &running.identity_url {
         command.env(IDENTITY_URL_ENV, identity);
     }
@@ -397,10 +416,10 @@ mod tests {
         let path =
             std::env::join_paths([first.path(), second.path()]).map_err(std::io::Error::other)?;
         assert_eq!(
-            find_on_path("tool", Some(path.clone())),
+            find_on_path("tool", Some(&path)),
             Some(second.path().join(file))
         );
-        assert_eq!(find_on_path("missing", Some(path)), None);
+        assert_eq!(find_on_path("missing", Some(&path)), None);
         assert_eq!(find_on_path("tool", None), None);
         Ok(())
     }

@@ -38,6 +38,10 @@ fn example() -> Cassette {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "names a unique scratch directory under the host's temporary directory"
+)]
 fn disk_writer_masks_credentials_and_rejects_sensitive_metadata_before_opening() {
     let root = std::env::temp_dir();
     let nonce = std::time::SystemTime::now()
@@ -102,6 +106,23 @@ fn disk_writer_masks_credentials_and_rejects_sensitive_metadata_before_opening()
     ] {
         assert!(!bytes.contains(hidden));
     }
+}
+
+#[test]
+fn generated_admin_tokens_do_not_survive_cassette_projection() {
+    let mut raw = example();
+    let token = format!("azadm_{}", "ab".repeat(32));
+    raw.exchanges[0].response.body = Some(format!("credential {token}"));
+    let policy = Sanitizer {
+        approve_public: &|_| true,
+        confidential: &[],
+    };
+    let sanitized = raw.sanitized_json(&policy).unwrap();
+    let output = Cassette::from_json(&sanitized[..]).unwrap();
+    assert_eq!(
+        output.exchanges[0].response.body.as_deref(),
+        Some("REDACTED")
+    );
 }
 
 #[test]
@@ -366,6 +387,10 @@ struct DemoProjection {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "names a unique scratch directory under the host's temporary directory"
+)]
 fn projected_cassette_round_trips_bounds_size_and_refuses_unprojected_secrets() {
     let scope = Scope {
         service: "demo".into(),

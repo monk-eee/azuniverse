@@ -25,6 +25,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import secrets
 import subprocess
 import sys
 import time
@@ -167,7 +168,7 @@ def build_commands(
         prefix.append(
             (
                 "azuniverse",
-                [str(binaries["azuniverse"]), "serve", "--in-memory", "--no-identity"],
+                [str(binaries["azuniverse"]), "serve", "--location", str(state_dir / "host"), "--no-identity"],
                 ADMIN_PORTS["azuniverse"],
             )
         )
@@ -349,7 +350,7 @@ def build_registrations(
     return registrations
 
 
-def register_service(host_admin_url: str, payload: dict[str, Any]) -> None:
+def register_service(host_admin_url: str, payload: dict[str, Any], token: str) -> None:
     """Registers a running emulator with the local Azuniverse host."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     req = urllib.request.Request(
@@ -357,6 +358,7 @@ def register_service(host_admin_url: str, payload: dict[str, Any]) -> None:
         data=json.dumps(payload).encode("utf-8"),
         method="POST",
         headers={
+            "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
             "x-azuniverse-ui": "1",
         },
@@ -515,9 +517,19 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         print(f"Starting local stack ({args.mode} mode)...")
+        tokens = {name: secrets.token_hex(32) for name, _, _ in specs} if args.with_ui else {}
         for name, cmd, admin_port in specs:
+            env = os.environ.copy()
+            if name in tokens:
+                env.pop(f"{name.upper()}_ADMIN_TOKEN_FILE", None)
+                env.pop("AZUNIVERSE_ADMIN_URL", None)
+                if name == "azuniverse":
+                    env.pop("AZUNIVERSE_ADMIN_TOKEN", None)  # Host writes its private token file.
+                else:
+                    env[f"{name.upper()}_ADMIN_TOKEN"] = tokens[name]
             proc = subprocess.Popen(
                 cmd,
+                env=env,
                 stdin=subprocess.PIPE if "--shutdown-on-stdin-eof" in cmd else None,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
@@ -529,13 +541,19 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.with_ui:
             host_url = f"http://127.0.0.1:{ADMIN_PORTS['azuniverse']}"
+            token_file = args.state_dir / "host" / "admin-token"
+            try:
+                host_token = token_file.read_text(encoding="ascii").strip()
+            except (OSError, UnicodeError) as error:
+                raise LauncherError(f"could not read the Workbench token file at {token_file}") from error
             for reg in build_registrations(
                 args.mode,
                 with_azcrate=args.with_azcrate,
                 with_azforge=args.with_azforge,
                 azcrate_allow_insecure_http=args.azcrate_allow_insecure_http,
             ):
-                register_service(host_url, reg)
+                register_service(host_url, {**reg, "admin_token": tokens[reg["name"]]}, host_token)
+            print(f"  admin token file: {token_file}")
             print(f"  ui     {host_url}/ui")
 
         if args.run_example:

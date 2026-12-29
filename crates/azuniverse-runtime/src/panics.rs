@@ -262,11 +262,11 @@ impl PanicGuard {
             std::panic::set_hook(Box::new(move |panic| {
                 match report_guarded(panic) {
                     Reported::Guarded => {}
-                    Reported::MaybeLast => crate::drain_log(),
+                    Reported::MaybeLast => crate::logging::drain_log_on_exit(),
                     Reported::No => {
                         if aborts(panic) {
                             // The report before this one may still be waiting.
-                            crate::drain_log();
+                            crate::logging::drain_log_on_exit();
                         }
                         previous(panic);
                     }

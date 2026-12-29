@@ -488,6 +488,10 @@ pub(super) fn current_user() -> io::Result<&'static str> {
 
 /// Runs a program from Windows' own folder, never one that `PATH` finds first.
 fn run(program: &str, arguments: &[OsString]) -> io::Result<Output> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Windows security tools must resolve under the absolute SystemRoot, never PATH"
+    )]
     let windows = std::env::var_os("SystemRoot")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())

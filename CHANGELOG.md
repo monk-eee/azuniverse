@@ -5,6 +5,34 @@ a patch release never does.
 
 ## Unreleased
 
+**Breaking: the admin API needs a bearer token**
+([ADR-0031](docs/adr.d/0031-authenticate-the-admin-api.md)). Every admin route
+needs `Authorization: Bearer <token>`, including `/status`, `/metrics`,
+discovery, the clock, faults, `/id-map` and Workbench API calls. `/healthz` and
+`/readyz` stay open. Without `AZUNIVERSE_ADMIN_TOKEN`,
+`AZUNIVERSE_ADMIN_TOKEN_FILE` or `--admin-token-file`, the host generates a
+private `admin-token` file in its data folder (a temporary one with
+`--in-memory`) and prints its path, never the token. The test kit, `azuniverse
+env` and `azuniverse up` read it automatically. Workbench asks for the token
+and keeps it only in memory. `CREDENTIAL_NAMES` gains `admin_token`,
+`admin-token` and `x-azuniverse-upstream-authorization`, so recordings redact
+them and seed imports refuse them.
+
+**Breaking: a non-loopback `--bind` keeps the admin API on loopback**
+([ADR-0018](docs/adr.d/0018-give-the-admin-listener-its-own-address.md)). The
+new `--admin-bind loopback|same` (or `AZUNIVERSE_ADMIN_BIND`) chooses where the
+admin listener goes. Without it, a non-loopback `--bind` moves the admin
+listener to `127.0.0.1`, and the host refuses to start ambiguously; choose an
+`--admin-bind` and pass `--no-identity`, because the host issuer still needs
+loopback. Products change only when they adopt the new runtime API.
+
+**New: products can serve local host names with their own certificate each.**
+`azuniverse_tls::HostCertificates` picks a certificate by the name the client asks for,
+for names under `localhost` such as `*.vault.example.localhost`, and issues it from the
+local certificate authority. Products use it so SDKs can keep their security checks on
+(ADR-0026). `TlsError` gains `NonLocalName` and `TooManyHostPatterns`, so a `match` that
+lists every variant needs a new arm; this ships in a minor release.
+
 **Containers that get only the certificate as a file of the host start again.** With 0.3.9,
 a product stopped with "Device or resource busy" if you mounted only `<product>-ca.pem`
 and the file was empty or held something else. The certificate is written into that file
@@ -31,6 +59,74 @@ in the container. The warning also quotes folder names containing an apostrophe.
 
 On Windows, if the database can't be opened for writing, startup fails without
 changing its SQLite side files. A dangling link is no longer treated as private.
+
+**For product owners: update these crates together with Azuniverse.** They are part of
+its API, so a product that names an older version itself won't compile:
+
+- `rusqlite` 0.44 (`azuniverse-store`)
+- `anyspawn` 0.14 (`azuniverse-runtime` and `azuniverse-store`)
+- `arty` 0.9 and `rallocator` 0.6 (`azuniverse-runtime`)
+
+**The request log follows the test clock.** With `--test-clock`, `azuniverse` stamped the
+identity requests in its log with the computer's time. They now carry the test clock's time,
+like everything else the host serves. `azuniverse serve` and `azuniverse up` read
+`AZUIFER_ACCOUNT_KEY` once when they start, and a new check in CI makes sure no code reads
+the computer's clock, randomness or environment where it should take them from the caller
+([ADR-0023](docs/adr.d/0023-enforce-injected-time-randomness-and-configuration.md)).
+
+**For product authors: name operations and generate coverage ledgers**
+([ADR-0024](docs/adr.d/0024-name-operations-and-generate-coverage-ledgers.md)).
+`azuniverse-runtime` adds `OperationId` and `Unsupported`, and
+`UnmatchedFallback` answers a request no route matches with 501, or another
+4xx or 5xx status, and a body in the product's own error format that names the
+operation. It never answers 2xx. `azuniverse-testkit` adds `Ledger`, which
+builds an operation ledger from a pinned list, the product's operation table and
+`// covers:` markers on tests, and finds a stale checked-in ledger. Nothing
+changes until a product adopts them.
+
+- `azuniverse-store`: opt-in entry versions and conditional writes. Add
+  `versions_migration` to a schema, then use `Store::write_if` and
+  `Store::delete_if` with a `Precondition` (`If-Match` and `If-None-Match`,
+  by version or `*`); a failed precondition returns `PreconditionFailed`
+  and changes nothing. `Store::versions` lists every entry's version
+  ([ADR-0025](docs/adr.d/0025-store-entry-versions-and-conditional-writes.md)).
+
+**On Windows, a relative `--location` gives an absolute certificate path.** `azuniverse env`
+printed `SSL_CERT_FILE` and `/status` showed the CA as a path relative to the folder the host
+started in, so a client started from another folder couldn't find it. Now both show the full
+path, as on Linux and macOS.
+
+- `azuniverse-seed` imports data from outside the machine and reports every
+  dropped, rewritten and refused field. It rewrites public-cloud URLs to local
+  origins, refuses secrets, and maps foreign GUIDs consistently through a
+  private, purgeable ID map
+  ([ADR-0029](docs/adr.d/0029-import-report-and-id-map.md)). It refuses strings
+  with credential parameters, such as `sig`, `code` or `AccountKey`, in a URL
+  query or fragment or a connection string, refuses strings that name a
+  public-cloud host outside a rewritable URL, such as an `sb://` endpoint, and
+  maps known GUIDs inside longer strings. Encoded cloud hosts are refused,
+  and generated local GUIDs cannot alias another declared source GUID.
+  `IdMapLock` serializes changes to an ID map across processes and rejects
+  invalid locations. Existing seed loading is unchanged.
+  The crate now depends on `azuniverse-runtime` and `azuniverse-discovery`.
+- `azuniverse id-map list`, `purge <source>` and `purge --all`, with
+  `--json`, and the loopback-only admin routes `GET`/`DELETE /id-map` and
+  `DELETE /id-map/{source}` list and purge a seed-import ID map. The routes
+  need the admin token like every other admin route.
+- `PUBLIC_CLOUD_HOSTS` moves to `azuniverse-discovery` and gains the Azure
+  Government, Azure operated by 21Vianet and Azure Germany hosts, with the
+  matchers `match_public_cloud_host` and `find_public_cloud_host`.
+  `CREDENTIAL_NAMES` there is the family's one list of credential names. The
+  `azuniverse-testkit` sanitizer keeps no host or credential list of its own:
+  it also redacts bare and sovereign hosts, cloud hosts in any text, the
+  login, management, Graph and storage service hosts, a query `code`, and
+  names such as `api-key`, `id_token` and `SharedAccessKey`.
+  `azuniverse-testkit` now depends on `azuniverse-discovery` and publishes
+  in stage 2.
+
+**Log drains now report timeouts.** `LogWriter::drain()` and `drain_log()` now
+return `io::Result<()>`. Handle `ErrorKind::TimedOut` when draining before a
+custom exit; the writer still has pending output and some lines may be lost.
 
 ## [0.3.9] - 2026-12-24
 

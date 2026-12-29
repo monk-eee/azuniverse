@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { resolve } = require("node:path");
 const { lookup } = require("node:dns/promises");
 const { chromium, firefox, webkit } = require("playwright-core");
-const { start, stop } = require("./azforge-browser/proof.cjs");
+const { start, stop, unlock } = require("./azforge-browser/proof.cjs");
 
 const name = "workbench.test";
 
@@ -14,10 +14,14 @@ async function check(browser, remote) {
   try {
     const page = await browser.newPage();
     const origin = `http://${name}:${new URL(host.admin).port}`;
-    assert.equal((await page.goto(`${origin}/status`)).status(), 200);
+    const refused = await page.goto(`${origin}/status`);
+    assert.equal(refused.status(), 401);
+    assert.match(refused.headers()["www-authenticate"], /^Bearer /);
+    assert.equal((await page.goto(`${origin}/readyz`)).status(), 200);
     const response = await page.goto(`${origin}/ui`);
     if (remote) {
       assert.equal(response.status(), 200);
+      await unlock(page, host);
       await page.getByRole("heading", { name: "Fleet Overview" }).waitFor();
       await page.locator("#workspace .kpi-val").first().waitFor();
     } else {

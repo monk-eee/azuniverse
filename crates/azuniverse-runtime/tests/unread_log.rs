@@ -21,6 +21,10 @@ const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Logs one long line per request, and fails to start if asked to.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test binary selects its server role from the environment"
+)]
 fn server() -> TestResult {
     let Some(mode) = std::env::var_os(SERVER) else {
         return Ok(());
@@ -32,7 +36,7 @@ fn server() -> TestResult {
         })?;
         for number in 0..50 {
             tracing::error!(number, "lost");
-            drain_log();
+            drain_log()?;
         }
         std::process::exit(0);
     }
@@ -126,6 +130,10 @@ fn send(address: SocketAddr, request: &str, count: usize) -> std::io::Result<()>
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "waits for a real child process, so the deadline is host time"
+)]
 fn exit_code(server: &mut Server) -> Result<Option<i32>, Box<dyn Error>> {
     let started = Instant::now();
     loop {

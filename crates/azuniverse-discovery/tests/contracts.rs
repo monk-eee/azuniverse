@@ -4,7 +4,7 @@ use std::sync::{Arc, Barrier};
 
 use azuniverse_discovery::{
     ConnectionStringEntry, DiscoveryError, EndpointEntry, EnvironmentOptions, IdentityEnvironment,
-    ServiceAnnouncement, ServiceRegistry, ServicesSnapshot, Shell, ports,
+    Secret, ServiceAnnouncement, ServiceRegistry, ServicesSnapshot, Shell, ports,
 };
 
 const VALUE: &str = " a\"b's $HOME &|<>()^!\\tail ";
@@ -26,6 +26,7 @@ fn announcement(name: &str, env: &str, value: &str) -> ServiceAnnouncement {
             },
         ],
         connection_strings: vec![ConnectionStringEntry::new(env, value)],
+        admin_token: None,
     }
 }
 
@@ -241,5 +242,38 @@ fn rejects_line_breaks_and_refuses_cmd_percent_expansion() {
             .unwrap()
             .expose()
             .contains("%PATH%")
+    );
+}
+
+#[test]
+fn the_admin_token_reaches_only_the_host() {
+    let registry = ServiceRegistry::new();
+    let original = serde_json::from_str::<ServiceAnnouncement>(
+        r#"{"name":"demo","admin_url":"http://localhost:18000","admin_token":"azadm_fixture"}"#,
+    )
+    .unwrap();
+    assert!(!format!("{original:?}").contains("azadm_fixture"));
+    registry.register(original).unwrap();
+    let target = registry.admin_target("DEMO").unwrap();
+    assert_eq!(target.admin_url, "http://localhost:18000");
+    assert_eq!(target.bearer().as_deref(), Some("Bearer azadm_fixture"));
+    assert!(!format!("{target:?}").contains("azadm_fixture"));
+    assert_eq!(registry.admin_targets().len(), 1);
+    let snapshot = serde_json::to_string(&registry.snapshot().unwrap()).unwrap();
+    assert!(!snapshot.contains("azadm_fixture"), "{snapshot}");
+    let export = registry
+        .export(Shell::Dotenv, &EnvironmentOptions::default())
+        .unwrap();
+    assert!(!export.expose().contains("azadm_fixture"));
+
+    let mut without = announcement("other", "OTHER_CONNECTION_STRING", "x");
+    without.admin_token = None;
+    registry.register(without).unwrap();
+    assert_eq!(registry.admin_target("other").unwrap().bearer(), None);
+    let mut broken = announcement("third", "THIRD_CONNECTION_STRING", "x");
+    broken.admin_token = Some(Secret::new("line\nbreak"));
+    assert_eq!(
+        registry.register(broken),
+        Err(DiscoveryError::InvalidEnvironmentValue)
     );
 }

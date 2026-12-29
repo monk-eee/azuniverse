@@ -76,6 +76,10 @@ impl Server {
 }
 
 /// How long a request takes, or an error if it takes far too long.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "measures a real TLS handshake on Tokio's timer clock, as the listener does"
+)]
 async fn request(address: SocketAddr, connector: TlsConnector) -> TestResult<Duration> {
     let started = Instant::now();
     timeout(Duration::from_secs(20), exchange(address, connector)).await??;

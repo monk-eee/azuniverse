@@ -3,13 +3,14 @@
 
 use std::error::Error;
 use std::io::Read as _;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use azuniverse_runtime::{LogSettings, PanicGuard, init_logging};
 
 const CHILD: &str = "FATAL_PANIC";
 const LOG_FILE: &str = "FATAL_PANIC_LOG";
+const UNREAD: &str = "FATAL_PANIC_UNREAD";
 
 struct PanicsAgain;
 
@@ -23,14 +24,21 @@ extern "C" fn foreign() {
     panic!("the last words");
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the child process takes its log file from the environment its parent test sets"
+)]
 fn child(kind: &str) -> Result<(), Box<dyn Error>> {
     init_logging(&LogSettings {
         file: std::env::var_os(LOG_FILE).map(Into::into),
         ..LogSettings::default()
     })?;
-    // More than the pipe and the queue hold together.
-    for number in 0..6000 {
-        tracing::info!(number, padding = "x".repeat(300), "before");
+    // Pressure belongs in the unread-pipe test. The message checks should
+    // not depend on retiring a large backlog before the panic deadline.
+    if std::env::var_os(UNREAD).is_some() {
+        for number in 0..6000 {
+            tracing::info!(number, padding = "x".repeat(300), "before");
+        }
     }
     let guarded = kind.strip_prefix("guarded ");
     let end: fn() = match guarded.unwrap_or(kind) {
@@ -55,6 +63,10 @@ fn child(kind: &str) -> Result<(), Box<dyn Error>> {
     Err("the panic did not end the process".into())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test binary selects its child role from the environment and waits for a real child process"
+)]
 fn main() -> Result<(), Box<dyn Error>> {
     if let Ok(kind) = std::env::var(CHILD) {
         return child(&kind);
@@ -75,7 +87,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ),
         ("guarded foreign", "a request panicked at ", "cannot unwind"),
     ] {
-        let mut unread = start(kind)?;
+        let mut unread = command(kind)?.env(UNREAD, "1").spawn()?;
         let started = Instant::now();
         while unread.try_wait()?.is_none() {
             // Windows Error Reporting can hold a crashed process for over 30 seconds.
@@ -87,7 +99,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         assert!(!unread.wait()?.success(), "{kind}");
 
-        let mut read = start(kind)?;
+        let mut read = command(kind)?.spawn()?;
         let mut text = String::new();
         let mut stderr = read.stderr.take().ok_or("no stderr")?;
         stderr.read_to_string(&mut text)?;
@@ -117,15 +129,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn start(kind: &str) -> std::io::Result<Child> {
-    command(kind)?.stderr(Stdio::piped()).spawn()
-}
-
 fn command(kind: &str) -> std::io::Result<Command> {
     let mut command = Command::new(std::env::current_exe()?);
     command
         .env(CHILD, kind)
+        .env_remove(UNREAD)
         .env_remove("RUST_BACKTRACE")
+        .stderr(Stdio::piped())
         .stdout(Stdio::null());
     Ok(command)
 }

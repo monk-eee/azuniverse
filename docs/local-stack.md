@@ -23,9 +23,19 @@ explorer route, even with `--no-ui`. Use a loopback address or `localhost`
 and the actual admin port. Browsers must send the same HTTP origin when
 they send an `Origin` header. `curl` and product registrations don't need
 an Origin. `/healthz` and `/readyz` answer any host name when there is no
-Origin, so container health checks work. If you bind the host to a
-non-loopback address, other containers can also use its IP address or service
-name. The explorer cannot forward requests to the host's own listeners.
+Origin and need no token, so container health checks work. All other admin API
+calls, including `/status`, need `Authorization: Bearer <admin token>`.
+Workbench prompts for the token and keeps it only in memory. The explorer
+cannot forward requests to the host's own listeners.
+
+The host prints the path of its private `admin-token` (normally in
+`azuniverse-data`) or logs the name of the configured variable. Run
+`azuniverse env` with the same `--location` or `--admin-token-file` as
+`serve`; for a temporary instance, pass the file reported at startup. For
+containers, mount a private secret and set `AZUNIVERSE_ADMIN_TOKEN_FILE`
+on the server and its authorized clients. Never put the value in commands,
+URLs, image layers or logs. Stop the host before deleting a generated file
+to rotate it; an in-memory token changes each time you restart.
 
 For a trusted product container that already has a route to the host,
 start the host with `--allow-admin-host host.docker.internal` and set
@@ -33,12 +43,14 @@ start the host with `--allow-admin-host host.docker.internal` and set
 For Podman, use `host.containers.internal` instead. Repeat the flag for
 each exact name, without a scheme, port or wildcard. It doesn't change the
 bind address or set up networking. `--ui-allow-remote` doesn't disable the
-admin checks. An added name reaches the API, but the `/ui` pages answer it only
+admin checks. A host bound off loopback needs `--no-identity` and an explicit
+`--admin-bind same` for remote access (or `--admin-bind loopback` to keep it
+private). Use a trusted TLS endpoint or tunnel before sending bearer tokens
+between machines. An added name reaches the API, but the `/ui` pages answer it only
 with `--ui-allow-remote` as well.
 
-Only opt in to names you control. An allowed name is trusted for the
-whole admin API, including environment export and writes. These checks
-aren't authentication. Keep the listener on loopback and don't expose it
+Only opt in to names you control. An allowed name satisfies one of the
+admin API's checks; it does not replace the required token. Keep the listener on loopback and don't expose it
 to a LAN or to untrusted containers. If a reverse proxy is required, keep
 the port unchanged and preserve the original Host and Origin.
 

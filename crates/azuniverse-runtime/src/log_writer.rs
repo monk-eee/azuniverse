@@ -104,10 +104,12 @@ struct Queue {
     bytes: usize,
     /// The queue was full, and half of it is not written yet.
     dropping: bool,
-    /// Entries ever queued and ever written, so that a drain knows what it
+    /// Entries ever queued and ever processed, so that a drain knows what it
     /// waits for.
     queued: u64,
     written: u64,
+    /// Position of the most recent drain warning, or zero if none was queued.
+    drain_warning: u64,
     writer: Activity,
     /// How many threads wait in `drain`.
     draining: usize,
@@ -392,21 +394,73 @@ impl LogWriter {
         }
     }
 
-    /// Waits until everything logged so far is written, for up to a second.
-    pub fn drain(&self) {
+    /// Waits up to a second for the writer to process everything queued so far.
+    ///
+    /// Success means the writer finished its output attempts; it does not
+    /// guarantee delivery of lines dropped under pressure or on I/O failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::TimedOut`] if entries are still pending when
+    /// the wait expires. The writer keeps working after a timeout.
+    pub fn drain(&self) -> io::Result<()> {
+        self.wait_for_pending(Some(DRAIN_LIMIT))
+    }
+
+    fn wait_for_pending(&self, limit: Option<Duration>) -> io::Result<()> {
         let shared = &self.handle.0;
         let mut queue = shared.lock();
         let last = queue.queued;
         if queue.written == last {
-            return;
+            return Ok(());
         }
         queue.draining += 1;
         shared.wake_writer(queue);
-        let (mut queue, _) = shared
-            .changed
-            .wait_timeout_while(shared.lock(), DRAIN_LIMIT, |queue| queue.written < last)
-            .unwrap_or_else(PoisonError::into_inner);
+        let pending = |queue: &mut Queue| queue.written < last;
+        let queue = shared.lock();
+        let mut queue = match limit {
+            Some(limit) => {
+                shared
+                    .changed
+                    .wait_timeout_while(queue, limit, pending)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            }
+            None => shared
+                .changed
+                .wait_while(queue, pending)
+                .unwrap_or_else(PoisonError::into_inner),
+        };
         queue.draining -= 1;
+        if pending(&mut queue) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "timed out draining the log; some log lines may be missing",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn report_drain_timeout(&self, error: &io::Error) {
+        // Writing directly to a potentially blocked stderr would undo the
+        // deadline. Keep space for one warning even when the queue is full.
+        let shared = &self.handle.0;
+        let mut queue = shared.lock();
+        if queue.written < queue.drain_warning {
+            return;
+        }
+        queue.push(Entry::Line {
+            text: format!("{error}\n").into_bytes(),
+            error: true,
+        });
+        queue.drain_warning = queue.queued;
+        shared.wake_writer(queue);
+    }
+
+    fn drain_after_panic(&self) {
+        if let Err(error) = self.drain() {
+            self.report_drain_timeout(&error);
+        }
     }
 
     /// Reports panics here instead of straight to standard error, where a panic
@@ -422,7 +476,7 @@ impl LogWriter {
             match crate::panics::report_guarded(panic) {
                 Reported::No => {}
                 Reported::Guarded => return,
-                Reported::MaybeLast => return log.drain(),
+                Reported::MaybeLast => return log.drain_after_panic(),
             }
             let thread = std::thread::current();
             let name = thread.name().unwrap_or("<unnamed>");
@@ -433,7 +487,7 @@ impl LogWriter {
                 format!("\nthread '{name}' {panic}\n")
             };
             let _ = log.clone().write_all(text.as_bytes());
-            log.drain();
+            log.drain_after_panic();
             // After these, Rust writes one more line straight to standard error
             // before it aborts, and that could wait for ever.
             if crate::panics::aborts(panic) {

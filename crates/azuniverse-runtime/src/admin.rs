@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use tokio::net::TcpListener;
 
 use crate::health::{HealthRegistry, Readiness};
-use crate::{AdminAccess, PanicGuard, Shutdown};
+use crate::{AdminAccess, AdminAuth, PanicGuard, Shutdown};
 
 const PROMETHEUS_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -26,10 +26,12 @@ pub type MetricsRenderer = Arc<dyn Fn(Duration) -> String + Send + Sync>;
 
 /// Builder for the admin router: `/healthz`, `/readyz`, `/status`, optional
 /// `/metrics`, and product extension routes. Every route is behind
-/// [`AdminAccess`].
+/// [`AdminAccess`], and every route except `/healthz` and `/readyz` needs the
+/// admin token ([`AdminAuth`]).
 pub struct Admin {
     product: String,
     version: String,
+    auth: AdminAuth,
     readiness: Readiness,
     status_fields: Option<StatusFields>,
     metrics: Option<MetricsRenderer>,
@@ -41,11 +43,14 @@ pub struct Admin {
 
 impl Admin {
     /// An admin surface for `product` at `version` with a fresh, not-ready
-    /// [`Readiness`].
-    pub fn new(product: impl Into<String>, version: impl Into<String>) -> Self {
+    /// [`Readiness`], which answers only requests with the token `auth`
+    /// checks, except `/healthz` and `/readyz`. Get `auth` from
+    /// [`RuntimeConfig::load_admin_token`](crate::RuntimeConfig::load_admin_token).
+    pub fn new(product: impl Into<String>, version: impl Into<String>, auth: AdminAuth) -> Self {
         Self {
             product: product.into(),
             version: version.into(),
+            auth,
             readiness: Readiness::new(),
             status_fields: None,
             metrics: None,
@@ -117,13 +122,19 @@ impl Admin {
     }
 
     /// Builds the router; `admin_url` is reported by `/status`. Requests the
-    /// [`AdminAccess`] policy refuses get 403 before routing.
+    /// [`AdminAccess`] policy refuses get 403 before routing; then requests
+    /// without the token get 401, also for paths that don't exist.
     ///
     /// Add every route with [`Self::with_routes`] first. The policy covers the
     /// routes that exist when this is called, so anything added to the returned
     /// router with `route`, `merge` or `nest` is **not** checked. Wrap the final
-    /// router with [`AdminAccess::protect`] if you can't avoid that.
+    /// router with both [`AdminAuth::protect`] and [`AdminAccess::protect`]
+    /// if you can't avoid that.
     pub fn into_router(self, admin_url: impl Into<String>) -> Router {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "process uptime is host monotonic time, separate from the injected service clock"
+        )]
         let state = Arc::new(AdminState {
             product: self.product,
             version: self.version,
@@ -145,11 +156,8 @@ impl Admin {
             core
         };
         let core = core.with_state(state);
-        let router = match self.extension {
-            Some(extension) => core.fallback_service(extension),
-            None => core,
-        };
-        self.access.protect(router)
+        let router = core.fallback_service(self.extension.unwrap_or_default());
+        self.access.protect(self.auth.protect(router))
     }
 }
 
@@ -166,6 +174,14 @@ struct AdminState {
 }
 
 impl AdminState {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "process uptime is host monotonic time, separate from the injected service clock"
+    )]
+    fn uptime(&self) -> Duration {
+        self.started.elapsed()
+    }
+
     fn live(&self) -> bool {
         self.health
             .as_ref()
@@ -268,10 +284,7 @@ async fn status(State(admin): State<Arc<AdminState>>) -> Response {
     body.insert("version".into(), admin.version.clone().into());
     body.insert("admin_url".into(), admin.admin_url.clone().into());
     body.insert("ready".into(), admin.ready().into());
-    body.insert(
-        "uptime_seconds".into(),
-        admin.started.elapsed().as_secs().into(),
-    );
+    body.insert("uptime_seconds".into(), admin.uptime().as_secs().into());
     if let Some(clock) = &admin.clock {
         body.insert("clock_unix_ms".into(), clock.now_millis().into());
     }
@@ -289,7 +302,7 @@ async fn status(State(admin): State<Arc<AdminState>>) -> Response {
 }
 
 async fn metrics(State(admin): State<Arc<AdminState>>) -> Response {
-    let uptime = admin.started.elapsed();
+    let uptime = admin.uptime();
     let body = match admin.metrics.clone() {
         Some(render) => {
             match crate::exec::spawn_blocking(move || render(uptime)).await {

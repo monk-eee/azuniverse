@@ -16,8 +16,8 @@ use axum::routing::get;
 use azuniverse_runtime::boot::{BootOptions, block_on_with};
 use azuniverse_runtime::health::{HealthProbe as _, HealthStatus};
 use azuniverse_runtime::{
-    Admin, CaughtPanic, MetricsRenderer, PanicGuard, Panicked, Shutdown, carry_request, exec,
-    serve_admin_guarded, serve_arty, serve_arty_guarded, set_request_id,
+    Admin, AdminAuth, AdminToken, CaughtPanic, MetricsRenderer, PanicGuard, Panicked, Shutdown,
+    carry_request, exec, serve_admin_guarded, serve_arty, serve_arty_guarded, set_request_id,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
 
@@ -118,6 +118,9 @@ fn guard() -> (PanicGuard, Reports) {
 
 struct Client(TcpStream);
 
+/// The admin token every request carries; the data listener ignores it.
+const TOKEN: &str = "azadm_panics_0123456789abcdef0123456789abcdef";
+
 impl Client {
     fn new(address: SocketAddr) -> std::io::Result<Self> {
         let stream = TcpStream::connect(address)?;
@@ -131,7 +134,8 @@ impl Client {
     }
 
     fn get_as(&mut self, host: &str, path: &str) -> std::io::Result<String> {
-        let request = format!("GET {path} HTTP/1.1\r\nhost: {host}\r\n\r\n");
+        let request =
+            format!("GET {path} HTTP/1.1\r\nhost: {host}\r\nauthorization: Bearer {TOKEN}\r\n\r\n");
         self.0.write_all(request.as_bytes())?;
         let mut answer = String::new();
         let mut buffer = [0; 1024];
@@ -248,7 +252,8 @@ fn only_the_request_that_panics_fails() -> TestResult {
 fn the_admin_listener_shares_the_guard() -> TestResult {
     let (guard, reports) = guard();
     let metrics: MetricsRenderer = Arc::new(|_| -> String { panic!("in the metrics") });
-    let admin = Admin::new("panics", "1")
+    let auth = AdminAuth::new("panics", AdminToken::parse(TOKEN)?);
+    let admin = Admin::new("panics", "1", auth)
         .with_metrics(metrics)
         .with_routes(Router::new().route(
             "/panic",
