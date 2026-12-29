@@ -5,6 +5,13 @@ a patch release never does.
 
 ## Unreleased
 
+**New: products can serve local host names with their own certificate each.**
+`azuniverse_tls::HostCertificates` picks a certificate by the name the client asks for,
+for names under `localhost` such as `*.vault.example.localhost`, and issues it from the
+local certificate authority. Products use it so SDKs can keep their security checks on
+(ADR-0026). `TlsError` gains `NonLocalName` and `TooManyHostPatterns`, so a `match` that
+lists every variant needs a new arm; this ships in a minor release.
+
 **Containers that get only the certificate as a file of the host start again.** With 0.3.9,
 a product stopped with "Device or resource busy" if you mounted only `<product>-ca.pem`
 and the file was empty or held something else. The certificate is written into that file
