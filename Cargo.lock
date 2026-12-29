@@ -516,6 +516,7 @@ dependencies = [
  "anyspawn",
  "arty",
  "azuniverse-runtime",
+ "bolero",
  "future_assert",
  "rusqlite",
  "tempfile",

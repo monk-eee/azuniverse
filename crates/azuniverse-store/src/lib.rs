@@ -26,6 +26,11 @@
 //!   [`PostCommit`] for off-writer and reader-generation-deferred post-commit
 //!   work, [`Store::drain_deferred`] for awaiting pending deferred hooks, and
 //!   [`Store::reopen_readers`] for checkpoint restores.
+//! - **Versions & preconditions** ([`Version`], [`Precondition`],
+//!   [`PreconditionFailed`], [`Store::write_if`], [`Store::delete_if`],
+//!   [`Store::versions`], [`versions_migration`]): opt-in entry versions, usable as HTTP `ETag`s,
+//!   from one counter that only rises, and conditional writes that change
+//!   nothing when their precondition fails. Products choose the keys.
 //!
 //! On disk the database uses WAL, so readers never block the writer.
 //! [`Location::Memory`] uses a uniquely named shared-cache in-memory database
@@ -46,6 +51,7 @@ mod open;
 mod schema;
 mod store;
 mod sync;
+mod versions;
 
 pub use blob::{Blob, BlobTarget, open_blob_read, open_blob_write, read_blob_range, write_blob_at};
 pub use error::StoreError;
@@ -58,4 +64,8 @@ pub use open::{
 };
 pub use schema::{Migration, Schema, user_version};
 pub use store::{Location, PostCommit, Store, StoreOptions};
+pub use versions::{
+    Precondition, PreconditionFailed, Refused, VERSIONS_SQL, Version, Versioned, current_version,
+    delete_version, list_versions, put_version, versions_migration,
+};
 pub use {anyspawn, rusqlite};

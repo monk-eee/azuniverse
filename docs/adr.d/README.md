@@ -43,3 +43,4 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0022: Adopt ranked principles for the Azuniverse family](0022-adopt-family-principles.md) | Accepted |
 | [ADR-0023: Enforce injected time, randomness and configuration with Clippy](0023-enforce-injected-time-randomness-and-configuration.md) | Accepted |
 | [ADR-0024: Name every operation, refuse unsupported ones by name, and generate coverage ledgers](0024-name-operations-and-generate-coverage-ledgers.md) | Accepted |
+| [ADR-0025: Give store entries versions and conditional writes](0025-store-entry-versions-and-conditional-writes.md) | Accepted |
