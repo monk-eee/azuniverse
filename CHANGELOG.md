@@ -5,6 +5,13 @@ a patch release never does.
 
 ## Unreleased
 
+- `azuniverse-store`: opt-in entry versions and conditional writes. Add
+  `versions_migration` to a schema, then use `Store::write_if` and
+  `Store::delete_if` with a `Precondition` (`If-Match` and `If-None-Match`,
+  by version or `*`); a failed precondition returns `PreconditionFailed`
+  and changes nothing. `Store::versions` lists every entry's version
+  ([ADR-0025](docs/adr.d/0025-store-entry-versions-and-conditional-writes.md)).
+
 ## [0.3.9] - 2026-12-24
 
 **Upgrading from 0.3.8:** Stop the host, replace the `azuniverse` binary and

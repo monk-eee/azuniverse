@@ -82,6 +82,7 @@ Azuifer currently serialises every request through a single `Mutex<Connection>`.
 - **N reader connections** (default `num_cpus`, min 2) in WAL mode serve read-only operations concurrently.
 - **Read-your-writes:** a write returns only after commit, so a subsequent read on any reader sees it.
 - **`:memory:` mode** uses a shared-cache named in-memory database (`file:azuniverse-<uuid>?mode=memory&cache=shared`) so readers and the writer see the same data.
+- **Versioned entries:** products that opt in get a store-wide, never-reused version per entry (an ETag) and If-Match/If-None-Match writes that change nothing when they fail, checked in the same write transaction ([ADR-0025](../adr.d/0025-store-entry-versions-and-conditional-writes.md)).
 - **Long operations** (DFS recursive rename/delete) are chunked by the product where Azure semantics allow; where Azure requires atomicity they stay a single write transaction and are documented as `O(subtree)`.
 
 ### Adoption rule
