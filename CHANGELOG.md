@@ -124,6 +124,10 @@ path, as on Linux and macOS.
   `azuniverse-testkit` now depends on `azuniverse-discovery` and publishes
   in stage 2.
 
+**Log drains now report timeouts.** `LogWriter::drain()` and `drain_log()` now
+return `io::Result<()>`. Handle `ErrorKind::TimedOut` when draining before a
+custom exit; the writer still has pending output and some lines may be lost.
+
 ## [0.3.9] - 2026-12-24
 
 **Upgrading from 0.3.8:** Stop the host, replace the `azuniverse` binary and

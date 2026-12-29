@@ -7,6 +7,7 @@ use azuniverse_runtime::{LogFormat, LogSettings, LoggingError, drain_log, init_l
 
 #[test]
 fn json_logs_append_to_a_file_and_reinitialization_is_an_error() -> Result<(), Box<dyn Error>> {
+    drain_log()?;
     let scratch = tempfile::tempdir()?;
     let missing_dir = scratch.path().join("missing").join("out.log");
     let unopenable = init_logging(&LogSettings {
@@ -41,7 +42,7 @@ fn json_logs_append_to_a_file_and_reinitialization_is_an_error() -> Result<(), B
     assert_eq!(init_err.to_string(), "logging is already initialized");
     assert!(init_err.source().is_some());
 
-    drain_log();
+    drain_log()?;
     let written = std::fs::read_to_string(&path)?;
     std::fs::remove_file(&path)?;
     let lines: Vec<serde_json::Value> = written
