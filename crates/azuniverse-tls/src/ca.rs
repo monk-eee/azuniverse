@@ -392,7 +392,7 @@ fn checked_now(now: SystemTime) -> Result<OffsetDateTime, TlsError> {
     Ok(now)
 }
 
-fn normalize_san(name: &str) -> Result<String, TlsError> {
+pub(crate) fn normalize_san(name: &str) -> Result<String, TlsError> {
     if let Ok(ip) = name.parse::<IpAddr>() {
         return Ok(ip.to_string());
     }
