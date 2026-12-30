@@ -5,7 +5,7 @@ a patch release never does.
 
 ## Unreleased
 
-## [0.4.0] - 2026-12-29
+## [0.4.0] - 2026-12-30
 
 **Upgrading from 0.3.9:** This minor release changes the admin API and the
 runtime's public dependencies. Stop the host, replace the `azuniverse` binary
