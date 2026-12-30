@@ -23,12 +23,13 @@ template for importing storage behavior. Participation follows the
 
 ## Validation
 
-Current tooling uses Python 3.10+ and the standard library. Run from the
+Current tooling uses Python 3.11+ and the standard library. Run from the
 repository root in an isolated environment. For example, with uv:
 
 ```sh
 uv run scripts/audit-docs.py
 uv run scripts/audit-file-size.py
+uv run scripts/audit-packages.py
 uv run scripts/test_audits.py
 ```
 
@@ -38,6 +39,7 @@ shell's normal activation command, and run:
 ```sh
 python scripts/audit-docs.py
 python scripts/audit-file-size.py
+python scripts/audit-packages.py
 python -m unittest discover -s scripts -p "test_*.py"
 ```
 
@@ -115,6 +117,45 @@ Before comparing, the replay changes only the block's ports to `10010` and
 `12ms` to `[duration]`. Mark only blocks that need no products, network or
 shell. When the replay disagrees with a page, correct the page, not the
 product. CI runs the replay after the Rust tests on every system it checks.
+
+## Family table
+
+[`docs/family.toml`](docs/family.toml) is the single home for the
+[`az*` family table](README.md#the-az-family): each product's latest release,
+its crates.io, archive and image availability, and the Azuniverse versions it
+pins at that release. The README table between the `family-table` markers is
+generated from it. Don't edit the generated block by hand.
+
+An offline test fails when the README block differs from the data, or when the
+README, the local stack guide, the Workbench container guide, the local stack
+example or the host and UI crate READMEs name a product version other than its
+latest release, in a link, image, action or prose such as `Azbus 0.2.1`. A
+version followed by "or newer" is a minimum and isn't checked. When a page
+names an older release on purpose, such as the release a test was run with,
+add a `[[tested]]` entry with a `why` to `docs/family.toml`; the test fails once
+the page stops naming it. The Git Explorer example pins a tested Azforge image
+by digest instead, so the same test checks that its README names the version in
+its `compose.yaml`:
+
+```sh
+cargo test -p azuniverse --test family_table
+cargo test -p azuniverse --test family_table -- --ignored   # rewrite the README block and versions
+```
+
+After a family release, update only `docs/family.toml` and run the offline
+rewrite command above. Check that the generated examples still work and review
+the diff. The optional online refresh can populate the data from GitHub
+releases, tagged manifests, crates.io, the Homebrew tap and GHCR:
+
+```sh
+GH_TOKEN=$(gh auth token) uv run scripts/refresh-family.py
+```
+
+The refresh needs network access, so it never runs as part of the ordinary
+checks. It keeps the hand-written fields (titles, services, surfaces, ports and
+the `crate` name) and the `[[tested]]` entries, and writes `main_pins` only
+when a product's `main` pins differently from its release. `GH_TOKEN` is
+optional but avoids GitHub's anonymous rate limit.
 
 ## Mac checks
 

@@ -7,21 +7,21 @@ When rules conflict, the [ranked family principles](docs/principles.md) decide.
 
 Read the [specification](docs/specs/azuniverse.md),
 [ADR index](docs/adr.d/README.md) and [convention adoption record](docs/conventions.md).
-The workspace has 15 packages on `main`: fourteen platform libraries
-(`azuniverse-clock`, `azuniverse-runtime`, `azuniverse-seed`,
-`azuniverse-trace`, `azuniverse-store`, `azuniverse-faults`,
-`azuniverse-testkit`, `azuniverse-http`, `azuniverse-identity`, `azuniverse-tls`,
-`azuniverse-bench`, `azuniverse-discovery`, `azuniverse-events` and `azuniverse-ui`)
-and the optional [`azuniverse` host binary](crates/azuniverse).
+The [crate matrix](README.md#crates) lists the workspace packages: the
+`azuniverse-*` platform libraries and the optional
+[`azuniverse` host binary](crates/azuniverse). The
+[family table](README.md#the-az-family) shows the latest release, how many
+packages it published on crates.io via GitHub OIDC Trusted Publishing, and its
+native host archives on
 [GitHub Releases](https://github.com/monk-eee/azuniverse/releases/latest)
-provides the six native host archives and `azuniverse.rb`. All 15 packages
-are published on crates.io via GitHub OIDC Trusted Publishing
 ([ADR-0011](docs/adr.d/0011-v020-downstream-adoption-contracts.md),
 [ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md)). The
 five-SDK `DefaultAzureCredential` managed-identity spike passes across .NET,
 Python, JavaScript, Java, and Go
 ([ADR-0007](docs/adr.d/0007-identity-crate.md#verification-criteria)).
 Use the [family table](README.md#the-az-family) for current downstream pins
+(generated from [`docs/family.toml`](docs/family.toml); see
+[CONTRIBUTING](CONTRIBUTING.md#family-table) to refresh it)
 and the [local stack guide](docs/local-stack.md) for running the emulators together.
 A merged package or green docs check is not evidence that a downstream
 integration works.

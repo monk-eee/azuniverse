@@ -11,8 +11,8 @@ host networking or a shared network with untrusted containers. Use synthetic
 data only. The Workbench asks for its admin token on first use and after
 reload. Host and Origin checks still apply.
 
-Use a published image digest, not a moving tag. Before the first image
-release, load the `image-candidate` from a [manual preview](releases.md)
+Use a published image digest, not a moving tag. To try an unpublished build,
+load `image-candidate` from a [manual preview](releases.md)
 with `skopeo copy oci-archive:azuniverse.oci.tar docker-daemon:azuniverse-proof-host:preview`
 and set `WORKBENCH_IMAGE=azuniverse-proof-host:preview` instead.
 
