@@ -235,8 +235,9 @@ channels vary by product: for example, [Azforge v0.1.5](https://github.com/monk-
 provides native archives but no crates.io package.
 
 Use isolated runners: both examples publish admin ports, and Azuifer uses the
-public development account key. Its `env` settings are required, because the
-image otherwise listens only inside its own container.
+public development account key. The `env` settings are required. Without them
+the Azuifer image listens only inside its own container, and Azbus keeps its
+admin API on the container's loopback, where the readiness check can't reach it.
 
 ### GitHub Actions (multi-service example: Storage + Service Bus + Entra ID)
 
@@ -255,6 +256,8 @@ jobs:
         ports: [10000:10000, 10001:10001, 10002:10002, 10005:10005]
       azbus:
         image: ghcr.io/monk-eee/azbus:0.3.0
+        env:
+          AZBUS_ADMIN_BIND: same
         ports: [10040:10040, 10041:10041, 10042:10042]
       azguard:
         image: ghcr.io/monk-eee/azguard:0.3.2
@@ -296,6 +299,8 @@ resources:
       ports: [10000:10000, 10001:10001, 10002:10002, 10005:10005]
     - container: azbus
       image: ghcr.io/monk-eee/azbus:0.3.0
+      env:
+        AZBUS_ADMIN_BIND: same
       ports: [10040:10040, 10041:10041, 10042:10042]
     - container: azguard
       image: ghcr.io/monk-eee/azguard:0.3.2
