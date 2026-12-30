@@ -5,6 +5,32 @@ a patch release never does.
 
 ## Unreleased
 
+## [0.4.0] - 2026-12-30
+
+**Upgrading from 0.3.9:** This minor release changes the admin API and the
+runtime's public dependencies. Stop the host, replace the `azuniverse` binary
+and restart it, then:
+
+- Send `Authorization: Bearer <token>` on every admin call except `/healthz`
+  and `/readyz`. The host writes the token to a private `admin-token` file;
+  `azuniverse env`, `azuniverse up` and the test kit read it, and Workbench
+  asks for it. Scripts and CI jobs that call the admin API need it too.
+- With a non-loopback `--bind`, choose `--admin-bind loopback|same` and pass
+  `--no-identity`. The admin API no longer follows `--bind` on its own.
+- Product owners: update `rusqlite` 0.44, `anyspawn` 0.14, `arty` 0.9 and
+  `rallocator` 0.6 together with Azuniverse, add the new `TlsError` arms if you
+  match every variant, and handle `ErrorKind::TimedOut` from
+  `LogWriter::drain()` and `drain_log()`.
+- With a 0.4.0 host, use product releases that adopt the authenticated
+  registration contract ([Workbench guide](docs/workbench-container.md)).
+
+It also fixes containers that mount only the CA file, refused starts that
+locked out the first user, advice for data folders that belong to another user
+(including rootless Podman), and relative certificate paths on Windows. New:
+a certificate per local host name, seed import reports and the `id-map`
+commands, store conditional writes, operation names with coverage ledgers, and
+a request log that follows the test clock.
+
 **Breaking: the admin API needs a bearer token**
 ([ADR-0031](docs/adr.d/0031-authenticate-the-admin-api.md)). Every admin route
 needs `Authorization: Bearer <token>`, including `/status`, `/metrics`,

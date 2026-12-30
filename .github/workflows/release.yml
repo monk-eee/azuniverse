@@ -352,9 +352,20 @@ jobs:
           skopeo --override-arch "$ARCH" copy oci-archive:azuniverse.oci.tar "docker-daemon:$image"
           test "$(docker inspect --format '{{.Architecture}} {{.Config.User}}' "$image")" = "$ARCH 65534:65534"
           test "$(docker run --rm --network none "$image" --version)" = "azuniverse $VERSION"
+          # A new random admin token for this run only (ADR-0031). Only the
+          # image's UID can read the mounted file; curl reads the header from a
+          # private file, so the token never reaches a command line or the log.
+          secrets=$(mktemp -d)
+          trap 'sudo rm -rf "$secrets"' EXIT
+          (umask 077
+            openssl rand -hex 32 > "$secrets/admin-token"
+            printf 'Authorization: Bearer %s\n' "$(cat "$secrets/admin-token")" > "$secrets/auth")
+          sudo chown 65534:65534 "$secrets/admin-token"
           id=$(docker run -d --name azuniverse-proof-host --read-only --tmpfs /tmp:size=16m,mode=1777 \
-            --cap-drop ALL -p 127.0.0.1:18080:18010 "$image")
-          trap 'docker rm -f "$id"' EXIT
+            --cap-drop ALL -p 127.0.0.1:18080:18010 \
+            -v "$secrets/admin-token:/run/secrets/workbench-admin:ro" \
+            -e AZUNIVERSE_ADMIN_TOKEN_FILE=/run/secrets/workbench-admin "$image")
+          trap 'docker rm -f "$id"; sudo rm -rf "$secrets"' EXIT
           addr=$(docker port "$id" 18010/tcp)
           test "$addr" = 127.0.0.1:18080
           for i in {1..30}; do
@@ -364,11 +375,17 @@ jobs:
           test "$(docker inspect --format '{{.State.Health.Status}}' "$id")" = healthy
           curl -fsS "http://$addr/ui/" -o ui.html
           grep -Fq 'Azuniverse admin' ui.html
-          curl -fsS -H "Origin: http://$addr" "http://$addr/ui/api/fleet" | jq -e '.product == "azuniverse"'
           code() { curl -sS -o /dev/null -w '%{http_code}' "$@"; }
+          fleet=("http://$addr/ui/api/fleet" -H "Origin: http://$addr")
+          test "$(code "${fleet[@]}")" = 401
+          headers=$(curl -sS -o /dev/null -D - "${fleet[@]}")
+          grep -qi '^www-authenticate: bearer' <<< "$headers"
+          test "$(code "${fleet[@]}" -H 'Authorization: Bearer wrong-admin-token-0123456789abcdef')" = 401
+          curl -fsS "${fleet[@]}" -H "@$secrets/auth" | jq -e '.product == "azuniverse"'
           test "$(code -H 'Origin: http://127.0.0.1:18010' "http://$addr/status")" = 403
           test "$(code -H 'Host: foreign.invalid' "http://$addr/status")" = 403
-          test "$(code -X POST "http://$addr/checkpoints")" = 403
+          # With the token, a write without x-azuniverse-ui is still refused.
+          test "$(code -H "@$secrets/auth" -X POST "http://$addr/checkpoints")" = 403
           for path in env discovery/register; do
             test "$(code -X POST -H 'x-azuniverse-ui: 1' "http://$addr/$path")" = 404
           done
@@ -387,14 +404,30 @@ jobs:
           awk '/^```yaml$/ {show=1; next} /^```$/ {show=0} show' docs/workbench-container.md > compose.yaml
           AZUIFER_ACCOUNT_KEY=$(openssl rand -base64 32)
           export AZUIFER_ACCOUNT_KEY
-          trap 'docker compose down -v' EXIT
+          # The documented WORKBENCH_TOKEN_FILE: a new random token, readable only
+          # by the Workbench's UID. curl reads the header from a private file.
+          secrets=$(mktemp -d)
+          (umask 077
+            openssl rand -hex 32 > "$secrets/admin-token"
+            printf 'Authorization: Bearer %s\n' "$(cat "$secrets/admin-token")" > "$secrets/auth")
+          sudo chown 65534:65534 "$secrets/admin-token"
+          export WORKBENCH_TOKEN_FILE="$secrets/admin-token"
+          auth="@$secrets/auth"
+          trap 'docker compose down -v; sudo rm -rf "$secrets"' EXIT
           docker compose up -d --wait --wait-timeout 90
           test "$(docker compose port workbench 18010)" = 127.0.0.1:10010
           test "$(docker compose port workbench 10070)" = 127.0.0.1:10070
           base=http://127.0.0.1:10010
           curl -fsS "$base/ui/" -o ui.html
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/discovery/services")" = 401
+          # The pinned Azforge 0.1.1 and Azuifer 0.5.3 predate the token, so the
+          # host refuses their own registration. The documented Fleet discovery
+          # finds them on their default loopback admin ports instead. This is not
+          # automatic registration, which needs product images that send the token.
           for i in {1..30}; do
-            curl -fsS "$base/discovery/services" -o services.json
+            curl -fsS -H "$auth" -H 'x-azuniverse-ui: 1' -H 'content-type: application/json' \
+              -X POST "$base/ui/api/fleet/discover" -d '{}' -o /dev/null
+            curl -fsS -H "$auth" "$base/discovery/services" -o services.json
             jq -e '[.services[].name] | contains(["azuifer","azforge"])' services.json && break
             sleep 1
           done
@@ -406,8 +439,8 @@ jobs:
           git -C azforge-proof-docs push
           sha=$(git -C azforge-proof-docs rev-parse HEAD)
           repos="$base/ui/api/explore/azforge/explorer/repos"
-          id=$(curl -fsS "$repos?__endpoint=admin" | jq -er '.repos[] | select(.project=="site" and .name=="docs") | .id')
-          curl -fsS "$repos/$id/diff?__endpoint=admin&sha=$sha" | jq -e '.diff | contains("+Workbench proof")'
+          id=$(curl -fsS -H "$auth" "$repos?__endpoint=admin" | jq -er '.repos[] | select(.project=="site" and .name=="docs") | .id')
+          curl -fsS -H "$auth" "$repos/$id/diff?__endpoint=admin&sha=$sha" | jq -e '.diff | contains("+Workbench proof")'
 
   tested:
     name: Fetch the files that a preview of this commit tested
