@@ -1,9 +1,12 @@
 # Changelog
 
 Changes follow Semantic Versioning. While `0.x`, a minor release may break APIs;
-a patch release never does.
+a patch release never does. Release dates are in UTC.
 
 ## Unreleased
+
+The [family table](README.md#the-az-family) now reports tagged product releases
+and their Azuniverse pins from one checked data file.
 
 ## [0.4.0] - 2026-12-30
 
@@ -269,7 +272,7 @@ the panic guard
 
 **Dependencies** are updated, such as Tokio to 1.55.
 
-## [0.3.8] - 2026-12-24
+## [0.3.8] - 2026-12-23
 
 **Upgrading from 0.3.7:** Stop the host, replace the `azuniverse` binary and
 restart it with the same options.
@@ -283,7 +286,7 @@ nightly test now follows these instructions with the released products.
 
 **Release pages** link to the preview that built and tested their files.
 
-## [0.3.7] - 2026-12-24
+## [0.3.7] - 2026-12-23
 
 **Upgrading from 0.3.6:** Stop the host, replace the `azuniverse` binary and
 restart it with the same options.
@@ -311,7 +314,7 @@ safe. See [ADR-0019](docs/adr.d/0019-survive-panics-in-single-requests.md).
 doesn't exist. For product owners: `LoggingError` includes the reason in its text,
 so remove your own `source()` from that message or it appears twice.
 
-## [0.3.6] - 2026-12-24
+## [0.3.6] - 2026-12-23
 
 **Upgrading from 0.3.5:** Stop the host, replace the `azuniverse` binary and
 restart it with the same options.
@@ -483,7 +486,7 @@ warnings as errors, use `ASSETS` and `BINARY_ASSETS` to measure the payload.
   - **Full Data Lake (DFS) & Azure Files UI (`crates/azuniverse-ui/assets/views/storage.js`, `crates/azuniverse/src/explore.rs`):** Added DFS directory filter + recursive toggle, Create Directory, 3-step file upload (`create` -> `append` -> `flush`, text/JSON & binary `<= 1 MiB`), Rename/Move (`x-ms-rename-source`), recursive Delete, and **POSIX ACL / Permissions inspector & editor** (`getAccessControl` / `setAccessControl`); added Azure Files Create Directory, 2-step FileREST upload (`x-ms-type: file` -> `?comp=range`), and file/directory Delete; expanded explorer proxy header allowlists for DFS rename & POSIX ACL headers.
   - **Net-negative UI asset footprint:** Extracted shared DOM helpers into `crates/azuniverse-ui/assets/views/api.js`, reducing total uncompressed embedded UI assets to `150,326 / 153,600` bytes (`<= 150 KiB` ADR-0012 budget) and trimming `storage.js` from 1,161 lines to 629 lines.
 
-## [0.3.1] - 2026-12-19
+## [0.3.1] - 2026-12-18
 
 - **Live Authenticated Storage Explorer, Queue Visibility, File Downloads & Universal Discovery ([ADR-0013](docs/adr.d/0013-live-storage-explorer-and-queue-visibility.md) — `Accepted`, `#76`):**
   - **Host-side loopback Azure Storage `SharedKey` / `SharedKeyLite` signing (`crates/azuniverse/src/storage_auth.rs`):** Signs unsigned `/ui/api/explore/azuifer/...` calls server-side using `ring` HMAC-SHA256 and `host.clock.now()` (`TestClock`-aligned `x-ms-date`) so Storage Explorer works live against default authenticated `azuifer serve` without exposing keys to the browser or logs.
