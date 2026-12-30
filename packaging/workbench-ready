@@ -2,4 +2,6 @@
 set -eu
 exec 3<>/dev/tcp/127.0.0.1/18010
 printf 'GET /readyz HTTP/1.1\r\nHost: 127.0.0.1:18010\r\nConnection: close\r\n\r\n' >&3
-grep -q '"ready":true' <&3
+# /readyz answers 200 "ready" or 503 "not ready" as plain text.
+IFS= read -r status <&3
+[[ $status =~ ^HTTP/1\.[01]\ 200\  ]]
