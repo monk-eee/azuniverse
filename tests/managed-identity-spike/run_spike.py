@@ -8,6 +8,10 @@ Starts `azuniverse serve --in-memory --managed-identity`, fetches
 `IDENTITY_ENDPOINT` and `IDENTITY_HEADER` from `POST /env`, executes an
 unmodified official Azure Identity SDK probe in a scrubbed environment, and
 verifies both the returned JWT claims and `azuniverse`'s `/requests` log.
+
+The admin API needs the bearer token from the private file the spawned host
+announces (ADR-0031). Only the driver's requests to that host's admin listener
+carry it; the SDK probe, its environment and the identity endpoint never see it.
 """
 
 from __future__ import annotations
@@ -27,7 +31,8 @@ import threading
 import time
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 SPIKE_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SPIKE_DIR.parents[1]
@@ -36,6 +41,19 @@ DEFAULT_SCOPE = "https://storage.azure.com/.default"
 MANAGED_IDENTITY_PATH = "/metadata/identity/oauth2/token"
 MUTATION_HEADER = "x-azuniverse-ui"
 EXPECTED_TENANT = "azuniverse"
+ADMIN_TOKEN_ANNOUNCEMENT = "admin token file: "
+# The host's own admin settings. Removing them makes the spawned host generate
+# a private token file and keep its admin listener on loopback.
+HOST_ADMIN_ENV_KEYS = (
+    "AZUNIVERSE_ADMIN_TOKEN",
+    "AZUNIVERSE_ADMIN_TOKEN_FILE",
+    "AZUNIVERSE_ADMIN_BIND",
+)
+# Same rules as the host's `AdminToken::parse`; the file is small.
+ADMIN_TOKEN_MIN_LEN = 32
+ADMIN_TOKEN_MAX_LEN = 512
+ADMIN_TOKEN_MAX_FILE_BYTES = 4096
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}")
@@ -82,6 +100,7 @@ FORBIDDEN_ENV_PREFIXES = (
 class HostEndpoints:
     admin_url: str
     identity_url: str
+    admin_token_file: Path
 
 
 @dataclass(frozen=True)
@@ -165,19 +184,56 @@ def build_probe_env(
         upper = key.upper()
         if any(upper.startswith(prefix) for prefix in FORBIDDEN_ENV_PREFIXES):
             raise AssertionError(f"Forbidden credential env var leaked into probe env: {key}")
+        if upper.startswith("AZUNIVERSE_") and upper != "AZUNIVERSE_SCOPE":
+            raise AssertionError(f"Host setting leaked into probe env: {key}")
         if upper.startswith("IDENTITY_") and upper not in ("IDENTITY_ENDPOINT", "IDENTITY_HEADER"):
             raise AssertionError(f"Unexpected IDENTITY_* env var in probe env: {key}")
 
     return env
 
 
-def redact_text(text: str, secret: str = "") -> str:
-    """Redact IDENTITY_HEADER and any compact JWT strings before logging."""
+def redact_text(text: str, secret: str = "", *, admin_token: str = "") -> str:
+    """Redact IDENTITY_HEADER, the admin token and compact JWTs before logging."""
     redacted = text
-    if secret:
-        redacted = redacted.replace(secret, "<redacted>")
+    for value in (secret, admin_token):
+        if value:
+            redacted = redacted.replace(value, "<redacted>")
     redacted = JWT_RE.sub("<redacted-jwt>", redacted)
     return redacted
+
+
+def build_host_env(host_env: dict[str, str]) -> dict[str, str]:
+    """The runner's environment without admin settings meant for another host."""
+    return {
+        key: value
+        for key, value in host_env.items()
+        if key.upper() not in HOST_ADMIN_ENV_KEYS
+    }
+
+
+def read_admin_token(path: Path) -> str:
+    """Reads the token the spawned host wrote. Errors name the file, never its content."""
+    try:
+        with path.open("rb") as file:
+            raw = file.read(ADMIN_TOKEN_MAX_FILE_BYTES + 1)
+    except OSError as err:
+        raise RuntimeError(
+            f"cannot read the admin token file {path}: {err.strerror or type(err).__name__}"
+        ) from None
+    if len(raw) > ADMIN_TOKEN_MAX_FILE_BYTES:
+        raise RuntimeError(f"the admin token file {path} is larger than {ADMIN_TOKEN_MAX_FILE_BYTES} bytes")
+    try:
+        token = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        raise RuntimeError(f"the admin token file {path} is not ASCII") from None
+    if not (ADMIN_TOKEN_MIN_LEN <= len(token) <= ADMIN_TOKEN_MAX_LEN) or not all(
+        33 <= ord(c) <= 126 for c in token
+    ):
+        raise RuntimeError(
+            f"the admin token file {path} does not hold a valid admin token "
+            f"({ADMIN_TOKEN_MIN_LEN} to {ADMIN_TOKEN_MAX_LEN} visible ASCII characters)"
+        )
+    return token
 
 
 def normalize_resource(value: str) -> str:
@@ -283,14 +339,17 @@ def verify_probe_result(
 
 
 def parse_startup_lines(lines: list[str]) -> HostEndpoints:
-    """Extract admin and identity URLs from `azuniverse serve` stdout lines."""
+    """Extract admin, identity and admin-token-file lines from `azuniverse serve` stdout."""
     admin_url: str | None = None
     identity_url: str | None = None
+    token_file: Path | None = None
     saw_ready = False
     for raw in lines:
         line = raw.strip()
         if line.startswith("admin: "):
             admin_url = line.removeprefix("admin: ").strip().rstrip("/")
+        elif line.startswith(ADMIN_TOKEN_ANNOUNCEMENT):
+            token_file = Path(line.removeprefix(ADMIN_TOKEN_ANNOUNCEMENT).strip())
         elif line.startswith("identity: "):
             identity_url = line.removeprefix("identity: ").strip().rstrip("/")
         elif line == "ready":
@@ -301,11 +360,26 @@ def parse_startup_lines(lines: list[str]) -> HostEndpoints:
             f"Incomplete azuniverse startup output (admin={admin_url!r}, "
             f"identity={identity_url!r}, ready={saw_ready})"
         )
-    return HostEndpoints(admin_url=admin_url, identity_url=identity_url)
+    if token_file is None:
+        raise RuntimeError(
+            "azuniverse did not announce an admin token file; the driver needs the "
+            "host's private token for its admin requests"
+        )
+    return HostEndpoints(
+        admin_url=admin_url, identity_url=identity_url, admin_token_file=token_file
+    )
 
 
-def _loopback_opener():
-    return build_opener(ProxyHandler({}))
+class _RefuseRedirects(HTTPRedirectHandler):
+    def redirect_request(self, *_args: object, **_kwargs: object) -> None:
+        return None
+
+
+def _loopback_opener(*, follow_redirects: bool = True):
+    handlers: list[Any] = [ProxyHandler({})]
+    if not follow_redirects:
+        handlers.append(_RefuseRedirects())
+    return build_opener(*handlers)
 
 
 def http_request(
@@ -315,24 +389,58 @@ def http_request(
     headers: dict[str, str] | None = None,
     body: bytes | None = None,
     timeout: float = 10.0,
+    bearer: str | None = None,
 ) -> tuple[int, str]:
     req = Request(url, data=body, headers=headers or {}, method=method)
-    opener = _loopback_opener()
+    if bearer is not None:
+        # Never copied to a redirect target; authenticated requests refuse redirects too.
+        req.add_unredirected_header("Authorization", f"Bearer {bearer}")
+    opener = _loopback_opener(follow_redirects=bearer is None)
     try:
         with opener.open(req, timeout=timeout) as resp:
             return resp.status, resp.read().decode("utf-8")
     except HTTPError as err:
         detail = err.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {err.code} from {method} {url}: {detail}") from err
+        detail = redact_text(detail, admin_token=bearer or "")
+        raise RuntimeError(f"HTTP {err.code} from {method} {url}: {detail}") from None
     except URLError as err:
-        raise RuntimeError(f"Request failed for {method} {url}: {err}") from err
+        raise RuntimeError(f"Request failed for {method} {url}: {err.reason}") from None
 
 
-def fetch_dotenv(admin_url: str) -> dict[str, str]:
+class AdminClient:
+    """Sends the admin token to one loopback admin listener and nowhere else."""
+
+    def __init__(self, base_url: str, token: str) -> None:
+        parts = urlsplit(base_url)
+        if parts.scheme != "http" or parts.hostname not in LOOPBACK_HOSTS or parts.path not in ("", "/"):
+            raise RuntimeError(f"refusing to send the admin token to {base_url!r}; expected a loopback admin URL")
+        self.base_url = base_url.rstrip("/")
+        self._token = token
+
+    def __repr__(self) -> str:
+        return f"AdminClient({self.base_url!r}, token=<redacted>)"
+
+    def redact(self, text: str) -> str:
+        return redact_text(text, admin_token=self._token)
+
+    def request(self, method: str, path: str, **kwargs: Any) -> tuple[int, str]:
+        if not path.startswith("/"):
+            raise ValueError(f"admin path must start with '/': {path!r}")
+        return http_request(f"{self.base_url}{path}", method=method, bearer=self._token, **kwargs)
+
+    def get_json(self, path: str) -> dict[str, Any]:
+        _, body = self.request("GET", path)
+        parsed = json.loads(body)
+        if not isinstance(parsed, dict):
+            raise RuntimeError(f"Expected JSON object from {self.base_url}{path}")
+        return parsed
+
+
+def fetch_dotenv(admin: AdminClient) -> dict[str, str]:
     payload = json.dumps({"shell": "dotenv"}).encode("utf-8")
-    _, body = http_request(
-        f"{admin_url}/env",
-        method="POST",
+    _, body = admin.request(
+        "POST",
+        "/env",
         headers={
             "content-type": "application/json",
             MUTATION_HEADER: "1",
@@ -343,6 +451,7 @@ def fetch_dotenv(admin_url: str) -> dict[str, str]:
 
 
 def fetch_json(url: str) -> dict[str, Any]:
+    """Unauthenticated GET, for the identity endpoint's public documents."""
     _, body = http_request(url, method="GET")
     parsed = json.loads(body)
     if not isinstance(parsed, dict):
@@ -359,6 +468,7 @@ class AzuniverseHost:
         self._proc: subprocess.Popen[str] | None = None
         self._stderr_lines: list[str] = []
         self.endpoints: HostEndpoints | None = None
+        self.admin: AdminClient | None = None
 
     def __enter__(self) -> AzuniverseHost:
         cmd = [
@@ -374,6 +484,7 @@ class AzuniverseHost:
         ]
         self._proc = subprocess.Popen(
             cmd,
+            env=build_host_env(dict(os.environ)),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -419,7 +530,14 @@ class AzuniverseHost:
                 )
             seen.append(item)
             if item.strip() == "ready":
-                self.endpoints = parse_startup_lines(seen)
+                try:
+                    self.endpoints = parse_startup_lines(seen)
+                    # The in-memory host removes this file when it stops, so read it now.
+                    token = read_admin_token(self.endpoints.admin_token_file)
+                    self.admin = AdminClient(self.endpoints.admin_url, token)
+                except Exception:
+                    self._stop()
+                    raise
                 return self
 
     def __exit__(self, *_exc: object) -> None:
@@ -634,8 +752,8 @@ def run_probe(
     cmd, cwd = _probe_command(sdk, work_dir, venv_dir)
 
     with AzuniverseHost(azuniverse_bin) as host:
-        assert host.endpoints is not None
-        dotenv = fetch_dotenv(host.endpoints.admin_url)
+        assert host.endpoints is not None and host.admin is not None
+        dotenv = fetch_dotenv(host.admin)
         identity_endpoint = dotenv.get("IDENTITY_ENDPOINT", "")
         identity_header = dotenv.get("IDENTITY_HEADER", "")
         if not identity_endpoint or not identity_header:
@@ -674,12 +792,11 @@ def run_probe(
                 check=False,
             )
 
-        requests_report = fetch_json(
-            f"{host.endpoints.admin_url}/requests?service=identity&limit=100"
-        )
+        requests_report = host.admin.get_json("/requests?service=identity&limit=100")
+        admin = host.admin
 
-    safe_stdout = redact_text(result.stdout, identity_header)
-    safe_stderr = redact_text(result.stderr, identity_header)
+    safe_stdout = admin.redact(redact_text(result.stdout, identity_header))
+    safe_stderr = admin.redact(redact_text(result.stderr, identity_header))
 
     probe_json: dict[str, Any]
     try:

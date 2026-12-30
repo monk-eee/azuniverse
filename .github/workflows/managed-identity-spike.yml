@@ -6,6 +6,12 @@ on:
       - 'tests/managed-identity-spike/**'
       - '.github/workflows/managed-identity-spike.yml'
       - 'crates/azuniverse-identity/**'
+      # The driver's admin contract: the startup announcement, /env, /requests
+      # and admin authentication (ADR-0031).
+      - 'crates/azuniverse/src/main.rs'
+      - 'crates/azuniverse/src/host.rs'
+      - 'crates/azuniverse/src/admin_api.rs'
+      - 'crates/azuniverse-runtime/src/admin*.rs'
   workflow_dispatch:
 
 permissions:
