@@ -33,13 +33,13 @@ title = "Azuifer"
 service = "Azure Storage"
 surface = "Blob (block/append/page, leases, snapshots, SAS, conditional headers), Queue (peek/enqueue/visibility TTL), Table (OData query/batch), DFS (ADLS Gen2), and Azure Files — drop-in Azurite-compatible replacement built on `arty` + SQLite WAL"
 ports = "`10000` Blob, `10001` Queue, `10002` Table, `10003` DFS, `10004` Files, `10005` admin"
-release = "0.6.2"
-crates_io = true
+release = "0.7.0"
+crates_io = false
 archives = 6
 homebrew = true
 image = true
-pins = { clock = "=0.3.9", faults = "=0.3.9", http = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", store = "=0.3.9", tls = "=0.3.9", trace = "=0.3.9" }
-dev_pins = { testkit = "=0.3.9" }
+pins = { clock = "=0.4.0", faults = "=0.4.0", http = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", store = "=0.4.0", tls = "=0.4.0", trace = "=0.4.0" }
+dev_pins = { testkit = "=0.4.0" }
 
 [[product]]
 name = "azcipher"
@@ -55,6 +55,8 @@ homebrew = true
 image = true
 pins = { clock = "=0.3.9", discovery = "=0.3.9", faults = "=0.3.9", http = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", store = "=0.3.9", tls = "=0.3.9" }
 dev_pins = {}
+main_pins = { clock = "=0.4.0", discovery = "=0.4.0", faults = "=0.4.0", http = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", store = "=0.4.0", tls = "=0.4.0" }
+main_dev_pins = {}
 
 [[product]]
 name = "azbus"
@@ -62,15 +64,13 @@ title = "Azbus"
 service = "Azure Service Bus"
 surface = "Native AMQP 1.0 + HTTP/AtomPub management & WebSockets: queues, topics, subscriptions, SQL/correlation filter rules, sessions, PeekLock/ReceiveAndDelete, scheduled delivery, and Dead-Letter Queues (DLQ) with host discovery opt-in"
 ports = "`10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WS, `10042` admin"
-release = "0.2.1"
+release = "0.3.0"
 crates_io = true
 archives = 6
 homebrew = true
 image = true
-pins = { clock = "=0.3.9", events = "=0.3.9", faults = "=0.3.9", http = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", store = "=0.3.9", tls = "=0.3.9" }
-dev_pins = { bench = "=0.3.9" }
-main_pins = { clock = "=0.4.0", events = "=0.4.0", faults = "=0.4.0", http = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", store = "=0.4.0", tls = "=0.4.0" }
-main_dev_pins = { bench = "=0.4.0" }
+pins = { clock = "=0.4.0", events = "=0.4.0", faults = "=0.4.0", http = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", store = "=0.4.0", tls = "=0.4.0" }
+dev_pins = { bench = "=0.4.0" }
 
 [[product]]
 name = "azguard"
@@ -92,15 +92,13 @@ title = "Azcrate"
 service = "Azure Container Registry (ACR)"
 surface = "OCI Distribution v2 (`/v2/*` push/pull, chunked uploads, referrers/ORAS artifacts, multi-arch image indexes), ACR data APIs (`/acr/v1/*`), streaming upstream proxy, seeding, faults, and bearer auth against `Azguard`"
 ports = "`10060` OCI v2 / ACR, `10061` admin"
-release = "0.1.6"
+release = "0.2.0"
 crates_io = true
 archives = 6
 homebrew = true
 image = true
-pins = { clock = "=0.3.9", faults = "=0.3.9", http = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", tls = "=0.3.9", trace = "=0.3.9" }
-dev_pins = { testkit = "=0.3.9" }
-main_pins = { clock = "=0.4.0", faults = "=0.4.0", http = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", tls = "=0.4.0", trace = "=0.4.0" }
-main_dev_pins = { testkit = "=0.4.0" }
+pins = { clock = "=0.4.0", faults = "=0.4.0", http = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", tls = "=0.4.0", trace = "=0.4.0" }
+dev_pins = { testkit = "=0.4.0" }
 
 [[product]]
 name = "azforge"
@@ -108,15 +106,13 @@ title = "Azforge"
 service = "GitHub and Azure Repos"
 surface = "Clone, fetch and push with Git. [Browse files and commits](docs/local-stack.md#optional-local-git-with-azforge) in Azuniverse."
 ports = "`10070` Git and APIs, `10071` admin"
-release = "0.1.4"
+release = "0.1.5"
 crates_io = false
 archives = 6
 homebrew = true
 image = true
-pins = { clock = "=0.3.9", discovery = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", tls = "=0.3.9" }
+pins = { clock = "=0.4.0", discovery = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", tls = "=0.4.0" }
 dev_pins = {}
-main_pins = { clock = "=0.4.0", discovery = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", tls = "=0.4.0" }
-main_dev_pins = {}
 
 [[product]]
 name = "eventgrid"
