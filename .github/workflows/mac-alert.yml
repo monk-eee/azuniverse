@@ -53,7 +53,7 @@ jobs:
 
           report() {
             local title=$1 body="On main at $COMMIT:"$'\n\n'"$2" issue
-            issue=$(gh issue list --state open --author "app/github-actions" --limit 100 --json number,title |
+            issue=$(gh issue list --state open --author "github-actions[bot]" --limit 100 --json number,title |
               jq --arg title "$title" '[.[] | select(.title == $title)][0].number // empty')
             if [[ -n "$issue" ]]; then
               gh issue comment "$issue" --body "$body"

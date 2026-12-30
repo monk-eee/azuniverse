@@ -77,7 +77,7 @@ jobs:
     steps:
       - run: |
           set -euo pipefail
-          issue=$(gh issue list --state open --author "app/github-actions" --limit 100 --json number,title |
+          issue=$(gh issue list --state open --author "github-actions[bot]" --limit 100 --json number,title |
             jq --arg title "$TITLE" '[.[] | select(.title == $title)][0].number // empty')
           if [[ "$PROGRAMS $CONTAINERS" == "success success" ]]; then
             if [[ -n "$issue" ]]; then gh issue close "$issue" --comment "They work again: $RUN"; fi
