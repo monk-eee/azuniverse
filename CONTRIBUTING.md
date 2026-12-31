@@ -121,7 +121,7 @@ product. CI runs the replay after the Rust tests on every system it checks.
 #### Replaying a product's pages
 
 Products run this script from Azuniverse, pinned to a full commit SHA, and never
-copy it (ADR-0032, proposed in [#165](https://github.com/monk-eee/azuniverse/pull/165)).
+copy it ([ADR-0032](docs/adr.d/0032-replay-documented-commands-in-every-product.md)).
 To adopt it, add a `replay.toml` at the product's repository root:
 
 ```toml
