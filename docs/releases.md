@@ -215,6 +215,34 @@ Keep GitHub Releases in [release.yml](../.github/workflows/release.yml) when
 adopting `release-plz`; the registry publisher must not create a second GitHub
 Release for the same tag.
 
+### Trusted Publishing across the family
+
+Every family crate on crates.io publishes through Trusted Publishing from its
+own repository's `publish-crates.yml`, whose `auth_mode` defaults to `oidc`. No
+family repository stores a registry token: the bootstrap
+`CARGO_REGISTRY_TOKEN` secrets were deleted on 2026-12-31. Check these entries
+on each crate's crates.io **Settings → Trusted Publishing** page before a
+release; if the environment differs, the sign-in fails with "No Trusted
+Publishing config found".
+
+| Repository | Crates | Environment |
+| --- | --- | --- |
+| [`azuniverse`](https://github.com/monk-eee/azuniverse) | the 15 [workspace packages](../README.md#crates) | `release` |
+| [`azuifer`](https://github.com/monk-eee/azuifer) | `azuifer`, `azuifer-core`, `azuifer-blob`, `azuifer-queue`, `azuifer-table`, `azuifer-files` | `crates-io` |
+| [`azcipher`](https://github.com/monk-eee/azcipher) | `azcipher-wire`, `azcipher-crypto`, `azcipher-store`, `azcipher-cert`, `azcipher-server` | `release` |
+| [`azbus`](https://github.com/monk-eee/azbus) | `azbus-amqp`, `azbus` | `release` |
+| [`azguard`](https://github.com/monk-eee/azguard) | `azguard-oidc`, `azguard` | `release` |
+| [`azcrate`](https://github.com/monk-eee/azcrate) | `azcrate-oci`, `azcrate` | `release` |
+
+Each entry uses repository owner `monk-eee`, that repository's name and
+workflow filename `publish-crates.yml`. Azforge has no crates.io packages.
+
+`auth_mode: bootstrap_token` exists only to create a crate that isn't on
+crates.io yet, because Trusted Publishing needs the crate to exist. Create a
+short-lived token scoped to that crate, store it as `CARGO_REGISTRY_TOKEN` in
+the repository's environment, publish once, register Trusted Publishing for the
+new crate, then delete the secret and revoke the token.
+
 ## Next distribution phases
 
 - **Registry automation:** `release-plz` is not active yet. Automating the
