@@ -82,6 +82,47 @@ jobs:
       - name: Test audit behavior
         run: python -m unittest discover -s scripts -p "test_*.py"
 
+  # Runs the composite action products use (ADR-0032) against a stand-in product.
+  replay-action:
+    name: Replay action (${{ matrix.os }})
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Write a stand-in product whose binary is Python
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir product
+          cd product
+          printf '[package]\nname = "demo"\nversion = "0.0.0"\n' > Cargo.toml
+          cat > replay.toml <<'EOF'
+          program = "demo"
+          package = "demo"
+          env_prefix = "DEMO_"
+
+          [[ports]]
+          port = 10090
+          announce = '^admin: http://[^:/]+:(\d+)/?$'
+          flag = "--admin-port"
+          EOF
+          printf '# Demo\n\n<!-- replay -->\n```console\n$ demo --version\nPython 3.12[..]\n```\n' > README.md
+      - uses: ./.github/actions/replay-docs
+        with:
+          path: ${{ runner.temp }}/product
+          binary: ${{ steps.python.outputs.python-path }}
+
   # Macs are scarce. This runs once a night if main changed, and on pull requests with
   # the mac label. The name stays because main requires that check.
   mac-audits:
