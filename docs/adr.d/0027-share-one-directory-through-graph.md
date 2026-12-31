@@ -1,6 +1,6 @@
 # ADR-0027: Share one directory through Microsoft Graph
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -103,7 +103,16 @@ Evidence so far: the Azguard criterion is met by
 [monk-eee/azguard#44](https://github.com/monk-eee/azguard/pull/44), whose
 `graph_directory` tests also show the calls aren't served without
 `--graph-shim`. The Azcipher and two-binary criteria wait for Azcipher's change
-to merge, so this record stays Proposed until then.
+to merge; see Acceptance.
+
+## Acceptance
+
+Accepted on 2026-12-31 as the contract between Azguard and its consumers. The
+Azguard criterion is met by [monk-eee/azguard#44](https://github.com/monk-eee/azguard/pull/44)
+and ships with Azguard's Azuniverse 0.4.0 release. The Azcipher and two-binary
+criteria are still open: they are met when
+[monk-eee/azcipher#74](https://github.com/monk-eee/azcipher/pull/74) merges and
+`tests/shared_directory.py` passes against both released binaries.
 
 ## Rollout and rollback
 

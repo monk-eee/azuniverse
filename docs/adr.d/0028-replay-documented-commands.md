@@ -1,6 +1,6 @@
 # ADR-0028: Replay documented commands against the workspace build
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -110,6 +110,15 @@ which CI already has.
 - On Windows, the host test
   `a_relative_location_is_reported_as_an_absolute_certificate_path` fails if
   the CA keeps a relative `--location` relative in `/status` or `env`.
+
+## Acceptance
+
+Accepted on 2026-12-31. `scripts/test_replay_docs.py` covers every listed failure
+offline, including a drifted page failing with a unified diff. The
+[reusable Rust workflow](../../.github/workflows/rust.yml) replays the marked blocks
+after the tests on every operating system it checks, and passes on `main`. The host
+test `a_relative_location_is_reported_as_an_absolute_certificate_path` runs on
+Windows.
 
 ## Rollout and rollback
 

@@ -1,6 +1,6 @@
 # ADR-0021: Keep keys and databases private to the user
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -223,6 +223,14 @@ in for another user.
   reason.
 - With the test clock in 2040, an HTTPS client accepts the certificate, and the
   next start with the real time works.
+
+## Acceptance
+
+Accepted on 2026-12-31. The platform part shipped in 0.3.9, with the shared-folder,
+mounted-certificate and rootless Podman fixes in 0.4.0 (#139, #140). The
+`private_files` tests run on Linux, macOS and Windows in CI. Product adoption is
+tracked per product: Azcipher adopted the calls in 0.2.6; the others adopt them as
+they move to 0.4.0.
 
 ## Rollout and rollback
 
