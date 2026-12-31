@@ -1,6 +1,6 @@
 # ADR-0031: Authenticate the admin API
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -100,6 +100,14 @@ routes that read data, mutate state or mint tokens are not public diagnostics.
   admin access. A separate FSTOP component with the mounted token succeeds;
   without it, the same request fails. Verify Workbench login and downloads in
   a browser on loopback.
+
+## Acceptance
+
+Accepted on 2026-12-31. The platform part shipped in 0.4.0 with ADR-0018. Azuifer
+0.7.0, Azbus 0.3.0 and Azcrate 0.2.0 adopted it, and Azcipher's adoption is on its
+`main` for 0.3.0. Azforge ([monk-eee/azforge#81](https://github.com/monk-eee/azforge/issues/81))
+and Azguard are adopting it now. The FSTOP component and browser checks in the
+last criterion aren't recorded here yet.
 
 ## Rollout and rollback
 

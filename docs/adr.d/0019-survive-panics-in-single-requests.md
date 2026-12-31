@@ -1,6 +1,6 @@
 # ADR-0019: Let a product survive a panic in a single request
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -119,6 +119,14 @@ without a guard costs nothing extra.
   background task, even when a guarded request started it.
 - Each product that opts in tests that its store, locks and clean-up work after a
   panic halfway through an operation.
+
+## Acceptance
+
+Accepted on 2026-12-31. The platform part shipped in 0.3.7 to 0.4.0, and its
+criteria are covered by `azuniverse-runtime`'s `panics` and `fatal_panics` tests,
+which run on every operating system in CI. The last criterion is per product and
+stays open until each product that opts in adds its own after-panic store and
+lock test.
 
 ## Rollout and rollback
 
