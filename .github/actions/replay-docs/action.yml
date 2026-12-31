@@ -1,0 +1,38 @@
+name: Replay documented commands
+description: >-
+  Replays a product's `<!-- replay -->` console blocks against its build with
+  Azuniverse's shared scripts/replay-docs.py (ADR-0028, ADR-0032). Pin this
+  action to a full Azuniverse commit SHA.
+
+inputs:
+  path:
+    description: Path to the product checkout.
+    default: .
+  binary:
+    description: Path to an already-built product binary, relative to `path`. Empty builds it with Cargo.
+    default: ''
+  config:
+    description: Path to the replay configuration, relative to `path`.
+    default: replay.toml
+
+runs:
+  using: composite
+  steps:
+    # Leaves the caller's PATH and Python alone.
+    - id: python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+        update-environment: false
+    - name: Replay documented commands against the build
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      env:
+        PYTHON: ${{ steps.python.outputs.python-path }}
+        BINARY: ${{ inputs.binary }}
+        CONFIG: ${{ inputs.config }}
+      run: |
+        set -euo pipefail
+        args=(--repo-root . --config "$CONFIG")
+        if [[ -n "$BINARY" ]]; then args+=(--binary "$BINARY"); fi
+        "$PYTHON" "$GITHUB_ACTION_PATH/../../../scripts/replay-docs.py" "${args[@]}"

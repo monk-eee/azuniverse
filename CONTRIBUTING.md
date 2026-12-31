@@ -118,6 +118,55 @@ Before comparing, the replay changes only the block's ports to `10010` and
 shell. When the replay disagrees with a page, correct the page, not the
 product. CI runs the replay after the Rust tests on every system it checks.
 
+#### Replaying a product's pages
+
+Products run this script from Azuniverse, pinned to a full commit SHA, and never
+copy it ([ADR-0032](docs/adr.d/0032-replay-documented-commands-in-every-product.md)).
+To adopt it, add a `replay.toml` at the product's repository root:
+
+```toml
+program = "azcipher"          # the only program besides curl that runs
+package = "azcipher-server"   # the Cargo package to build
+bin = "azcipher"              # optional; defaults to program
+env_prefix = "AZCIPHER_"      # stripped from each block's environment
+host_subcommands = ["serve"]  # optional; these get every listed flag set to 0
+
+[[ports]]
+port = 10020                  # the registered port the pages show
+announce = '^vault: https://[^:/]+:(\d+)/?$'  # the line the host announces it on
+flag = "--port"               # the flag the replay sets to 0
+
+[[ports]]
+port = 10021
+announce = '^admin: http://[^:/]+:(\d+)/?$'
+flag = "--admin-port"
+unless = "--no-admin"         # optional; a flag that turns this listener off
+
+[[routes]]                    # optional; give a client subcommand the host's URL
+subcommand = "env"
+flag = "--admin-url"
+port = 10021
+```
+
+An unknown or missing key, or a binary that can't be found, exits 2. Mark
+`console` blocks with `<!-- replay -->` as above, then add a CI step after the
+build on each system:
+
+```yaml
+- uses: monk-eee/azuniverse/.github/actions/replay-docs@<full-commit-sha>
+  with:
+    binary: target/debug/azcipher  # optional; without it the action builds
+```
+
+The action also takes `path` (the product checkout, default `.`) and `config`
+(default `replay.toml`). Locally, from the product's root:
+
+```sh
+uv run https://raw.githubusercontent.com/monk-eee/azuniverse/<full-commit-sha>/scripts/replay-docs.py --repo-root .
+```
+
+Without `replay.toml`, the script replays Azuniverse's own pages as before.
+
 ## Family table
 
 [`docs/family.toml`](docs/family.toml) is the single home for the

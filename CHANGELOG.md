@@ -8,6 +8,11 @@ a patch release never does. Release dates are in UTC.
 The [family table](README.md#the-az-family) now reports tagged product releases
 and their Azuniverse pins from one checked data file.
 
+Products can now replay their documented commands with Azuniverse's
+[docs replay](CONTRIBUTING.md#replaying-a-products-pages): a `replay.toml` names
+the program, package and ports, and a pinned composite action runs it in CI.
+Azuniverse's own replay is unchanged.
+
 ## [0.4.0] - 2026-12-30
 
 **Upgrading from 0.3.9:** This minor release changes the admin API and the

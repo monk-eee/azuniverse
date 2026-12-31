@@ -5,10 +5,12 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("replay_docs", Path(__file__).with_name("replay-docs.py"))
 replay = importlib.util.module_from_spec(spec)
@@ -164,6 +166,158 @@ class ReplayTests(unittest.TestCase):
         )
         self.assertEqual(status, 1, out)
         self.assertIn("did not announce the port for 10010", out)
+
+
+PRODUCT_CONFIG = """\
+program = "azcipher"
+package = "azcipher-server"
+env_prefix = "AZCIPHER_"
+
+[[ports]]
+port = 10020
+announce = '^vault: https://[^:/]+:(\\d+)/?$'
+flag = "--port"
+
+[[ports]]
+port = 10021
+announce = '^admin: http://[^:/]+:(\\d+)/?$'
+flag = "--admin-port"
+unless = "--no-admin"
+"""
+
+AZUNIVERSE_CONFIG = """\
+program = "azuniverse"
+package = "azuniverse"
+env_prefix = "AZUNIVERSE_"
+host_subcommands = ["serve", "up"]
+
+[[ports]]
+port = 10010
+announce = '^admin: https?://[^:/]+:(\\d+)/?$'
+flag = "--admin-port"
+
+[[ports]]
+port = 10011
+announce = '^identity: https?://[^:/]+:(\\d+)/?$'
+flag = "--identity-port"
+unless = "--no-identity"
+
+[[routes]]
+subcommand = "env"
+flag = "--admin-url"
+port = 10010
+"""
+
+HOST = ("print('vault: https://127.0.0.1:41020', 'admin: http://127.0.0.1:41021', "
+        "'metrics: http://127.0.0.1:41099', 'ready', sep=chr(10), flush=True) or __import__('time').sleep(600)")
+
+
+class ConfigTests(unittest.TestCase):
+    """A product's replay.toml names its own program, ports and environment prefix."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / "Cargo.toml").write_text('[package]\nname = "azcipher-server"\nversion = "9.8.7"\n',
+                                              encoding="utf-8")
+
+    def write(self, name: str, text: str) -> Path:
+        path = self.root / name
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def run_main(self, *args: str) -> tuple[int, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = replay.main([*args, "--repo-root", str(self.root)])
+        return status, out.getvalue() + err.getvalue()
+
+    def test_a_product_runs_only_its_program_and_curl(self):
+        config = replay.load_config(self.write("replay.toml", PRODUCT_CONFIG))
+        self.assertEqual((config.package, config.bin, config.env_prefix), ("azcipher-server", "azcipher", "AZCIPHER_"))
+        replay.parse_command("azcipher --version", 1, "page.md", config)
+        replay.parse_command("curl -fsS http://127.0.0.1:10021/readyz", 1, "page.md", config)
+        refused = {
+            "azuniverse --version": "only azcipher and curl",
+            "curl -fsS http://127.0.0.1:10010/readyz": "port 10020 or 10021",
+            "curl http://127.0.0.1:10021/readyz &": "only azcipher runs in the background",
+        }
+        for command, reason in refused.items():
+            with self.subTest(command), self.assertRaisesRegex(replay.ReplayError, reason):
+                replay.parse_command(command, 1, "page.md", config)
+
+    def test_announced_ports_map_to_the_listed_ports_and_others_stay(self):
+        config = replay.load_config(self.write("replay.toml", PRODUCT_CONFIG))
+        normaliser = replay.Normaliser(self.root, "9.8.7", config=config)
+        self.assertEqual(normaliser.command(["azcipher", "serve", "--in-memory"]),
+                         (["azcipher", "serve", "--in-memory", "--port", "0", "--admin-port", "0"], {10020, 10021}))
+        self.assertEqual(normaliser.command(["azcipher", "serve", "--no-admin"])[1], {10020})
+        self.assertEqual(normaliser.command(["azcipher", "up"])[1], set())
+        normaliser.learn("vault: https://127.0.0.1:41020\nadmin: http://127.0.0.1:41021\nready", {10020, 10021})
+        self.assertEqual(normaliser.command(["curl", "http://127.0.0.1:10021/readyz"])[0],
+                         ["curl", "http://127.0.0.1:41021/readyz"])
+        self.assertEqual(normaliser.actual("Usage: azcipher.exe on :41020 and :41021, metrics on :41099"),
+                         ["Usage: azcipher on :10020 and :10021, metrics on :41099"])
+
+    def test_a_config_can_state_azuniverse_own_defaults(self):
+        self.assertEqual(replay.load_config(self.write("replay.toml", AZUNIVERSE_CONFIG)), replay.AZUNIVERSE)
+
+    def test_the_product_prefix_is_stripped_from_the_environment(self):
+        with mock.patch.dict(os.environ, {"AZCIPHER_AUTH": "off", "AZUNIVERSE_ADMIN_TOKEN": "x"}):
+            env = replay.isolated_env(self.root, "AZCIPHER_")
+        self.assertNotIn("AZCIPHER_AUTH", env)
+        self.assertIn("AZUNIVERSE_ADMIN_TOKEN", env)
+
+    def test_the_repository_config_is_used_without_a_flag(self):
+        page_path = self.write("page.md", page("$ azcipher --version"))
+        self.assertEqual(self.run_main(str(page_path), "--check")[0], 2)
+        self.write("replay.toml", PRODUCT_CONFIG)
+        self.assertEqual(self.run_main(str(page_path), "--check"), (0, "1 replayed blocks are valid\n"))
+
+    def test_a_product_page_replays_against_its_host(self):
+        self.write("replay.toml", PRODUCT_CONFIG)
+        page_path = self.write("page.md", page(
+            f"$ azcipher -c \"{HOST}\" serve &",
+            "vault: https://127.0.0.1:10020",
+            "admin: http://127.0.0.1:10021",
+            "metrics: http://127.0.0.1:41099",
+            "ready",
+            "$ azcipher -c \"print('9.8.7 on :41021')\"",
+            "[version] on :10021",
+        ))
+        status, out = self.run_main(str(page_path), "--binary", sys.executable)
+        self.assertEqual(status, 0, out)
+        self.assertIn("1 of 1 blocks (2 commands) match", out)
+
+    def test_an_invalid_config_or_missing_binary_exits_2(self):
+        page_path = self.write("page.md", page("$ azcipher --version"))
+        broken = {
+            "unknown key 'programme'": PRODUCT_CONFIG.replace("program =", "programme ="),
+            "missing required key 'env_prefix'": PRODUCT_CONFIG.replace('env_prefix = "AZCIPHER_"\n', ""),
+            "ports\\[1\\]: unknown key 'admin'": PRODUCT_CONFIG.replace("unless =", "admin ="),
+            "ports\\[0\\]: missing required key 'flag'": PRODUCT_CONFIG.replace('flag = "--port"\n', ""),
+            "one group": PRODUCT_CONFIG.replace("(\\d+)", "\\d+", 1),
+            "routes\\[0\\]: port must be one of the listed ports":
+                PRODUCT_CONFIG + '[[routes]]\nsubcommand = "env"\nflag = "--url"\nport = 10010\n',
+        }
+        for reason, text in broken.items():
+            with self.subTest(reason):
+                config = self.write("broken.toml", text)
+                status, out = self.run_main(str(page_path), "--config", str(config), "--check")
+                self.assertEqual(status, 2, out)
+                self.assertRegex(out, reason)
+        missing = str(self.root / "no-such-binary")
+        default_page = self.write("default.md", page("$ azuniverse --version"))
+        product = ["--config", str(self.write("product.toml", PRODUCT_CONFIG))]
+        for path, extra in ((default_page, []), (page_path, product)):
+            with self.subTest(extra=extra):
+                status, out = self.run_main(str(path), "--binary", missing, *extra)
+                self.assertEqual(status, 2, out)
+                self.assertIn("was not found", out)
+        status, out = self.run_main(str(page_path), "--config", str(self.root / "absent.toml"), "--check")
+        self.assertEqual(status, 2, out)
+        self.assertIn("cannot read", out)
 
 
 if __name__ == "__main__":
