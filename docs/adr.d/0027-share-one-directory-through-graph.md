@@ -99,20 +99,25 @@ platform then, following [ADR-0002](0002-extract-service-independent-platform.md
   deny with `403 ForbiddenByRbac` and the named `DecisionReason`.
 - With the setting off, Azcipher's existing RBAC tests pass unchanged.
 
-Evidence so far: the Azguard criterion is met by
-[monk-eee/azguard#44](https://github.com/monk-eee/azguard/pull/44), whose
-`graph_directory` tests also show the calls aren't served without
-`--graph-shim`. The Azcipher and two-binary criteria wait for Azcipher's change
-to merge; see Acceptance.
+The Azguard `graph_directory` tests also show the calls aren't served without
+`--graph-shim`. Evidence for every criterion is under Acceptance.
 
 ## Acceptance
 
-Accepted on 2026-12-31 as the contract between Azguard and its consumers. The
-Azguard criterion is met by [monk-eee/azguard#44](https://github.com/monk-eee/azguard/pull/44)
-and ships with Azguard's Azuniverse 0.4.0 release. The Azcipher and two-binary
-criteria are still open: they are met when
-[monk-eee/azcipher#74](https://github.com/monk-eee/azcipher/pull/74) merges and
-`tests/shared_directory.py` passes against both released binaries.
+Accepted on 2026-12-31 as the contract between Azguard and its consumers. Every
+criterion is met:
+
+- **Azguard:** [monk-eee/azguard#44](https://github.com/monk-eee/azguard/pull/44).
+- **Azcipher:** [monk-eee/azcipher#74](https://github.com/monk-eee/azcipher/pull/74), merged as
+  `dc050f8`. Its `cli` directory tests and the unchanged RBAC tests passed.
+- **Two binaries:** the "Shared directory (Azguard)" job of
+  [run 52883548302](https://github.com/monk-eee/azcipher/actions/runs/52883548302) built
+  Azguard `main` with #44 and Azcipher from #74. It then ran `tests/shared_directory.py`,
+  which passed against both binaries.
+
+Neither side is released yet. Azcipher ships it in 0.3.0, as Azcipher
+[ADR-0014](https://github.com/monk-eee/azcipher/blob/main/docs/adr.d/0014-resolve-groups-through-the-shared-directory.md),
+and Azguard in its Azuniverse 0.4.0 release.
 
 ## Rollout and rollback
 
