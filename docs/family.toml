@@ -48,15 +48,13 @@ crate = "azcipher-server"
 service = "Azure Key Vault"
 surface = "Secrets (versioning, soft-delete, purge, expiry), Cryptographic Keys (RSA/EC generate, sign/verify, wrap/unwrap, encrypt/decrypt), and Certificates over HTTPS using its own local dev CA"
 ports = "`10020` vault (HTTPS), `10021` admin"
-release = "0.2.6"
+release = "0.3.0"
 crates_io = true
 archives = 6
 homebrew = true
 image = true
-pins = { clock = "=0.3.9", discovery = "=0.3.9", faults = "=0.3.9", http = "=0.3.9", identity = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", store = "=0.3.9", tls = "=0.3.9" }
+pins = { clock = "=0.4.0", discovery = "=0.4.0", faults = "=0.4.0", http = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", store = "=0.4.0", tls = "=0.4.0" }
 dev_pins = {}
-main_pins = { clock = "=0.4.0", discovery = "=0.4.0", faults = "=0.4.0", http = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", store = "=0.4.0", tls = "=0.4.0" }
-main_dev_pins = {}
 
 [[product]]
 name = "azbus"
@@ -78,13 +76,13 @@ title = "Azguard"
 service = "Microsoft Entra ID"
 surface = "Pure-Rust `ring` RS256 OIDC discovery & JWKS, OAuth 2.0 (client credentials, auth code + PKCE `S256` with persona picker, rotating refresh tokens, device code, On-Behalf-Of `jwt-bearer`), App Service/IMDS Managed Identity, group overage + opt-in Graph shim, CAE instant revocation, live key rotation — verified with MISE 2.7.0 and all 5 official Azure SDKs"
 ports = "`10050` OIDC/OAuth/MI, `10051` admin"
-release = "0.3.2"
+release = "0.4.0"
 crates_io = true
 archives = 6
 homebrew = true
 image = true
-pins = { clock = "=0.3.9", faults = "=0.3.9", runtime = "=0.3.9", seed = "=0.3.9", store = "=0.3.9", tls = "=0.3.9" }
-dev_pins = { bench = "=0.3.9", identity = "=0.3.9" }
+pins = { clock = "=0.4.0", faults = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", store = "=0.4.0", tls = "=0.4.0" }
+dev_pins = { bench = "=0.4.0", identity = "=0.4.0" }
 
 [[product]]
 name = "azcrate"
@@ -106,7 +104,7 @@ title = "Azforge"
 service = "GitHub and Azure Repos"
 surface = "Clone, fetch and push with Git. [Browse files and commits](docs/local-stack.md#optional-local-git-with-azforge) in Azuniverse."
 ports = "`10070` Git and APIs, `10071` admin"
-release = "0.1.5"
+release = "0.1.6"
 crates_io = false
 archives = 6
 homebrew = true
