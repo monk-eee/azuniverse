@@ -13,6 +13,14 @@ Products can now replay their documented commands with Azuniverse's
 the program, package and ports, and a pinned composite action runs it in CI.
 Azuniverse's own replay is unchanged.
 
+Fixed: the Workbench explorer reaches products registered under `*.localhost`
+names, such as Azcipher 0.3.0's vault hosts. It dials loopback for these names
+instead of asking the system resolver, and still verifies TLS against the name.
+
+The docs replay now treats a product host as ready once it has announced its
+ports, or at an optional `ready` line from `replay.toml`. It also accepts a
+relative `--binary` and matches `.exe` program names in any case.
+
 The README's [Workbench commands](README.md#the-az-family) now share the host's
 admin token through `AZUNIVERSE_ADMIN_TOKEN_FILE`. Since 0.4.0 the host refuses
 product registration without it, so Azcipher and Azcrate started that way ran

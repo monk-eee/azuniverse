@@ -190,6 +190,7 @@ program = "azuniverse"
 package = "azuniverse"
 env_prefix = "AZUNIVERSE_"
 host_subcommands = ["serve", "up"]
+ready = '^ready$'
 
 [[ports]]
 port = 10010
@@ -210,6 +211,27 @@ port = 10010
 
 HOST = ("print('vault: https://127.0.0.1:41020', 'admin: http://127.0.0.1:41021', "
         "'metrics: http://127.0.0.1:41099', 'ready', sep=chr(10), flush=True) or __import__('time').sleep(600)")
+
+AZCIPHER_CONFIG = """\
+program = "azcipher"
+package = "azcipher-server"
+env_prefix = "AZCIPHER_"
+
+[[ports]]
+port = 10020
+announce = '^azcipher data plane: https?://[^:/]+:(\\d+)/?$'
+flag = "--port"
+
+[[ports]]
+port = 10021
+announce = '^azcipher admin: http://[^:/]+:(\\d+)/?$'
+flag = "--admin-port"
+unless = "--no-admin"
+"""
+
+# Like `azcipher serve`: it announces its ports, then more, but never prints `ready`.
+QUIET_HOST = ("print('azcipher data plane: https://127.0.0.1:41020', 'azcipher admin: http://127.0.0.1:41021', "
+              "'admin token: token-file', sep=chr(10), flush=True) or __import__('time').sleep(600)")
 
 
 class ConfigTests(unittest.TestCase):
@@ -276,7 +298,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(self.run_main(str(page_path), "--check"), (0, "1 replayed blocks are valid\n"))
 
     def test_a_product_page_replays_against_its_host(self):
-        self.write("replay.toml", PRODUCT_CONFIG)
+        self.write("replay.toml", "ready = '^ready$'\n" + PRODUCT_CONFIG)
         page_path = self.write("page.md", page(
             f"$ azcipher -c \"{HOST}\" serve &",
             "vault: https://127.0.0.1:10020",
@@ -290,6 +312,47 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(status, 0, out)
         self.assertIn("1 of 1 blocks (2 commands) match", out)
 
+    def test_a_host_without_a_ready_line_is_ready_once_it_announced_its_ports(self):
+        self.write("replay.toml", AZCIPHER_CONFIG)
+        page_path = self.write("page.md", page(
+            f"$ azcipher -c \"{QUIET_HOST}\" serve &",
+            "azcipher data plane: https://127.0.0.1:10020",
+            "azcipher admin: http://127.0.0.1:10021",
+            "$ azcipher -c \"print('admin on :41021')\"",
+            "admin on :10021",
+        ))
+        status, out = self.run_main(str(page_path), "--binary", sys.executable)
+        self.assertEqual(status, 0, out)
+        self.assertIn("1 of 1 blocks (2 commands) match", out)
+
+    def test_readiness_skips_a_listener_turned_off(self):
+        config = replay.load_config(self.write("replay.toml", AZCIPHER_CONFIG))
+        ready = replay.readiness(config, ["azcipher", "serve", "--no-admin"])
+        self.assertFalse(ready("starting"))
+        self.assertTrue(ready("azcipher data plane: https://127.0.0.1:41020"))
+        ready = replay.readiness(config, ["azcipher", "serve"])
+        self.assertFalse(ready("azcipher data plane: https://127.0.0.1:41020"))
+        self.assertTrue(ready("azcipher admin: http://127.0.0.1:41021"))
+        explicit = replay.load_config(self.write("ready.toml", "ready = '^listening'\n" + AZCIPHER_CONFIG))
+        ready = replay.readiness(explicit, ["azcipher", "serve"])
+        self.assertFalse(ready("azcipher data plane: https://127.0.0.1:41020"))
+        self.assertFalse(ready("azcipher admin: http://127.0.0.1:41021"))
+        self.assertTrue(ready("listening"))
+
+    def test_a_relative_binary_runs_from_each_block_directory(self):
+        self.write("replay.toml", PRODUCT_CONFIG)
+        page_path = self.write("page.md", page("$ azcipher --version", "Python [..]"))
+        executable = Path(sys.executable)
+        with contextlib.chdir(executable.parent.parent):
+            status, out = self.run_main(str(page_path), "--binary", f"{executable.parent.name}/{executable.name}")
+        self.assertEqual(status, 0, out)
+
+    def test_windows_program_names_match_in_any_case(self):
+        config = replay.load_config(self.write("replay.toml", PRODUCT_CONFIG))
+        normaliser = replay.Normaliser(self.root, "9.8.7", config=config)
+        self.assertEqual(normaliser.actual("Usage: azcipher.EXE serve\nSee azcipher.exe --help, Azcipher.Exe -V"),
+                         ["Usage: azcipher serve", "See azcipher --help, azcipher -V"])
+
     def test_an_invalid_config_or_missing_binary_exits_2(self):
         page_path = self.write("page.md", page("$ azcipher --version"))
         broken = {
@@ -298,6 +361,7 @@ class ConfigTests(unittest.TestCase):
             "ports\\[1\\]: unknown key 'admin'": PRODUCT_CONFIG.replace("unless =", "admin ="),
             "ports\\[0\\]: missing required key 'flag'": PRODUCT_CONFIG.replace('flag = "--port"\n', ""),
             "one group": PRODUCT_CONFIG.replace("(\\d+)", "\\d+", 1),
+            "ready is not a valid pattern": "ready = '('\n" + PRODUCT_CONFIG,
             "routes\\[0\\]: port must be one of the listed ports":
                 PRODUCT_CONFIG + '[[routes]]\nsubcommand = "env"\nflag = "--url"\nport = 10010\n',
         }
