@@ -17,6 +17,10 @@ Fixed: the Workbench explorer reaches products registered under `*.localhost`
 names, such as Azcipher 0.3.0's vault hosts. It dials loopback for these names
 instead of asking the system resolver, and still verifies TLS against the name.
 
+The docs replay now treats a product host as ready once it has announced its
+ports, or at an optional `ready` line from `replay.toml`. It also accepts a
+relative `--binary` and matches `.exe` program names in any case.
+
 ## [0.4.0] - 2026-12-30
 
 **Upgrading from 0.3.9:** This minor release changes the admin API and the
