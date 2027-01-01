@@ -2,6 +2,7 @@
 //! consumer has room; neither uploads nor downloads need a staging buffer.
 use std::{
     io,
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::PathBuf,
     pin::Pin,
     sync::{Arc, Mutex},
@@ -39,23 +40,31 @@ pub(super) async fn send(
     host: &HostState,
     request: Request,
 ) -> Result<Response, ClientError> {
-    let target = if client::has_port(authority) {
-        authority.to_owned()
-    } else {
-        format!("{authority}:{}", if tls { 443 } else { 80 })
+    let default_port = if tls { 443 } else { 80 };
+    let addresses: Vec<SocketAddr> = match localhost_addresses(authority, default_port) {
+        Some(fixed) => fixed.to_vec(),
+        None => {
+            let target = if client::has_port(authority) {
+                authority.to_owned()
+            } else {
+                format!("{authority}:{default_port}")
+            };
+            let address = timeout(IDLE, lookup_host(target))
+                .await
+                .map_err(io::Error::other)??
+                .find(|addr| addr.ip().is_loopback())
+                .ok_or(ClientError::NonLoopback)?;
+            vec![address]
+        }
     };
-    let address = timeout(IDLE, lookup_host(target))
-        .await
-        .map_err(io::Error::other)??
-        .find(|addr| addr.ip().is_loopback())
-        .ok_or(ClientError::NonLoopback)?;
     // Discovery names and loopback addresses can alias the host's own sockets.
-    if host.listener_ports.contains(&address.port()) {
+    if addresses
+        .iter()
+        .any(|address| host.listener_ports.contains(&address.port()))
+    {
         return Err(ClientError::HostListener);
     }
-    let tcp = timeout(IDLE, TcpStream::connect(address))
-        .await
-        .map_err(io::Error::other)??;
+    let tcp = connect_first(&addresses).await?;
     if !tls {
         return transfer(tcp, request).await;
     }
@@ -63,6 +72,7 @@ pub(super) async fn send(
     let config = exec::spawn_blocking(move || client::build_tls_client_config(Some(&ca)))
         .await
         .map_err(io::Error::other)??;
+    // The original name, not the dialed address, is verified against the leaf.
     let name = ServerName::try_from(client::strip_port_for_sni(authority).to_owned())
         .map_err(|_| ClientError::InvalidUrl)?;
     let connector = TlsConnector::from(Arc::new(config));
@@ -70,6 +80,35 @@ pub(super) async fn send(
         .await
         .map_err(io::Error::other)??;
     transfer(stream, request).await
+}
+
+/// The addresses to dial for an RFC 6761 `localhost` or `*.localhost` name,
+/// IPv4 first; `None` for other targets. The OS resolver is not consulted:
+/// glibc without nss-myhostname, for one, does not resolve `*.localhost`.
+fn localhost_addresses(authority: &str, default_port: u16) -> Option<[SocketAddr; 2]> {
+    client::localhost_target_port(authority, default_port).map(|port| {
+        [
+            (Ipv4Addr::LOCALHOST, port).into(),
+            (Ipv6Addr::LOCALHOST, port).into(),
+        ]
+    })
+}
+
+/// Connects to the first reachable address, reporting the first failure.
+async fn connect_first(addresses: &[SocketAddr]) -> Result<TcpStream, ClientError> {
+    let mut first_error = None;
+    for address in addresses {
+        match timeout(IDLE, TcpStream::connect(address)).await {
+            Ok(Ok(tcp)) => return Ok(tcp),
+            Ok(Err(error)) => {
+                first_error.get_or_insert(error);
+            }
+            Err(elapsed) => {
+                first_error.get_or_insert_with(|| io::Error::other(elapsed));
+            }
+        }
+    }
+    Err(first_error.map_or(ClientError::NonLoopback, ClientError::Io))
 }
 
 async fn transfer<T: AsyncRead + AsyncWrite + Send + Unpin + 'static>(
@@ -238,6 +277,37 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for IdleIo<T> {
 mod tests {
     use super::*;
     use tokio::io::AsyncReadExt as _;
+
+    #[test]
+    fn localhost_names_dial_loopback_without_resolution() {
+        let v4 = SocketAddr::from((Ipv4Addr::LOCALHOST, 10020));
+        let v6 = SocketAddr::from((Ipv6Addr::LOCALHOST, 10020));
+        assert_eq!(
+            localhost_addresses("default.vault.azcipher.localhost:10020", 80),
+            Some([v4, v6])
+        );
+        assert_eq!(
+            localhost_addresses("localhost", 443).map(|[a, b]| (a.port(), b.port())),
+            Some((443, 443))
+        );
+        assert_eq!(localhost_addresses("127.0.0.1:10020", 80), None);
+        assert_eq!(localhost_addresses("[::1]:10020", 80), None);
+    }
+
+    #[tokio::test]
+    async fn refused_ipv4_loopback_falls_back_to_ipv6() -> Result<(), ClientError> {
+        // IPv6 may be unavailable, for example in some containers.
+        let Ok(listener) = tokio::net::TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await else {
+            return Ok(());
+        };
+        let port = listener.local_addr()?.port();
+        let Some(addresses) = localhost_addresses(&format!("a.localhost:{port}"), 80) else {
+            return Err(ClientError::InvalidUrl);
+        };
+        let tcp = connect_first(&addresses).await?;
+        assert_eq!(tcp.peer_addr()?, addresses[1]);
+        Ok(())
+    }
 
     #[tokio::test(start_paused = true)]
     #[expect(
