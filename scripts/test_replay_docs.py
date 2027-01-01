@@ -384,5 +384,20 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("cannot read", out)
 
 
+class CleanupTests(unittest.TestCase):
+    def test_a_read_only_file_is_removed_without_complaint(self):
+        # Git writes object files read-only; Windows refuses to delete those as they are.
+        run_dir = Path(tempfile.mkdtemp(prefix="replay-cleanup-"))
+        locked = run_dir / "objects" / "ab" / "cdef"
+        locked.parent.mkdir(parents=True)
+        locked.write_text("x", encoding="utf-8")
+        os.chmod(locked, 0o444)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            replay.remove(run_dir)
+        self.assertFalse(run_dir.exists())
+        self.assertEqual(errors.getvalue(), "")
+
+
 if __name__ == "__main__":
     unittest.main()
