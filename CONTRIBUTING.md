@@ -130,15 +130,16 @@ package = "azcipher-server"   # the Cargo package to build
 bin = "azcipher"              # optional; defaults to program
 env_prefix = "AZCIPHER_"      # stripped from each block's environment
 host_subcommands = ["serve"]  # optional; these get every listed flag set to 0
+# ready = '^ready$'           # optional; the line that marks a background host ready
 
 [[ports]]
 port = 10020                  # the registered port the pages show
-announce = '^vault: https://[^:/]+:(\d+)/?$'  # the line the host announces it on
+announce = '^azcipher data plane: https?://[^:/]+:(\d+)/?$'  # the line the host announces it on
 flag = "--port"               # the flag the replay sets to 0
 
 [[ports]]
 port = 10021
-announce = '^admin: http://[^:/]+:(\d+)/?$'
+announce = '^azcipher admin: http://[^:/]+:(\d+)/?$'
 flag = "--admin-port"
 unless = "--no-admin"         # optional; a flag that turns this listener off
 
@@ -147,6 +148,12 @@ subcommand = "env"
 flag = "--admin-url"
 port = 10021
 ```
+
+Without `ready`, a background host is ready once it has announced every port
+it opens (all listed ports except those its `unless` flag turns off). Its
+output is what it printed up to and including that line. `ready` is matched
+from the start of the line. Names such as `azcipher.exe` or `azcipher.EXE`
+print as `azcipher`, and a relative `--binary` is resolved before blocks run.
 
 An unknown or missing key, or a binary that can't be found, exits 2. Mark
 `console` blocks with `<!-- replay -->` as above, then add a CI step after the

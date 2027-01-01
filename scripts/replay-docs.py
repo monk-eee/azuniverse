@@ -8,11 +8,13 @@ A block is replayed only when the line before its ```console fence is
 `<!-- replay -->`. In it, each line starting `$ ` is a command and the lines
 after it, up to the next command, are what the page says it prints. A command
 ending in ` &` runs in the background until the block ends; its output is what
-it prints up to its `ready` line. Each block runs in a fresh temporary
-directory. A host it starts binds ephemeral loopback ports, and the replay
-learns them from the lines the host announces them on; later `curl` and `env`
-commands reach that host and nothing else. Expected lines may use `[..]` for
-any text within a line, and a line of `...` for any number of lines.
+it prints up to and including the line that makes it ready: `ready` for
+Azuniverse, a product's `ready` pattern, or else its last port announcement.
+Each block runs in a fresh temporary directory. A host it starts binds
+ephemeral loopback ports, and the replay learns them from the lines the host
+announces them on; later `curl` and `env` commands reach that host and nothing
+else. Expected lines may use `[..]` for any text within a line, and a line of
+`...` for any number of lines.
 
 Without a `replay.toml` at the repository root, the program is `azuniverse`
 and its `admin:` and `identity:` lines stand for 10010 and 10011. A product's
@@ -23,7 +25,7 @@ Before comparing, the replay applies only these normalisations:
 
 - the ports the block's host announced become the registered ports they stand for;
 - the block's temporary directory becomes `<run>`;
-- `<program>.exe` becomes `<program>`, so Windows prints what other systems do;
+- `<program>.exe`, in any case, becomes `<program>`, so Windows prints what other systems do;
 - the workspace version from Cargo.toml becomes `[version]`, on both sides;
 - a duration such as `12ms` or `1.5s` becomes `[duration]`, on both sides.
 
@@ -65,7 +67,7 @@ STRIPPED_ENV = {"RUST_LOG", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "CURL_HOME
 PROGRAM_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 FLAG_RE = re.compile(r"^--?[A-Za-z0-9][A-Za-z0-9-]*$")
 TOP_KEYS = {"program": True, "package": True, "bin": False, "env_prefix": True, "host_subcommands": False,
-            "ports": True, "routes": False}
+            "ports": True, "routes": False, "ready": False}
 PORT_KEYS = {"port": True, "announce": True, "flag": True, "unless": False}
 ROUTE_KEYS = {"subcommand": True, "flag": True, "port": True}
 
@@ -94,6 +96,8 @@ class Config:
     host_subcommands: frozenset[str] = frozenset({"serve"})
     # (subcommand, flag, registered port): the flag is given the URL of the block's host.
     routes: tuple[tuple[str, str, int], ...] = ()
+    # The line that marks a background host ready. None: ready once it has announced every port it opens.
+    ready: re.Pattern[str] | None = None
 
     @property
     def registered(self) -> tuple[int, ...]:
@@ -106,6 +110,7 @@ AZUNIVERSE = Config(
            Port(10011, re.compile(r"^identity: https?://[^:/]+:(\d+)/?$"), "--identity-port", "--no-identity")),
     host_subcommands=frozenset({"serve", "up"}),
     routes=(("env", "--admin-url", 10010),),
+    ready=re.compile(r"^ready$"),
 )
 
 
@@ -143,6 +148,7 @@ def load_config(path: Path) -> Config:
         ports=ports,
         host_subcommands=frozenset(plain_name(item, "host_subcommands", where) for item in subcommands),
         routes=routes,
+        ready=pattern(data["ready"], "ready", where) if "ready" in data else None,
     )
 
 
@@ -151,6 +157,15 @@ def tables(data: dict[str, object], key: str, where: str, required: bool) -> lis
     if not isinstance(value, list) or (required and not value):
         raise ReplayError(f"{where}: {key} must be {'a non-empty' if required else 'an'} array of tables ([[{key}]])")
     return value
+
+
+def pattern(value: object, key: str, where: str) -> re.Pattern[str]:
+    if not isinstance(value, str):
+        raise ReplayError(f"{where}: {key} must be a pattern string")
+    try:
+        return re.compile(value)
+    except re.error as problem:
+        raise ReplayError(f"{where}: {key} is not a valid pattern: {problem}") from None
 
 
 def load_port(entry: object, where: str) -> Port:
@@ -386,7 +401,7 @@ class Normaliser:
 
     def actual(self, text: str) -> list[str]:
         program = self.config.program
-        text = text.replace("\r\n", "\n").replace(f"{program}.exe", program)
+        text = re.sub(re.escape(f"{program}.exe"), program, text.replace("\r\n", "\n"), flags=re.I)
         for path in sorted(self.run_paths(), key=len, reverse=True):
             text = text.replace(path, "<run>")
         text = re.sub(r"<run>[^\s'\"]*", lambda found: re.sub(r"\\+", "/", found[0]), text)
@@ -440,12 +455,16 @@ def isolated_env(run_dir: Path, prefix: str = AZUNIVERSE.env_prefix) -> dict[str
 
 
 class Background:
-    """A host started with ` &`, read until it prints `ready` or exits."""
+    """A host started with ` &`, read until it is ready or exits."""
 
     def __init__(self, argv: list[str], cwd: Path, env: dict[str, str], log: Path):
         self.log = log.open("wb")
-        self.process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                                        stdout=subprocess.PIPE, stderr=self.log)
+        try:
+            self.process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.PIPE, stderr=self.log)
+        except OSError as problem:
+            self.log.close()
+            raise ReplayError(f"cannot start {argv[0]}: {problem}") from None
         self.lines: queue.Queue[str | None] = queue.Queue()
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -456,17 +475,18 @@ class Background:
             self.lines.put(raw.decode("utf-8", "replace").rstrip("\r\n"))
         self.lines.put(None)
 
-    def until_ready(self, timeout: float) -> tuple[bool, str]:
+    def until_ready(self, timeout: float, ready: Callable[[str], bool]) -> tuple[bool, str]:
+        """Returns whether the host became ready and what it printed up to and including that line."""
         printed = []
         while True:
             try:
                 line = self.lines.get(timeout=timeout)
             except queue.Empty:
-                return False, "\n".join(printed + [f"(no `ready` within {timeout:g}s)"])
+                return False, "\n".join(printed + [f"(not ready within {timeout:g}s)"])
             if line is None:
-                return False, "\n".join(printed + [f"(exited with {self.process.wait()} before `ready`)"])
+                return False, "\n".join(printed + [f"(exited with {self.process.wait()} before it was ready)"])
             printed.append(line)
-            if line == "ready":
+            if ready(line):
                 return True, "\n".join(printed)
 
     def stop(self) -> None:
@@ -479,6 +499,20 @@ class Background:
         self.log.close()
 
 
+def readiness(config: Config, argv: list[str]) -> Callable[[str], bool]:
+    """Returns the test for the line that makes a background host ready."""
+    if config.ready is not None:
+        marker = config.ready
+        return lambda line: marker.match(line) is not None
+    due = {port.registered for port in config.ports if not (port.unless and port.unless in argv)}
+    seen: set[int] = set()
+
+    def announced_all(line: str) -> bool:
+        seen.update(port.registered for port in config.ports if port.announce.match(line.strip()))
+        return due <= seen
+    return announced_all
+
+
 Runner = Callable[[list[str], Path, dict[str, str]], tuple[int, str]]
 
 
@@ -488,6 +522,8 @@ def run_foreground(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[int
                                 stderr=subprocess.STDOUT, timeout=TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         return 124, f"(timed out after {TIMEOUT_SECONDS}s)"
+    except OSError as problem:
+        raise ReplayError(f"cannot start {argv[0]}: {problem}") from None
     return result.returncode, result.stdout[:OUTPUT_LIMIT].decode("utf-8", "replace")
 
 
@@ -515,7 +551,7 @@ def replay_block(block: Block, binary: Path, version: str, run: Runner = run_for
             if command.background:
                 host = Background(argv, run_dir, env, run_dir / f"background-{command.line}.log")
                 background.append(host)
-                ok, output = host.until_ready(TIMEOUT_SECONDS)
+                ok, output = host.until_ready(TIMEOUT_SECONDS, readiness(config, command.argv))
                 status = 0 if ok else 1
                 if ok:
                     normaliser.learn(output, injected)
@@ -577,7 +613,8 @@ def existing_binary(path: Path) -> Path:
     found = shutil.which(str(path))
     if not found:
         raise ReplayError(f"binary {path} was not found or is not executable")
-    return Path(found)
+    # Blocks run in their own temporary directories, so a relative path would no longer resolve.
+    return Path(found).resolve()
 
 
 def collect(root: Path, files: list[Path], config: Config = AZUNIVERSE) -> list[Block]:
