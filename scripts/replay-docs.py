@@ -45,6 +45,7 @@ import queue
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -578,11 +579,19 @@ def remove(run_dir: Path) -> None:
     def report(path: str, problem: object) -> None:
         print(f"replay-docs: could not remove {path}: {problem}", file=sys.stderr)
 
+    def retry(function, path: str, problem: object) -> None:
+        # Git writes its object files read-only, and Windows won't delete those.
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            function(path)
+        except OSError as again:
+            report(path, again)
+
     # Python 3.12 renamed onerror to onexc; tomllib already needs 3.11.
     if sys.version_info >= (3, 12):
-        shutil.rmtree(run_dir, onexc=lambda _function, path, problem: report(path, problem))
+        shutil.rmtree(run_dir, onexc=retry)
     else:
-        shutil.rmtree(run_dir, onerror=lambda _function, path, info: report(path, info[1]))
+        shutil.rmtree(run_dir, onerror=lambda function, path, info: retry(function, path, info[1]))
 
 
 def describe(path: str, command: Command, status: int, expected: list[str], actual: list[str]) -> str:
