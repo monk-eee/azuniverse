@@ -5,6 +5,15 @@ a patch release never does. Release dates are in UTC.
 
 ## Unreleased
 
+## [0.4.1] - 2027-01-02
+
+**Upgrading from 0.4.0:** Stop the host, replace the `azuniverse` binary and
+restart it with the same options; nothing else changes. This patch lets the
+Workbench open products registered under `*.localhost` names, such as Azcipher
+0.3.0's vault hosts, which 0.4.0 refused with `403 refusing non-loopback
+explorer target`. Products keep their `=0.4.0` pins; the libraries have no
+behaviour change.
+
 The [family table](README.md#the-az-family) now reports tagged product releases
 and their Azuniverse pins from one checked data file.
 
@@ -19,7 +28,8 @@ instead of asking the system resolver, and still verifies TLS against the name.
 
 The docs replay now treats a product host as ready once it has announced its
 ports, or at an optional `ready` line from `replay.toml`. It also accepts a
-relative `--binary` and matches `.exe` program names in any case.
+relative `--binary` and matches `.exe` program names in any case. On Windows it
+removes the read-only files Git leaves in a block's directory.
 
 The README's [Workbench commands](README.md#the-az-family) now share the host's
 admin token through `AZUNIVERSE_ADMIN_TOKEN_FILE`. Since 0.4.0 the host refuses
