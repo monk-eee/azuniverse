@@ -13,6 +13,10 @@ Products can now replay their documented commands with Azuniverse's
 the program, package and ports, and a pinned composite action runs it in CI.
 Azuniverse's own replay is unchanged.
 
+The docs replay now treats a product host as ready once it has announced its
+ports, or at an optional `ready` line from `replay.toml`. It also accepts a
+relative `--binary` and matches `.exe` program names in any case.
+
 ## [0.4.0] - 2026-12-30
 
 **Upgrading from 0.3.9:** This minor release changes the admin API and the
