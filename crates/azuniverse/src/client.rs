@@ -4,7 +4,7 @@ use std::{
     error::Error,
     fmt,
     io::{self, Read as _, Write as _},
-    net::{TcpStream, ToSocketAddrs as _},
+    net::{IpAddr, Ipv4Addr, TcpStream, ToSocketAddrs as _},
     path::Path,
     sync::Arc,
     time::Duration,
@@ -170,6 +170,80 @@ pub fn has_port(authority: &str) -> bool {
     }
 }
 
+/// Whether an explorer target authority names this machine: a loopback IP
+/// literal, or `localhost` or any name under `.localhost`, which RFC 6761
+/// section 6.3 reserves for loopback, each with an optional non-zero port.
+///
+/// Products register named local hosts such as
+/// `default.vault.azcipher.localhost` in discovery. This is deliberately not
+/// [`is_loopback_host`], the UI's DNS-rebinding `Host` guard.
+pub fn is_loopback_target(authority: &str) -> bool {
+    match split_target(authority) {
+        Some((TargetHost::Ip(ip), _)) => ip.is_loopback(),
+        Some((TargetHost::Localhost, _)) => true,
+        None => false,
+    }
+}
+
+/// The port to dial for a `localhost` or `*.localhost` target. Such names are
+/// loopback by definition, and many resolvers do not know `*.localhost`.
+pub fn localhost_target_port(authority: &str, default_port: u16) -> Option<u16> {
+    match split_target(authority)? {
+        (TargetHost::Localhost, port) => Some(port.unwrap_or(default_port)),
+        (TargetHost::Ip(_), _) => None,
+    }
+}
+
+enum TargetHost {
+    Ip(IpAddr),
+    Localhost,
+}
+
+fn split_target(authority: &str) -> Option<(TargetHost, Option<u16>)> {
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (ip, port) = rest.split_once(']')?;
+        (TargetHost::Ip(IpAddr::V6(ip.parse().ok()?)), port)
+    } else {
+        let (name, port) = authority
+            .find(':')
+            .map_or((authority, ""), |at| authority.split_at(at));
+        let host = if is_localhost_name(name) {
+            TargetHost::Localhost
+        } else {
+            TargetHost::Ip(IpAddr::V4(name.parse::<Ipv4Addr>().ok()?))
+        };
+        (host, port)
+    };
+    let port = match port {
+        "" => None,
+        port => Some(parse_port(port.strip_prefix(':')?)?),
+    };
+    Some((host, port))
+}
+
+fn parse_port(digits: &str) -> Option<u16> {
+    if !(1..=5).contains(&digits.len()) || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|&port| port != 0)
+}
+
+fn is_localhost_name(name: &str) -> bool {
+    let mut labels = name.rsplit('.');
+    name.len() <= 253
+        && labels
+            .next()
+            .is_some_and(|tld| tld.eq_ignore_ascii_case("localhost"))
+        && labels.all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+}
+
 pub fn strip_port_for_sni(authority: &str) -> &str {
     if let Some(rest) = authority.strip_prefix('[') {
         rest.split(']').next().unwrap_or(authority)
@@ -315,6 +389,55 @@ fn dechunk(mut input: &[u8]) -> Result<Vec<u8>, ClientError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explorer_targets_accept_loopback_ips_and_localhost_names() {
+        for target in [
+            "localhost",
+            "LOCALHOST:7000",
+            "a.localhost:10020",
+            "default.vault.azcipher.localhost",
+            "Default.Vault.Azcipher.LocalHost:10020",
+            "127.0.0.1:2",
+            "127.1.2.3",
+            "[::1]",
+            "[::1]:1",
+        ] {
+            assert!(is_loopback_target(target), "{target}");
+        }
+        for target in [
+            "",
+            "localhost.evil.com",
+            "evil.com",
+            "xlocalhost",
+            "a..localhost",
+            ".localhost",
+            "localhost.",
+            "-a.localhost",
+            "a_b.localhost",
+            "10.0.0.1",
+            "10.0.0.1:7000",
+            "[::]:1",
+            "[127.0.0.1]:1",
+            "::1",
+            "localhost:",
+            "localhost:0",
+            "localhost:65536",
+            "a.localhost:abc",
+            "a.localhost:80:80",
+            "[::1]1",
+        ] {
+            assert!(!is_loopback_target(target), "{target}");
+        }
+    }
+
+    #[test]
+    fn only_localhost_names_skip_resolution() {
+        assert_eq!(localhost_target_port("a.localhost:10020", 80), Some(10020));
+        assert_eq!(localhost_target_port("localhost", 443), Some(443));
+        assert_eq!(localhost_target_port("127.0.0.1:10020", 80), None);
+        assert_eq!(localhost_target_port("evil.com:10020", 80), None);
+    }
 
     #[test]
     fn authorities_come_only_from_plain_http_bases() {

@@ -13,6 +13,10 @@ Products can now replay their documented commands with Azuniverse's
 the program, package and ports, and a pinned composite action runs it in CI.
 Azuniverse's own replay is unchanged.
 
+Fixed: the Workbench explorer reaches products registered under `*.localhost`
+names, such as Azcipher 0.3.0's vault hosts. It dials loopback for these names
+instead of asking the system resolver, and still verifies TLS against the name.
+
 ## [0.4.0] - 2026-12-30
 
 **Upgrading from 0.3.9:** This minor release changes the admin API and the

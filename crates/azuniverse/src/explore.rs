@@ -213,7 +213,7 @@ async fn forward_explore(
             "refusing invalid explorer target URL",
         );
     };
-    if !is_loopback_host(authority) {
+    if !client::is_loopback_target(authority) {
         return json_error(
             StatusCode::FORBIDDEN,
             "refusing non-loopback explorer target",
