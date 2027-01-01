@@ -169,11 +169,16 @@ Each product runs as a standalone Rust binary with loopback defaults. Storage an
 
 Start Azcipher 0.3.0 and Azcrate 0.2.0 separately. `up` can't pass the
 required TLS choice or registry address, so including either in `--with`
-stops the stack. With the host running on its default port, run each
-command in a separate POSIX shell.
-Replace `http://127.0.0.1:5000` with your running local registry.
+stops the stack. The host and both products share one private admin token:
+create the file once, then run the host and each product in its own POSIX
+shell, exporting the file's path in each shell first. The host takes its token
+from the file, each product sends it when it registers, and the Workbench asks
+for it. Replace `http://127.0.0.1:5000` with your running local registry.
 
 ```sh
+(umask 077 && openssl rand -hex 32 > azuniverse-admin-token)
+export AZUNIVERSE_ADMIN_TOKEN_FILE="$PWD/azuniverse-admin-token"
+azuniverse serve --in-memory
 AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http --auth off
 AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --allow-insecure-http --registry http://127.0.0.1:5000
 ```

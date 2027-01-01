@@ -13,6 +13,11 @@ Products can now replay their documented commands with Azuniverse's
 the program, package and ports, and a pinned composite action runs it in CI.
 Azuniverse's own replay is unchanged.
 
+The README's [Workbench commands](README.md#the-az-family) now share the host's
+admin token through `AZUNIVERSE_ADMIN_TOKEN_FILE`. Since 0.4.0 the host refuses
+product registration without it, so Azcipher and Azcrate started that way ran
+standalone and the Workbench couldn't open them.
+
 ## [0.4.0] - 2026-12-30
 
 **Upgrading from 0.3.9:** This minor release changes the admin API and the

@@ -19,10 +19,12 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import subprocess
 import sys
 import tarfile
+import tempfile
 import textwrap
 import time
 import urllib.error
@@ -78,6 +80,26 @@ def ci_example(readme: str) -> tuple[list[dict], str]:
     if len(services) < 2 or not wait:
         raise DocsError("the README's GitHub Actions example has an unexpected layout")
     return services, textwrap.dedent(wait[1])
+
+
+TOKEN_VARIABLE = "AZUNIVERSE_ADMIN_TOKEN_FILE"
+
+
+def workbench_block(readme: str) -> str:
+    """The README's code block that shares the host's admin token and starts the Workbench stack."""
+    blocks = [block for block in re.findall(r"^```sh\n(.*?)^```", readme, re.S | re.M)
+              if re.search(rf"^export {TOKEN_VARIABLE}=\S+$", block, re.M)]
+    if len(blocks) != 1:
+        raise DocsError(f"expected one README block that exports {TOKEN_VARIABLE}, found {len(blocks)}")
+    return blocks[0]
+
+
+def workbench_host(readme: str) -> str:
+    """The host command the README's Workbench block starts, after it shares the admin token."""
+    hosts = re.findall(r"^azuniverse serve .+$", workbench_block(readme), re.M)
+    if len(hosts) != 1:
+        raise DocsError(f"expected one host command in the README's Workbench commands, found {hosts}")
+    return hosts[0]
 
 
 def workbench_commands(readme: str) -> list[str]:
@@ -166,8 +188,11 @@ def services() -> None:
     print(f"the README's CI services answer: {', '.join(spec['image'] for spec in specs)}")
 
 
-def status_of(url: str) -> int | str:
-    request = urllib.request.Request(url, headers={"x-azuniverse-ui": "1"})
+def status_of(url: str, token: str | None = None) -> int | str:
+    headers = {"x-azuniverse-ui": "1"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=5) as response:
             return response.status
@@ -177,9 +202,9 @@ def status_of(url: str) -> int | str:
         return str(error)
 
 
-def start(command: str) -> subprocess.Popen:
+def start(command: str, extra_env: dict[str, str] | None = None) -> subprocess.Popen:
     """Starts `NAME=value program arguments`, as a shell would."""
-    words, env = shlex.split(command), dict(os.environ)
+    words, env = shlex.split(command), {**os.environ, **(extra_env or {})}
     while "=" in words[0]:
         name, value = words.pop(0).split("=", 1)
         env[name] = value
@@ -187,17 +212,25 @@ def start(command: str) -> subprocess.Popen:
 
 
 def workbench() -> None:
+    readme = read("README.md")
+    host = workbench_host(readme)
     explore = "http://127.0.0.1:10010/ui/api/explore"
     pages = {"Key Vault": f"{explore}/azcipher/secrets?api-version=7.4", "Registry": f"{explore}/azcrate/v2/_catalog"}
     registry = {"name": "registry", "image": "registry:3.0.0", "ports": ["5000:5000"], "env": {}}
     processes = []
-    with containers([registry]):
+    with tempfile.TemporaryDirectory() as directory, containers([registry]):
+        # What the README's `umask 077` and `openssl rand -hex 32` create.
+        token = secrets.token_hex(32)
+        token_file = Path(directory, "azuniverse-admin-token")
+        token_file.touch(mode=0o600)
+        token_file.write_text(token, encoding="ascii")
+        env = {TOKEN_VARIABLE: str(token_file)}
         try:
-            for command in ["azuniverse serve --in-memory", *workbench_commands(read("README.md"))]:
-                processes.append(start(command))
+            for command in [host, *workbench_commands(readme)]:
+                processes.append(start(command, env))
                 wait_for("http://127.0.0.1:10010/readyz")
             for page, url in pages.items():
-                wait_for(url, f"the Workbench's {page} page")
+                wait_for(url, f"the Workbench's {page} page", token)
         finally:
             for process in reversed(processes):
                 process.terminate()
@@ -206,10 +239,10 @@ def workbench() -> None:
     print("the README's Workbench commands work")
 
 
-def wait_for(url: str, what: str = "azuniverse") -> None:
+def wait_for(url: str, what: str = "azuniverse", token: str | None = None) -> None:
     status: int | str = ""
     for _ in range(30):
-        status = status_of(url)
+        status = status_of(url, token)
         if status == 200:
             return
         time.sleep(1)

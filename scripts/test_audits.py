@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+import contextlib
 import importlib.util
 import os
 from pathlib import Path
@@ -13,8 +15,23 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent
+REPOSITORY_VARIABLES = (
+    "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_PREFIX",
+)
+
+
+@contextlib.contextmanager
+def isolated_from_hooks() -> Iterator[None]:
+    """Git exports these to hooks. A fixture repository must never inherit them,
+    or its commands write to the repository that is being committed to."""
+    with mock.patch.dict(os.environ):
+        for name in REPOSITORY_VARIABLES:
+            os.environ.pop(name, None)
+        yield
 
 
 def load(name: str):
@@ -34,6 +51,7 @@ RELEASE_NOTES = load("extract-release-notes")
 
 class FixtureTests(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(isolated_from_hooks())
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
         self.root = Path(self.folder.name)
@@ -242,6 +260,25 @@ class SizeTests(FixtureTests):
         self.write("src/large.rs", "// line\n" * 1000)
         notes, _ = SIZES.audit(self.root, "HEAD")
         self.assertFalse(any(note.startswith("growth:") for note in notes), notes)
+
+    def test_a_hook_environment_does_not_reach_the_fixture_repository(self) -> None:
+        outer = tempfile.TemporaryDirectory()
+        self.addCleanup(outer.cleanup)
+        outer_root = Path(outer.name)
+        SIZES.git(outer_root, "init", "--quiet")
+        index = outer_root / ".git" / "index"
+        fixture = tempfile.TemporaryDirectory()
+        self.addCleanup(fixture.cleanup)
+        fixture_root = Path(fixture.name)
+        (fixture_root / "fixture.txt").write_text("x", encoding="utf-8")
+        # What git exports to a pre-commit hook.
+        hook = {"GIT_INDEX_FILE": str(index), "GIT_DIR": str(outer_root / ".git")}
+        with mock.patch.dict(os.environ, hook), isolated_from_hooks():
+            SIZES.git(fixture_root, "init", "--quiet")
+            SIZES.git(fixture_root, "add", ".")
+            staged = SIZES.git(fixture_root, "ls-files")
+        self.assertFalse(index.exists(), "the fixture wrote to the outer repository's index")
+        self.assertIn(b"fixture.txt", staged)
 
 
 class PackageTests(FixtureTests):

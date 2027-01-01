@@ -15,7 +15,13 @@ class DocsLayoutTests(unittest.TestCase):
         versions = try_docs.documented_versions(README)
         self.assertEqual(sorted(versions), ["azbus", "azcipher", "azcrate", "azforge", "azguard", "azuifer"])
         self.assertEqual([command.split()[1] for command in try_docs.workbench_commands(README)], ["azcipher", "azcrate"])
+        self.assertEqual(try_docs.workbench_host(README), "azuniverse serve --in-memory")
         self.assertIn(("azbus", f"v{versions['azbus']}", "Cargo.toml"), try_docs.tag_links(README))
+
+    def test_the_workbench_commands_must_share_the_host_token(self):
+        without = README.replace("export AZUNIVERSE_ADMIN_TOKEN_FILE=", "# AZUNIVERSE_ADMIN_TOKEN_FILE=")
+        with self.assertRaises(try_docs.DocsError):
+            try_docs.workbench_host(without)
 
     def test_reads_the_whole_ci_example(self):
         services, wait = try_docs.ci_example(README)
