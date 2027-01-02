@@ -5,6 +5,16 @@ a patch release never does. Release dates are in UTC.
 
 ## Unreleased
 
+## [0.4.2] - 2027-01-02
+
+**Upgrading from 0.4.1:** replace the `azuniverse` binary, or move a product's
+`azuniverse-*` pins from `=0.4.0` or `=0.4.1` to `=0.4.2`; flags, ports, data
+and APIs are unchanged. The workspace now builds with Rust 1.101.0, which is
+also the new minimum supported Rust version, as it is across the family. A
+product using remote JWKS validation now learns why its signing keys couldn't
+be refreshed (see Fixed below); the only visible difference is that such a
+token is refused as `KeysUnavailable` rather than as an unknown key.
+
 Azredit, the family's Azure Cache for Redis emulator, joins the
 [family table](README.md#the-az-family), the architecture diagram and the
 [local stack guide](docs/local-stack.md#optional-azure-cache-for-redis-with-azredit).
