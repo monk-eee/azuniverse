@@ -1,7 +1,10 @@
 # The `az*` family table in README.md is rendered from this file.
 # `uv run scripts/refresh-family.py` rewrites the release, availability and pin
-# fields from GitHub, crates.io, the Homebrew tap and GHCR; it keeps `title`, `crate`, `service`, `surface` and `ports`.
-# `crate` names the crates.io package when it differs from `name`.
+# fields from GitHub, crates.io, the Homebrew tap and GHCR; it keeps `title`, `crate`, `manifest`, `service`, `surface` and `ports`.
+# `crate` names the crates.io package when it differs from `name`, and `manifest` the
+# Cargo.toml that holds its Azuniverse requirements when that is not the root one.
+# An `unreleased` product has no tagged release yet: the table shows its `main_pins`,
+# and the refresh fails once a release exists so that the flag is removed.
 # `cargo test -p azuniverse --test family_table` fails when README.md differs, and
 # `cargo test -p azuniverse --test family_table -- --ignored` rewrites the table.
 #
@@ -111,6 +114,17 @@ homebrew = true
 image = true
 pins = { clock = "=0.4.0", discovery = "=0.4.0", identity = "=0.4.0", runtime = "=0.4.0", seed = "=0.4.0", tls = "=0.4.0" }
 dev_pins = {}
+
+[[product]]
+name = "azredit"
+title = "Azredit"
+manifest = "azredit/token-checker/Cargo.toml"
+service = "Azure Cache for Redis"
+surface = "A fork of Redis 6.0.20, the version Azure runs, with Azure's behaviour: Microsoft Entra sign-in with the token's object ID as the username, access policies, optional access keys, blocked commands, and connections that close when their token expires. TLS only, in a Linux container; it checks tokens against an Entra tenant's signing keys, such as Azguard's"
+ports = "`6380` TLS, Azure's own port"
+unreleased = true
+main_pins = { clock = "=0.3.0", http = "=0.3.0", identity = "=0.3.0", runtime = "=0.3.0" }
+main_dev_pins = {}
 
 [[product]]
 name = "eventgrid"

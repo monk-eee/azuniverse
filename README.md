@@ -155,11 +155,11 @@ Your Service (unmodified Azure SDK / MISE 2.x / DefaultAzureCredential)
 ## Architecture
 
 <p align="center">
-  <img src="assets/high_level_architecture.svg" alt="Clients connect directly to Azuifer, Azcipher, Azguard, Azcrate, Azbus, and Azforge. Azcipher can ask Azguard for group membership over Microsoft Graph. Each emulator uses shared Azuniverse libraries and runs without the optional host, which can launch products and accept authenticated registrations." width="960">
+  <img src="assets/high_level_architecture.svg" alt="Clients connect directly to Azuifer, Azcipher, Azguard, Azcrate, Azbus, Azredit (not yet released), and Azforge. Azcipher can ask Azguard for group membership over Microsoft Graph. Each emulator uses shared Azuniverse libraries (Azredit only in its token checker) and runs without the optional host, which can launch products and accept authenticated registrations." width="960">
 </p>
 
 1. **Library crates (`azuniverse-*`)** for products to adopt with exact version pins.
-2. **Optional host binary (`azuniverse`)** that runs a local token issuer, CA, discovery, and optional admin UI. `up` can start Azuifer, Azbus, Azguard and Azforge from `PATH`. All six products below support opt-in discovery registration through `AZUNIVERSE_ADMIN_URL` and shutdown on stdin EOF.
+2. **Optional host binary (`azuniverse`)** that runs a local token issuer, CA, discovery, and optional admin UI. `up` can start Azuifer, Azbus, Azguard and Azforge from `PATH`. The six Rust products below support opt-in discovery registration through `AZUNIVERSE_ADMIN_URL` and shutdown on stdin EOF; Azredit, a Redis fork, does not.
 3. **Shared CI and governance** — reusable workflows, `deny.toml`, `rustfmt.toml`, and multi-agent audit checks.
 
 The [platform contract](docs/specs/azuniverse.md#2-repository-layout) requires cross-product calls to use Azure protocols, not shared memory or private APIs. It defines loopback defaults and consistent CLI flags (`--in-memory`, `--location`, `--bind`, `--test-clock`, `--fault-injection`, `--seed`).
@@ -167,6 +167,40 @@ The [platform contract](docs/specs/azuniverse.md#2-repository-layout) requires c
 ## The `az*` family
 
 Each product runs as a standalone Rust binary with loopback defaults. Storage and optional controls vary by product. Azforge uses native Git repositories rather than SQLite and does not implement `--test-clock` or `--fault-injection`.
+
+### Why Azredit is different, and why it belongs
+
+[Azredit](https://github.com/monk-eee/azredit) emulates Azure Cache for Redis.
+It is not a Rust server: it is a fork of Redis 6.0.20, the version Azure runs,
+because no Redis you can run locally behaves like Azure's. Stock Redis, Valkey
+and Memurai speak the protocol but can't check a Microsoft Entra token.
+Microsoft's Garnet can, with the token's object ID as the username, but it is a
+different engine from Redis 6.0, and none of them reproduces the rest of Azure's
+behaviour. Azredit:
+
+- signs a client in with an Entra token, using the token's object ID as the
+  username, as Azure does;
+- closes the connection when that token expires, which is the code path that
+  breaks in production when a client forgets to refresh;
+- refuses the commands Azure blocks, and applies Azure's access policies, access
+  keys and memory settings.
+
+Writing a new server that speaks the Redis protocol would mean reproducing every
+command. The fork gets them from Redis and keeps Azure's changes in one file,
+off unless `azure-mode` is on
+([Azredit ADR-0001](https://github.com/monk-eee/azredit/blob/main/azredit/docs/adr.d/0001-fork-redis.md)).
+
+It belongs to the family for the same reason the others do: it emulates an Azure
+service over its real protocol, and it signs clients in with the family's Entra
+emulator. A small Rust program beside `redis-server` checks each token with
+`azuniverse-identity`, the same validator the Rust products use, against an Entra
+tenant's signing keys, such as Azguard's. Redis itself links no Azuniverse code.
+
+Because it runs on Redis's own server, Azredit has no admin port, does not
+register with the host, and `azuniverse up` cannot start it. It listens on
+Azure's TLS port `6380` inside a Linux container, not in a block of ten. It has
+not been released yet; the [family table](#the-az-family) shows the Azuniverse
+versions its `main` branch pins.
 
 Start Azcipher 0.3.0 and Azcrate 0.2.0 separately. `up` can't pass the
 required TLS choice or registry address, so including either in `--with`
@@ -211,6 +245,7 @@ The table lists direct Azuniverse pins from the tagged manifests for
 | **[`azguard`](https://github.com/monk-eee/azguard)** | **Microsoft Entra ID** | Pure-Rust `ring` RS256 OIDC discovery & JWKS, OAuth 2.0 (client credentials, auth code + PKCE `S256` with persona picker, rotating refresh tokens, device code, On-Behalf-Of `jwt-bearer`), App Service/IMDS Managed Identity, group overage + opt-in Graph shim, CAE instant revocation, live key rotation — verified with MISE 2.7.0 and all 5 official Azure SDKs | `10050` OIDC/OAuth/MI, `10051` admin | [0.4.0](https://github.com/monk-eee/azguard/releases/tag/v0.4.0): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azguard`), `ghcr.io` image | `=0.4.0`: `clock`, `faults`, `runtime`, `seed`, `store`, `tls`; dev `=0.4.0`: `bench`, `identity` |
 | **[`azcrate`](https://github.com/monk-eee/azcrate)** | **Azure Container Registry (ACR)** | OCI Distribution v2 (`/v2/*` push/pull, chunked uploads, referrers/ORAS artifacts, multi-arch image indexes), ACR data APIs (`/acr/v1/*`), streaming upstream proxy, seeding, faults, and bearer auth against `Azguard` | `10060` OCI v2 / ACR, `10061` admin | [0.2.0](https://github.com/monk-eee/azcrate/releases/tag/v0.2.0): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azcrate`), `ghcr.io` image | `=0.4.0`: `clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `tls`, `trace`; dev `=0.4.0`: `testkit` |
 | **[`azforge`](https://github.com/monk-eee/azforge)** | **GitHub and Azure Repos** | Clone, fetch and push with Git. [Browse files and commits](docs/local-stack.md#optional-local-git-with-azforge) in Azuniverse. | `10070` Git and APIs, `10071` admin | [0.1.7](https://github.com/monk-eee/azforge/releases/tag/v0.1.7): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azforge`), `ghcr.io` image | `=0.4.0`: `clock`, `discovery`, `identity`, `runtime`, `seed`, `tls` |
+| **[`azredit`](https://github.com/monk-eee/azredit)** | **Azure Cache for Redis** | A fork of Redis 6.0.20, the version Azure runs, with Azure's behaviour: Microsoft Entra sign-in with the token's object ID as the username, access policies, optional access keys, blocked commands, and connections that close when their token expires. TLS only, in a Linux container; it checks tokens against an Entra tenant's signing keys, such as Azguard's | `6380` TLS, Azure's own port | Not released yet | `main`: `=0.3.0`: `clock`, `http`, `identity`, `runtime` |
 | *(future)* Event Grid emulator | **Azure Event Grid** | Dedicated local Event Grid broker for Blob and custom topic subscriptions (delivery envelopes already live in `azuniverse-events`) | `10030` API, `10031` admin *(reserved)* | Not released | Planned |
 <!-- family-table:end -->
 
@@ -355,7 +390,9 @@ and set the `version` input to the matching release. See the tagged examples for
 
 The [family table](#the-az-family) lists each product's default and reserved
 ports. Defaults are assigned in blocks of ten. Blocks starting at `10080`
-are reserved for future products. Every port can be overridden.
+are reserved for future products. Every port can be overridden. Azredit is the
+exception: inside its container it uses Azure Cache for Redis's own TLS port,
+`6380`.
 
 ## Roadmap
 

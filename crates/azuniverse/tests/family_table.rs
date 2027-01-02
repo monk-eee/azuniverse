@@ -75,7 +75,7 @@ fn products(family: &Table) -> TestResult<Vec<&Table>> {
 fn released(family: &Table) -> TestResult<Vec<&Table>> {
     Ok(products(family)?
         .into_iter()
-        .filter(|product| !flag(product, "planned"))
+        .filter(|product| !flag(product, "planned") && !flag(product, "unreleased"))
         .collect())
 }
 
@@ -175,6 +175,12 @@ fn product_row(product: &Table) -> TestResult<String> {
         ));
     }
     let name = text(product, "name")?;
+    if flag(product, "unreleased") {
+        let pins = pins_cell(product, "main_pins", "main_dev_pins")?;
+        return Ok(format!(
+            "| **[`{name}`]({GITHUB}/{name})** | **{service}** | {surface} | {ports} | Not released yet | `main`: {pins} |"
+        ));
+    }
     let release = text(product, "release")?;
     let mut channels = Vec::new();
     if flag(product, "crates_io") {
@@ -477,6 +483,22 @@ fn a_changed_pin_changes_the_table() -> TestResult {
     let rendered = render(&changed)?;
     assert_ne!(render(&original)?, rendered);
     assert!(rendered.contains("`=9.9.9`: `clock`"));
+    Ok(())
+}
+
+#[test]
+fn an_unreleased_product_shows_its_main_pins_and_no_version() -> TestResult {
+    let family: Table = "[platform]\nrepo = \"azuniverse\"\nservice = \"s\"\nsurface = \"f\"\n\
+                         ports = \"p\"\nrelease = \"1.0.0\"\nmain = \"1.0.0\"\npackages = 1\n\
+                         crates_io = 1\narchives = 0\n\
+                         [[product]]\nname = \"azredit\"\ntitle = \"Azredit\"\n\
+                         service = \"Redis\"\nsurface = \"RESP\"\nports = \"`6380`\"\n\
+                         unreleased = true\nmain_pins = { identity = \"=1.0.0\" }"
+        .parse()?;
+    let rendered = render(&family)?;
+    assert!(rendered.contains("| Not released yet | `main`: `=1.0.0`: `identity` |"));
+    assert!(!rendered.contains("/azredit/releases/"));
+    assert!(released(&family)?.is_empty());
     Ok(())
 }
 
