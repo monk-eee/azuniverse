@@ -413,7 +413,7 @@ See the [platform specification](docs/specs/azuniverse.md) for the full design, 
 
 ## Run checks locally
 
-Rust workspace checks use the [pinned toolchain](rust-toolchain.toml) (Rust `1.100.0`, 2024 edition):
+Rust workspace checks use the [pinned toolchain](rust-toolchain.toml) (Rust `1.101.0`, 2024 edition):
 
 ```sh
 cargo fmt --all -- --check

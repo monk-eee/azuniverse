@@ -215,7 +215,7 @@ fn metric(
             // MAX_OPERATIONS * 10^9, so the products including thresholds fit u128.
             let before = u128::from(a) * u128::from(b_den);
             let after = u128::from(b) * u128::from(a_den);
-            row.ratio = (before > 0).then(|| after as f64 / before as f64);
+            row.ratio = (before > 0).then_some(after as f64 / before as f64);
             let passes = match criterion {
                 Criterion::WithinBasisPoints(points) => {
                     before.abs_diff(after) * 10_000 <= before * u128::from(points)
