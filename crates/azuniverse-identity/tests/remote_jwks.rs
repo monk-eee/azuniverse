@@ -14,8 +14,8 @@ use azuniverse_clock::{Clock, SystemClock};
 use azuniverse_http::{GetError, Uri};
 use azuniverse_identity::{
     AllowedAlgorithms, ClientPolicy, ConfigError, IssuerConfig, JwksCache, JwksFetchError,
-    JwtError, LocalIssuer, MintRequest, Rejected, RemoteJwksOptions, RemoteJwksValidator,
-    SigningKey, ValidationMode, ValidatorConfig,
+    JwtError, LocalIssuer, MAX_JWKS_BYTES, MintRequest, Rejected, RemoteJwksOptions,
+    RemoteJwksValidator, SigningKey, ValidationMode, ValidatorConfig,
 };
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -314,6 +314,104 @@ async fn exhausted_retries_and_unknown_key_storms_keep_the_last_valid_keys() -> 
     }
     assert_eq!(upstream.calls(), 4, "further unknown keys are rate limited");
     validator.validate(&token(&known)?).await?;
+    Ok(())
+}
+
+/// An upstream failure and a check of the reason it leaves.
+type FailureCase = ((StatusCode, String), fn(&JwksFetchError) -> bool);
+
+fn single_attempt() -> RemoteJwksOptions {
+    RemoteJwksOptions {
+        retries: 0,
+        ..options()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_refresh_refuses_new_keys_with_its_reason_until_one_succeeds() -> TestResult {
+    let (known, rotated) = (issuer()?, issuer()?);
+    let oversized = (StatusCode::OK, "x".repeat(MAX_JWKS_BYTES + 1));
+    let cases: [FailureCase; 4] = [
+        (oversized, |error| {
+            matches!(error, JwksFetchError::Fetch(GetError::TooLarge))
+                && error.to_string().contains("remove old signing keys")
+        }),
+        ((StatusCode::NOT_FOUND, String::new()), |error| {
+            matches!(
+                error,
+                JwksFetchError::Fetch(GetError::Status(StatusCode::NOT_FOUND))
+            )
+        }),
+        ((StatusCode::SERVICE_UNAVAILABLE, String::new()), |error| {
+            matches!(
+                error,
+                JwksFetchError::Fetch(GetError::Status(StatusCode::SERVICE_UNAVAILABLE))
+            )
+        }),
+        ((StatusCode::OK, "not json".to_owned()), |error| {
+            matches!(
+                error,
+                JwksFetchError::InvalidDocument(JwtError::InvalidJwks)
+            )
+        }),
+    ];
+    for (failure, expected) in cases {
+        let control = tick::ClockControl::new();
+        let upstream = Upstream::start(vec![ok(&known), failure, ok(&rotated)], false).await?;
+        let validator = validator(&upstream, &control.to_clock(), single_attempt())?;
+        let cache = validator.cache();
+        cache.refresh().await.map_err(|error| error.to_string())?;
+        assert!(cache.last_refresh_error().is_none());
+
+        for _ in 0..3 {
+            assert_eq!(
+                validator.validate(&token(&rotated)?).await,
+                Err(Rejected::KeysUnavailable)
+            );
+        }
+        assert_eq!(upstream.calls(), 2, "misses stay rate limited");
+        let error = cache.last_refresh_error().ok_or("no refresh error")?;
+        assert!(expected(&error), "{error:?}");
+        assert_eq!(
+            Rejected::KeysUnavailable.reason(),
+            "the signing keys could not be refreshed"
+        );
+        validator.validate(&token(&known)?).await?;
+
+        control.advance(RemoteJwksOptions::default().miss_interval);
+        validator.validate(&token(&rotated)?).await?;
+        assert!(cache.last_refresh_error().is_none(), "success clears it");
+        assert_eq!(
+            validator.validate(&token(&issuer()?)?).await,
+            Err(Rejected::Jwt(JwtError::UnknownKey)),
+            "a key missing from a fresh list is unknown, not unavailable"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreachable_server_is_reported_as_unavailable_keys() -> TestResult {
+    let addr = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await?
+        .local_addr()?;
+    let uri = Uri::try_from(format!("http://{addr}/keys").as_str())?;
+    let validator = validator_at(&uri, &host_timers(), single_attempt())?;
+    assert_eq!(
+        validator.validate(&token(&issuer()?)?).await,
+        Err(Rejected::KeysUnavailable)
+    );
+    let error = validator
+        .cache()
+        .last_refresh_error()
+        .ok_or("no refresh error")?;
+    assert!(
+        matches!(
+            error.as_ref(),
+            JwksFetchError::Fetch(GetError::Transport(_) | GetError::Timeout)
+        ),
+        "{error:?}"
+    );
     Ok(())
 }
 

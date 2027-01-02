@@ -14,6 +14,17 @@ product's `manifest` when its Azuniverse pins aren't in a root `Cargo.toml`.
 [ADR-0032](docs/adr.d/0032-replay-documented-commands-in-every-product.md) is
 Accepted: all six Rust products replay their documented commands in CI.
 
+Fixed: a product using remote JWKS validation now says why it can't refresh its
+signing keys ([#125](https://github.com/monk-eee/azuniverse/issues/125)).
+Previously a token signed with a new key was refused as an unknown key, and the
+reason was dropped. Now the token is refused with `Rejected::KeysUnavailable`
+("the signing keys could not be refreshed"), `JwksCache::last_refresh_error`
+returns the structured reason (too large, HTTP status, transport failure,
+timeout or invalid document) until a refresh succeeds, and the cache logs a
+warning with the issuer's origin and the reason at most once per miss interval.
+A key list over 1 MiB now says to remove old signing keys at the issuer. These
+additions are semver-compatible.
+
 ## [0.4.1] - 2027-01-02
 
 **Upgrading from 0.4.0:** Stop the host, replace the `azuniverse` binary and
