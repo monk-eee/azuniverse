@@ -225,10 +225,11 @@ async fn forward_explore(
     };
 
     let mut forward_headers = collect_forward_headers(&incoming_headers);
-    let admin_target = endpoint_override.as_deref().map_or_else(
-        || service.endpoints.is_empty(),
-        |endpoint| endpoint.eq_ignore_ascii_case("admin"),
-    );
+    let admin_target = endpoint_override
+        .as_deref()
+        .map_or(service.endpoints.is_empty(), |endpoint| {
+            endpoint.eq_ignore_ascii_case("admin")
+        });
     if admin_target
         && !forward_headers
             .iter()
