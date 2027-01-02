@@ -39,7 +39,8 @@ TENANT_ID = "6f1c2a7e-0d5b-4c1e-9a3f-2b8d4e6f7a10"
 ISSUER_V1 = f"http://127.0.0.1:10050/{TENANT_ID}/"
 ISSUER_V2 = f"http://127.0.0.1:10050/{TENANT_ID}/v2.0"
 JWKS_URL = "http://127.0.0.1:10050/azuniverse-demo/discovery/v2.0/keys"
-STORAGE_AUDIENCE = "e406a681-f3d4-42a8-90b6-c2b029497af1"
+# A Storage token's `aud` is the resource URI or the app ID, depending on the Azguard release.
+STORAGE_AUDIENCES = "https://storage.azure.com,e406a681-f3d4-42a8-90b6-c2b029497af1"
 SERVICEBUS_AUDIENCE = "2b8f5c7a-1d4e-4b3a-9c6f-0a1b2c3d4e5f"
 REGISTRY_AUDIENCE = "8a3e1c9d-4b2f-4e7a-9c5d-1f3a6b8c9d0e"
 DEFAULT_AZCRATE_REGISTRY = "http://127.0.0.1:5000"
@@ -282,7 +283,7 @@ def build_commands(
                         "--oauth-issuer",
                         f"{ISSUER_V1},{ISSUER_V2}",
                         "--oauth-audience",
-                        STORAGE_AUDIENCE,
+                        STORAGE_AUDIENCES,
                     ],
                     ADMIN_PORTS["azuifer"],
                 ),
