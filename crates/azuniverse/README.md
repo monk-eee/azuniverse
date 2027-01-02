@@ -147,7 +147,7 @@ clock and fault option with `<name> serve <option> --help`. Checks run in
 parallel (up to 16 at once) with a 30-second timeout per check. It reports the
 product and rejected option rather than silently dropping the control.
 Azuifer 0.7.0 accepts `--test-clock` and `--fault-injection` but not a
-timestamp. Azforge 0.1.6 accepts neither. To use the controls with Azuifer,
+timestamp. Azforge 0.1.7 accepts neither. To use the controls with Azuifer,
 start Azforge separately with `AZUNIVERSE_ADMIN_URL` set to the host URL.
 
 Azcipher 0.3.0 needs a TLS choice and Azcrate 0.2.0 needs `--registry`.
