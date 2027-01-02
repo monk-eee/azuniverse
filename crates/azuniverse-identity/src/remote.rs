@@ -9,7 +9,10 @@
 //!   counting failed refreshes. Key ids from tokens are never cached.
 //! - Fetches use [`GetPolicy`]: a 1 MiB cap, per-attempt and total timeouts,
 //!   and retries only for transport failures, timeouts, 429 and 5xx.
-//! - A failed refresh keeps the last valid key set.
+//! - A failed refresh keeps the last valid key set. Its reason stays
+//!   available from [`JwksCache::last_refresh_error`] until a refresh
+//!   succeeds, and a token whose key is unknown while the keys can't be
+//!   refreshed is refused with [`Rejected::KeysUnavailable`].
 
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -111,6 +114,7 @@ pub struct JwksCache {
     refresh: Refresh<(), RefreshResult>,
     last_miss: Mutex<Option<Instant>>,
     last_miss_warning: Mutex<Option<Instant>>,
+    last_error: Mutex<Option<Arc<JwksFetchError>>>,
 }
 
 impl fmt::Debug for JwksCache {
@@ -161,6 +165,7 @@ impl JwksCache {
             refresh: Refresh::new(),
             last_miss: Mutex::new(None),
             last_miss_warning: Mutex::new(None),
+            last_error: Mutex::new(None),
         })
     }
 
@@ -172,6 +177,15 @@ impl JwksCache {
     /// The installed keys; empty until the first successful refresh.
     pub fn keys(&self) -> Arc<KeySet> {
         Arc::clone(&self.keys.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Why the most recent refresh failed, or `None` if it succeeded or none
+    /// has run. A successful refresh clears it.
+    pub fn last_refresh_error(&self) -> Option<Arc<JwksFetchError>> {
+        self.last_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Fetches and installs the document, sharing one request with concurrent
@@ -208,12 +222,26 @@ impl JwksCache {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner) = Some(self.clock.instant());
                 }
-                let keys = fetched.map_err(Arc::new)?;
+                let keys = fetched.map_err(|error| self.record_failure(error))?;
                 *self.keys.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(keys);
+                *self
+                    .last_error
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = None;
                 Ok(())
             })
             .await
-            .unwrap_or_else(|_| Err(Arc::new(JwksFetchError::Panicked)))
+            .unwrap_or_else(|_| Err(self.record_failure(JwksFetchError::Panicked)))
+    }
+
+    /// Keeps `error` for [`Self::last_refresh_error`] and returns it shared.
+    fn record_failure(&self, error: JwksFetchError) -> Arc<JwksFetchError> {
+        let error = Arc::new(error);
+        *self
+            .last_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&error));
+        error
     }
 
     async fn fetch(&self) -> Result<KeySet, JwksFetchError> {
@@ -252,10 +280,21 @@ impl JwksCache {
         let keys = self.keys();
         match jwt.verify(&keys, allowed) {
             Err(JwtError::UnknownKey) => {
-                if let Err(error) = self.coalesced(true, keys).await {
-                    self.warn_on_miss_failure(&error);
+                let refreshed = self.coalesced(true, keys).await;
+                if let Err(error) = &refreshed {
+                    self.warn_on_miss_failure(error);
                 }
-                jwt.verify(&self.keys(), allowed).map_err(Rejected::from)
+                // A failed refresh keeps the old keys, so the retry can still
+                // succeed. Otherwise report the failure, including one whose
+                // retry the miss interval skipped, rather than an unknown key.
+                match jwt.verify(&self.keys(), allowed) {
+                    Err(JwtError::UnknownKey)
+                        if refreshed.is_err() || self.last_refresh_error().is_some() =>
+                    {
+                        Err(Rejected::KeysUnavailable)
+                    }
+                    other => other.map_err(Rejected::from),
+                }
             }
             other => other.map_err(Rejected::from),
         }
