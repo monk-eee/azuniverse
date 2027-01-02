@@ -221,8 +221,9 @@ Every family crate on crates.io publishes from its own repository's
 `publish-crates.yml`, whose `auth_mode` defaults to `oidc`. The bootstrap
 `CARGO_REGISTRY_TOKEN` secrets of the first six repositories were deleted on
 2026-12-31. Azforge joined crates.io with 0.1.7 on 2027-01-02 through a
-bootstrap token; until `azforge` has its Trusted Publishing entry and that
-token is removed from Azforge's `release` environment, it is the one exception.
+bootstrap token, and its Trusted Publishing entry was registered the same day;
+the bootstrap secret still in Azforge's `release` environment is no longer
+needed and is removed only at the owner's request.
 Check these entries on each crate's crates.io **Settings → Trusted Publishing**
 page before a release; if the environment differs, the sign-in fails with "No
 Trusted Publishing config found".
