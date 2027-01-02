@@ -1,5 +1,6 @@
 //! The options `up` passes each product from its launch entry (ADR-0033): user
-//! settings, and a short-lived certificate from the host's local CA.
+//! settings, a short-lived certificate from the host's local CA, and trust in
+//! the host's token issuer.
 
 use std::{
     collections::BTreeMap,
@@ -9,7 +10,7 @@ use std::{
 };
 
 use azuniverse_clock::{Clock as _, SystemClock};
-use azuniverse_discovery::{find_launch_profile, is_local_tls_name};
+use azuniverse_discovery::{IssuerLaunch, find_launch_profile, is_local_tls_name};
 use azuniverse_runtime::{prepare_data_dir, write_private_file, write_public_file};
 use azuniverse_tls::LocalCa;
 use ohno::{AppError, IntoAppError as _};
@@ -27,6 +28,8 @@ pub struct Launch {
     /// Settings, as `--flag=value`, so a value is never read as an option.
     pub settings: Vec<String>,
     pub tls: Option<TlsPlan>,
+    /// How the product trusts the host's token issuer, if it can.
+    pub issuer: Option<IssuerLaunch>,
 }
 
 /// A certificate to issue and the options that pass it.
@@ -127,6 +130,7 @@ pub fn plan(with: &[String], settings: &[String], tls_names: &[String]) -> Resul
                 name: name.clone(),
                 settings: Vec::new(),
                 tls: None,
+                issuer: None,
             });
             continue;
         };
@@ -167,6 +171,7 @@ pub fn plan(with: &[String], settings: &[String], tls_names: &[String]) -> Resul
             name: name.clone(),
             settings,
             tls,
+            issuer: profile.issuer,
         });
     }
     Ok(Plan { launches, skipped })
@@ -226,6 +231,15 @@ pub fn prepare(data: &Path, launches: &[Launch]) -> Result<Vec<Vec<OsString>>, A
         .collect()
 }
 
+/// The options that make a product trust the host's issuer: the entry's
+/// switches, then its JWKS URL and `iss` value as `--flag=value`.
+pub fn issuer_args(issuer: &IssuerLaunch, identity_url: &str, token_issuer: &str) -> Vec<String> {
+    let mut args: Vec<String> = issuer.args.iter().map(|&arg| arg.to_owned()).collect();
+    args.push(format!("{}={identity_url}/jwks", issuer.jwks_url_flag));
+    args.push(format!("{}={token_issuer}", issuer.issuer_flag));
+    args
+}
+
 /// Where `up` keeps `name`'s certificate chain in `data`.
 pub fn certificate_path(data: &Path, name: &str) -> PathBuf {
     data.join(LEAF_DIR).join(format!("{name}-cert.pem"))
@@ -257,6 +271,23 @@ mod tests {
             .as_ref()
             .ok_or_else(|| ohno::app_err!("no TLS"))?;
         assert!(tls.names.contains(&"*.vault.azcipher.localhost".to_owned()));
+        let issuer = plan.launches[1]
+            .issuer
+            .as_ref()
+            .ok_or_else(|| ohno::app_err!("no issuer trust"))?;
+        assert_eq!(
+            issuer_args(
+                issuer,
+                "http://127.0.0.1:10011",
+                "http://127.0.0.1:10011/t/v2.0"
+            ),
+            [
+                "--auth=jwks",
+                "--jwks-url=http://127.0.0.1:10011/jwks",
+                "--jwks-issuer=http://127.0.0.1:10011/t/v2.0",
+            ]
+        );
+        assert_eq!(plan.launches[0].issuer, None);
         Ok(())
     }
 

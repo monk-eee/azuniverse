@@ -6,7 +6,8 @@ Uses only public downloads and local servers. Subcommands:
   links             every documented link to a product's tag exists
   install DIR       download, verify and unpack the documented versions and the latest host
   services          start the README's CI service containers and wait as it says
-  workbench         run the README's `up` command and open both products in the Workbench
+  workbench         run the README's `up` command and open both products in the Workbench, with a
+                    host built from this checkout when its source differs from the latest release
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ("README.md", "crates/azuniverse/README.md", "docs/local-stack.md", "examples/git-explorer/README.md")
 TARGET = "x86_64-unknown-linux-gnu.tar.gz"
+HOST_SOURCES = ("Cargo.toml", "Cargo.lock", "crates")
 
 
 class DocsError(Exception):
@@ -115,9 +117,36 @@ def links() -> None:
     print(f"{len(found)} links to product tags exist")
 
 
+def latest_host() -> str:
+    return json.loads(gh("api", "repos/monk-eee/azuniverse/releases/latest"))["tag_name"].removeprefix("v")
+
+
+def git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+
+
+def host_changed_since(tag: str) -> bool:
+    """Whether the host's source in this checkout differs from the release `tag`."""
+    fetched = git("fetch", "--quiet", "--no-tags", "--depth=1", "origin", f"refs/tags/{tag}:refs/tags/{tag}")
+    if fetched.returncode and git("rev-parse", "--verify", "--quiet", f"{tag}^{{commit}}").returncode:
+        raise DocsError(f"can't fetch {tag}: {fetched.stderr.strip()}")
+    diff = git("diff", "--quiet", tag, "HEAD", "--", *HOST_SOURCES)
+    if diff.returncode not in (0, 1):
+        raise DocsError(f"can't compare the host's source with {tag}: {diff.stderr.strip()}")
+    return diff.returncode == 1
+
+
+def build_host() -> Path:
+    """Builds the host from this checkout and returns the folder that holds it."""
+    command = ["cargo", "build", "--locked", "-p", "azuniverse", "--bin", "azuniverse"]
+    if subprocess.run(command, cwd=ROOT).returncode:
+        raise DocsError("can't build the host from this checkout")
+    return Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"), "debug")
+
+
 def install(directory: Path) -> None:
     directory.mkdir(parents=True)
-    host = json.loads(gh("api", "repos/monk-eee/azuniverse/releases/latest"))["tag_name"].removeprefix("v")
+    host = latest_host()
     for product, version in {"azuniverse": host, **documented_versions(read("README.md"))}.items():
         name = f"{product}-{version}-{TARGET}"
         download = directory / "downloads"
@@ -210,6 +239,13 @@ def workbench() -> None:
     explore = "http://127.0.0.1:10010/ui/api/explore"
     pages = {"Key Vault": f"{explore}/azcipher/secrets?api-version=7.4", "Registry": f"{explore}/azcrate/v2/_catalog"}
     registry = {"name": "registry", "image": "registry:3.0.0", "ports": ["5000:5000"], "env": {}}
+    env = {}
+    release = f"v{latest_host()}"
+    if host_changed_since(release):
+        # The README documents this commit's host, which may do more than the release.
+        print(f"the host's source differs from {release}, so the Workbench runs a host built from this checkout",
+              flush=True)
+        env["PATH"] = f"{build_host()}{os.pathsep}{os.environ['PATH']}"
     processes = []
     with tempfile.TemporaryDirectory() as directory, containers([registry]):
         # What the README's `umask 077` and `openssl rand -hex 32` create.
@@ -217,7 +253,7 @@ def workbench() -> None:
         token_file = Path(directory, "azuniverse-admin-token")
         token_file.touch(mode=0o600)
         token_file.write_text(token, encoding="ascii")
-        env = {TOKEN_VARIABLE: str(token_file)}
+        env[TOKEN_VARIABLE] = str(token_file)
         try:
             processes.append(start(host, env))
             wait_for("http://127.0.0.1:10010/readyz")

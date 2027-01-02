@@ -155,10 +155,10 @@ Some products take more options, listed as launch entries in
 `azuniverse-discovery`
 ([ADR-0033](../../docs/adr.d/0033-issue-product-certificates-from-the-host-ca.md)):
 
-| Product | Certificate names | Settings |
-| --- | --- | --- |
-| `azcipher` | `*.vault.azcipher.localhost`, `*.vault.localhost` | `name-suffix` (optional): passed as `--name-suffix`; `auth` (optional): passed as `--auth` |
-| `azcrate` | none extra | `registry` (required): the upstream OCI registry's origin, passed as `--registry` |
+| Product | Certificate names | Token issuer | Settings |
+| --- | --- | --- | --- |
+| `azcipher` | `*.vault.azcipher.localhost`, `*.vault.localhost` | `--auth=jwks`, `--jwks-url`, `--jwks-issuer` | `name-suffix` (optional): passed as `--name-suffix` |
+| `azcrate` | none extra | none | `registry` (required): the upstream OCI registry's origin, passed as `--registry` |
 
 - For each product with certificate names, `up` issues a certificate from the
   host's local CA for those names plus `localhost`, `127.0.0.1` and `::1`. It
@@ -172,9 +172,18 @@ Some products take more options, listed as launch entries in
 - `--tls-name PRODUCT=NAME` adds a name to a product's certificate. Use it with
   a custom Azcipher suffix. Only loopback addresses, `localhost` and names
   under `.localhost` are accepted.
-- Azcipher keeps its default sign-in, so the Workbench's Key Vault page gets
-  `401`. On loopback with synthetic data, pass
-  `--product-setting azcipher.auth=off` to browse vaults in the Workbench.
+- For each product with a token-issuer entry, `up` passes the entry's
+  switches, then the host's JWKS URL (`<identity>/jwks`) and token issuer, so
+  the product accepts only tokens signed by the host. With `--no-identity`
+  there is no host issuer, so `up` passes none of these, says so, and the
+  product keeps its own sign-in settings.
+- When a product that `up` started answers the explorer with `401` and a
+  standard `Bearer` challenge naming a `resource`, `resource_id` or
+  `scope`, the explorer sends the request once more with a token from the
+  host's issuer for that audience. It does so only on loopback, only when the
+  caller sent no token of its own, and only for request bodies up to 1 MiB.
+  The token goes only into that upstream request; the host neither logs it
+  nor returns it to the browser.
 
 ```sh
 azuniverse up --with azcipher,azcrate --in-memory \

@@ -318,6 +318,7 @@ fn up_issues_product_certificates_the_explorer_trusts() -> TestResult {
             .is_some_and(|list| list.iter().any(|service| service["name"] == "azcipher")))
     })?;
     // The explorer trusts only the host CA and checks the registered vault name.
+    // The vault challenges; the explorer answers once with a host token.
     let reply = get(
         &host.admin,
         "/ui/api/explore/azcipher/secrets?api-version=7.4",
@@ -328,9 +329,56 @@ fn up_issues_product_certificates_the_explorer_trusts() -> TestResult {
         "{}",
         reply.body
     );
+
+    // A challenge from a product `up` didn't start gets no token.
+    let outsider = TcpListener::bind(("127.0.0.1", 0))?;
+    let port = outsider.local_addr()?.port();
+    let seen = thread::spawn(move || -> io::Result<Vec<String>> {
+        let (stream, _) = outsider.accept()?;
+        let head = read_head(&mut BufReader::new(stream.try_clone()?))?;
+        let mut stream = stream;
+        stream.write_all(format!("HTTP/1.1 401 Unauthorized\r\n{CHALLENGE}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes())?;
+        Ok(head)
+    });
+    let registered = post(
+        &host.admin,
+        "/discovery/register",
+        &serde_json::json!({
+            "name": "outsider",
+            "admin_url": format!("http://127.0.0.1:{port}"),
+            "endpoints": [{"name": "api", "url": format!("http://127.0.0.1:{port}"), "port": port}],
+        })
+        .to_string(),
+    )?;
+    assert!(registered.status < 300, "{}", registered.body);
+    let reply = get(&host.admin, "/ui/api/explore/outsider/items")?;
+    assert_eq!(reply.status, 401, "{}", reply.body);
+    let head = seen.join().map_err(|_| "outsider thread panicked")??;
+    assert!(
+        !head
+            .iter()
+            .any(|line| line.to_ascii_lowercase().starts_with("authorization:")),
+        "{head:?}"
+    );
     assert!(host.stop()?.success());
 
     let lines = fs::read_to_string(&log)?;
+    let args = lines
+        .lines()
+        .find_map(|line| line.strip_prefix("args "))
+        .ok_or("no arguments logged")?;
+    for trust in [
+        "--auth=jwks",
+        "--jwks-url=http://127.0.0.1:",
+        "--jwks-issuer=http://127.0.0.1:",
+    ] {
+        assert!(args.contains(trust), "{args}");
+    }
+    let answers: Vec<&str> = lines
+        .lines()
+        .filter_map(|line| line.strip_prefix("vault "))
+        .collect();
+    assert_eq!(answers, ["401", "200"], "one challenge, one retry");
     let names = lines
         .lines()
         .find_map(|line| line.strip_prefix("names "))
@@ -421,6 +469,14 @@ fn product(log: &str) -> io::Result<ExitCode> {
             .position(|arg| arg == flag)
             .and_then(|index| args.get(index + 1))
     };
+    let setting = |flag: &str| {
+        args.iter()
+            .find_map(|arg| arg.strip_prefix(flag)?.strip_prefix('='))
+    };
+    let trust = match (setting("--jwks-url"), setting("--jwks-issuer")) {
+        (Some(url), Some(issuer)) => Some(Arc::new(validator(url, issuer)?)),
+        _ => None,
+    };
     let mut endpoints = Vec::new();
     if let (Some(cert), Some(key)) = (option("--tls-cert"), option("--tls-key")) {
         let identity = azuniverse_tls::Identity::load_pem(Path::new(cert), Path::new(key))
@@ -437,9 +493,15 @@ fn product(log: &str) -> io::Result<ExitCode> {
             "url": format!("https://demo.vault.azcipher.localhost:{port}"),
             "port": port,
         }));
+        let vault_log = Arc::clone(&log);
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let _ = serve_tls(stream, Arc::clone(&config));
+                if let Ok(status) = serve_tls(stream, Arc::clone(&config), trust.as_deref())
+                    && let Ok(mut file) = vault_log.lock()
+                {
+                    let _ = writeln!(file, "vault {status}");
+                    let _ = file.flush();
+                }
             }
         });
     }
@@ -478,22 +540,101 @@ fn product(log: &str) -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Answers one HTTPS request with `vault over tls`.
-fn serve_tls(stream: TcpStream, config: Arc<rustls::ServerConfig>) -> io::Result<()> {
-    let connection = rustls::ServerConnection::new(config).map_err(io::Error::other)?;
-    let mut stream = rustls::StreamOwned::new(connection, stream);
-    let mut head = Vec::new();
-    let mut byte = [0; 1];
-    while !head.ends_with(b"\r\n\r\n") {
-        stream.read_exact(&mut byte)?;
-        head.push(byte[0]);
+/// A Key Vault-style challenge naming a placeholder authority, as Azcipher sends.
+const CHALLENGE: &str = "WWW-Authenticate: Bearer authorization=\"https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000\", resource=\"https://vault.azure.net\"";
+
+/// Reads request header lines up to the blank line.
+fn read_head(reader: &mut impl io::BufRead) -> io::Result<Vec<String>> {
+    let mut lines = Vec::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line)? == 0 || line == "\r\n" {
+            return Ok(lines);
+        }
+        lines.push(line.trim_end().to_owned());
     }
-    stream.write_all(
-        b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nvault over tls",
+}
+
+/// Validates tokens against the JWKS at `url` (loopback HTTP) and `issuer`, as
+/// a product started with `--auth jwks` does.
+fn validator(url: &str, issuer: &str) -> io::Result<azuniverse_identity::Validator> {
+    let (authority, path) = url
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split_once('/'))
+        .ok_or_else(|| io::Error::other("expected a loopback HTTP JWKS URL"))?;
+    let mut stream = TcpStream::connect(authority)?;
+    write!(
+        stream,
+        "GET /{path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
     )?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw)?;
+    let body = raw
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .and_then(|end| raw.get(end + 4..))
+        .ok_or_else(|| io::Error::other("no JWKS body"))?;
+    let keys = azuniverse_identity::KeySet::from_jwks(body).map_err(io::Error::other)?;
+    azuniverse_identity::Validator::new(
+        azuniverse_identity::ValidatorConfig {
+            mode: azuniverse_identity::ValidationMode::Jwks,
+            issuers: vec![issuer.to_owned()],
+            audiences: vec!["https://vault.azure.net".to_owned()],
+            ..azuniverse_identity::ValidatorConfig::default()
+        },
+        keys,
+        Arc::new(azuniverse_clock::SystemClock),
+    )
+    .map_err(|error| io::Error::other(format!("{error:?}")))
+}
+
+/// Answers one HTTPS request: `vault over tls`, or, when the vault checks tokens,
+/// a challenge without one and 403 for a token `trust` rejects. Returns the status.
+fn serve_tls(
+    stream: TcpStream,
+    config: Arc<rustls::ServerConfig>,
+    trust: Option<&azuniverse_identity::Validator>,
+) -> io::Result<u16> {
+    let connection = rustls::ServerConnection::new(config).map_err(io::Error::other)?;
+    let mut stream = BufReader::new(rustls::StreamOwned::new(connection, stream));
+    let head = read_head(&mut stream)?;
+    let token = head.iter().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("authorization")
+            .then(|| azuniverse_identity::bearer(value.trim()))?
+    });
+    let (status, reply) = match (trust, token) {
+        (None, _) => (
+            200,
+            String::from(
+                "HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nvault over tls",
+            ),
+        ),
+        (Some(_), None) => (
+            401,
+            format!(
+                "HTTP/1.1 401 Unauthorized\r\n{CHALLENGE}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+        ),
+        (Some(validator), Some(token)) if validator.validate(token).is_ok() => (
+            200,
+            String::from(
+                "HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nvault over tls",
+            ),
+        ),
+        (Some(_), Some(_)) => (
+            403,
+            String::from(
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            ),
+        ),
+    };
+    let stream = stream.get_mut();
+    stream.write_all(reply.as_bytes())?;
     stream.flush()?;
     stream.conn.send_close_notify();
-    stream.flush()
+    stream.flush()?;
+    Ok(status)
 }
 
 /// Reads one request and answers `200 {}`; returns the request line.

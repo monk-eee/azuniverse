@@ -17,7 +17,8 @@ jobs:
   programs:
     name: Local stack and Workbench
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The Workbench check may build the host from this commit.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -39,6 +40,8 @@ jobs:
           python3 up.py --mode azguard --with-ui --with-azcrate --with-azforge --ready-timeout 60 --run-example
           docker rm --force registry
       - run: python3 scripts/try-docs.py workbench
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   containers:
     name: CI example and Git Explorer

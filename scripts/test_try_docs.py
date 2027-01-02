@@ -24,6 +24,9 @@ class DocsLayoutTests(unittest.TestCase):
         with self.assertRaises(try_docs.DocsError):
             try_docs.workbench_host(without)
 
+    def test_a_commit_has_the_same_host_source_as_itself(self):
+        self.assertFalse(try_docs.host_changed_since("HEAD"))
+
     def test_reads_the_whole_ci_example(self):
         services, wait = try_docs.ci_example(README)
         self.assertEqual([service["name"] for service in services], ["azuifer", "azbus", "azguard"])

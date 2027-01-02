@@ -9,6 +9,8 @@ pub struct LaunchProfile {
     pub name: &'static str,
     /// How the product takes a certificate issued by the host's local CA.
     pub tls: Option<TlsLaunch>,
+    /// How the product trusts tokens from the host's local issuer.
+    pub issuer: Option<IssuerLaunch>,
     /// Values the user passes with `up --product-setting <name>.<key>=<value>`.
     pub settings: &'static [LaunchSetting],
 }
@@ -23,6 +25,20 @@ pub struct TlsLaunch {
     /// Names the certificate covers besides `localhost`, `127.0.0.1` and `::1`.
     /// Each is `localhost`, under `.localhost`, or a one-label wildcard under it.
     pub names: &'static [&'static str],
+}
+
+/// A product that validates bearer tokens against a JWKS URL and issuer. With
+/// the host's issuer running, `up` passes `args`, then `<jwks_url_flag>=<host>/jwks`
+/// and `<issuer_flag>=<host issuer>`, and the Workbench answers the product's
+/// standard `Bearer` challenge with a token from that issuer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IssuerLaunch {
+    /// Options that switch the product to JWKS validation.
+    pub args: &'static [&'static str],
+    /// The option that takes the JWKS URL.
+    pub jwks_url_flag: &'static str,
+    /// The option that takes an accepted `iss` value.
+    pub issuer_flag: &'static str,
 }
 
 /// One value a product needs from the user, passed as `<flag> <value>`.
@@ -47,22 +63,18 @@ pub static LAUNCH_PROFILES: &[LaunchProfile] = &[
             key_flag: "--tls-key",
             names: &["*.vault.localhost", "*.vault.azcipher.localhost"],
         }),
-        settings: &[
-            LaunchSetting {
-                key: "name-suffix",
-                flag: "--name-suffix",
-                required: false,
-                help: "the DNS suffix of vault hosts; also pass --tls-name azcipher=*.vault.<suffix>",
-                example: "dev.localhost",
-            },
-            LaunchSetting {
-                key: "auth",
-                flag: "--auth",
-                required: false,
-                help: "how the vault checks bearer tokens: basic (the default), jwks, or off, which the Workbench needs and Azcipher allows only on loopback",
-                example: "off",
-            },
-        ],
+        issuer: Some(IssuerLaunch {
+            args: &["--auth=jwks"],
+            jwks_url_flag: "--jwks-url",
+            issuer_flag: "--jwks-issuer",
+        }),
+        settings: &[LaunchSetting {
+            key: "name-suffix",
+            flag: "--name-suffix",
+            required: false,
+            help: "the DNS suffix of vault hosts; also pass --tls-name azcipher=*.vault.<suffix>",
+            example: "dev.localhost",
+        }],
     },
     LaunchProfile {
         name: "azcrate",
@@ -71,6 +83,7 @@ pub static LAUNCH_PROFILES: &[LaunchProfile] = &[
             key_flag: "--tls-key",
             names: &[],
         }),
+        issuer: None,
         settings: &[LaunchSetting {
             key: "registry",
             flag: "--registry",
@@ -124,6 +137,14 @@ mod tests {
             );
             for name in profile.tls.iter().flat_map(|tls| tls.names) {
                 assert!(is_local_tls_name(name), "{}: {name}", profile.name);
+            }
+            for flag in profile.issuer.iter().flat_map(|issuer| {
+                issuer
+                    .args
+                    .iter()
+                    .chain([&issuer.jwks_url_flag, &issuer.issuer_flag])
+            }) {
+                assert!(flag.starts_with("--"), "{}: {flag}", profile.name);
             }
             for (position, setting) in profile.settings.iter().enumerate() {
                 assert!(setting.flag.starts_with("--"));

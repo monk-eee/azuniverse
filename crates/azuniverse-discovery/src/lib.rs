@@ -16,7 +16,7 @@ pub use credentials::{
 };
 pub use environment::{EnvironmentExport, EnvironmentOptions, IdentityEnvironment, Shell};
 pub use launch::{
-    LAUNCH_PROFILES, LaunchProfile, LaunchSetting, TlsLaunch, find_launch_profile,
+    IssuerLaunch, LAUNCH_PROFILES, LaunchProfile, LaunchSetting, TlsLaunch, find_launch_profile,
     is_local_tls_name,
 };
 pub use public_cloud::{PUBLIC_CLOUD_HOSTS, find_public_cloud_host, match_public_cloud_host};

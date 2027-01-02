@@ -1,6 +1,7 @@
 //! Loopback-only protocol explorer proxy, unified fleet health, and merged trace stream
 //! backing the modern Azuniverse UI (ADR-0012 Track T1).
 
+mod challenge;
 mod stream;
 
 use std::{
@@ -281,52 +282,56 @@ async fn forward_explore(
             &host.storage_key,
         );
     }
-    let mut builder = Request::builder()
-        .method(method)
-        .uri(upstream_path)
-        .header(header::HOST, authority)
-        .header(header::CONNECTION, "close");
-    for (name, value) in forward_headers {
-        builder = builder.header(name, value);
-    }
-    // Only forward data frames. Unchecked HTTP trailers must not introduce
-    // headers outside the allowlist after the request has been signed.
-    if let Some(length) = body.size_hint().exact() {
-        builder = builder.header(header::CONTENT_LENGTH, length);
-        if length > 0 && service_name.eq_ignore_ascii_case("azuifer") {
-            builder = builder.header(header::EXPECT, "100-continue");
+    // A product `up` started may challenge for a token from the host's issuer.
+    // Keep a small body so the one retry can send it again.
+    let issuer = host.issuer.clone().filter(|_| {
+        !admin_target
+            && host.started_by_up(&service.name)
+            && !forward_headers
+                .iter()
+                .any(|(name, _)| name == "authorization")
+            && body
+                .size_hint()
+                .exact()
+                .is_some_and(|length| length <= challenge::RETRY_BODY_LIMIT as u64)
+    });
+    let azuifer = service_name.eq_ignore_ascii_case("azuifer");
+    let upstream = Upstream {
+        method: &method,
+        path: &upstream_path,
+        authority,
+        headers: &forward_headers,
+        azuifer,
+    };
+    let (kept, body) = if issuer.is_some() {
+        match axum::body::to_bytes(body, challenge::RETRY_BODY_LIMIT).await {
+            Ok(bytes) => (Some(bytes.clone()), Body::from(bytes)),
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, "unreadable request body"),
         }
-    }
-    let Ok(request) = builder.body(body) else {
+    } else {
+        (None, body)
+    };
+    let Some(request) = upstream.request(body, None) else {
         return json_error(StatusCode::BAD_REQUEST, "invalid upstream request");
     };
     let mut response = match stream::send(tls, authority, &host, request).await {
         Ok(reply) => reply,
-        Err(ClientError::HostListener) => {
-            return json_error(StatusCode::FORBIDDEN, ClientError::HostListener);
-        }
-        Err(ClientError::NonLoopback) => {
-            return json_error(
-                StatusCode::FORBIDDEN,
-                "refusing non-loopback explorer target",
-            );
-        }
-        Err(ClientError::InvalidUrl) => {
-            return json_error(StatusCode::BAD_REQUEST, "invalid upstream explorer target");
-        }
-        Err(ClientError::Io(err)) => {
-            return json_error(
-                StatusCode::BAD_GATEWAY,
-                format!("upstream service unreachable: {err}"),
-            );
-        }
-        Err(_) => {
-            return json_error(
-                StatusCode::BAD_GATEWAY,
-                "malformed response from upstream service",
-            );
-        }
+        Err(problem) => return send_error(problem),
     };
+    if response.status() == StatusCode::UNAUTHORIZED
+        && let (Some(issuer), Some(kept)) = (issuer, kept)
+        && let Some(audience) = challenge::challenged_audience(response.headers())
+        && let Some(bearer) = challenge::bearer_for(&issuer, audience)
+    {
+        discard_body(response.into_body()).await;
+        let Some(request) = upstream.request(Body::from(kept), Some(bearer)) else {
+            return json_error(StatusCode::BAD_REQUEST, "invalid upstream request");
+        };
+        response = match stream::send(tls, authority, &host, request).await {
+            Ok(reply) => reply,
+            Err(problem) => return send_error(problem),
+        };
+    }
 
     if response.status().is_redirection() {
         return json_error(
@@ -346,6 +351,61 @@ async fn forward_explore(
     }
     attach_proxy_security_headers(response.headers_mut());
     response
+}
+
+/// What the explorer sends upstream, so it can build the request twice.
+struct Upstream<'a> {
+    method: &'a Method,
+    path: &'a str,
+    authority: &'a str,
+    headers: &'a [(String, String)],
+    azuifer: bool,
+}
+
+impl Upstream<'_> {
+    fn request(&self, body: Body, bearer: Option<String>) -> Option<Request> {
+        let mut builder = Request::builder()
+            .method(self.method.clone())
+            .uri(self.path)
+            .header(header::HOST, self.authority)
+            .header(header::CONNECTION, "close");
+        for (name, value) in self.headers {
+            builder = builder.header(name, value);
+        }
+        if let Some(bearer) = bearer {
+            builder = builder.header(header::AUTHORIZATION, bearer);
+        }
+        // Only forward data frames. Unchecked HTTP trailers must not introduce
+        // headers outside the allowlist after the request has been signed.
+        if let Some(length) = body.size_hint().exact() {
+            builder = builder.header(header::CONTENT_LENGTH, length);
+            if length > 0 && self.azuifer {
+                builder = builder.header(header::EXPECT, "100-continue");
+            }
+        }
+        builder.body(body).ok()
+    }
+}
+
+fn send_error(problem: ClientError) -> Response {
+    match problem {
+        ClientError::HostListener => json_error(StatusCode::FORBIDDEN, ClientError::HostListener),
+        ClientError::NonLoopback => json_error(
+            StatusCode::FORBIDDEN,
+            "refusing non-loopback explorer target",
+        ),
+        ClientError::InvalidUrl => {
+            json_error(StatusCode::BAD_REQUEST, "invalid upstream explorer target")
+        }
+        ClientError::Io(err) => json_error(
+            StatusCode::BAD_GATEWAY,
+            format!("upstream service unreachable: {err}"),
+        ),
+        _ => json_error(
+            StatusCode::BAD_GATEWAY,
+            "malformed response from upstream service",
+        ),
+    }
 }
 
 fn find_service(host: &HostState, name: &str) -> Option<ServiceSnapshot> {

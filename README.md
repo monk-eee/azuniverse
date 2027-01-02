@@ -207,8 +207,10 @@ loopback. It issues each a short-lived certificate from the host's local CA
 that also names Azcipher's vault hosts, so the Workbench opens both, and SDKs
 do once they trust that CA as `azuniverse env` sets up. Azcrate mirrors an
 upstream OCI registry that only you can choose, so pass its origin; without
-it, `up` skips Azcrate with a message and starts the rest. Azcipher keeps its
-sign-in unless you turn it off, which the Workbench's Key Vault page needs.
+it, `up` skips Azcrate with a message and starts the rest. `up` also sets
+Azcipher to check sign-in tokens against the host's local issuer. When the
+vault challenges the Workbench, the Workbench signs in once with a token from
+that issuer, so the Key Vault page opens with sign-in on.
 The host and both products share one private admin token, which the Workbench
 asks for: create the file once, then run the commands in a POSIX shell.
 Replace `http://127.0.0.1:5000` with your running local registry.
@@ -216,10 +218,9 @@ Replace `http://127.0.0.1:5000` with your running local registry.
 ```sh
 (umask 077 && openssl rand -hex 32 > azuniverse-admin-token)
 export AZUNIVERSE_ADMIN_TOKEN_FILE="$PWD/azuniverse-admin-token"
-azuniverse up --with azcipher,azcrate --in-memory --product-setting azcipher.auth=off --product-setting azcrate.registry=http://127.0.0.1:5000
+azuniverse up --with azcipher,azcrate --in-memory --product-setting azcrate.registry=http://127.0.0.1:5000
 ```
 
-Use `azcipher.auth=off` only on loopback with synthetic data.
 See [`up`](crates/azuniverse/README.md#up) for the settings each product takes
 and how to add certificate names
 ([ADR-0033](docs/adr.d/0033-issue-product-certificates-from-the-host-ca.md)).
@@ -386,7 +387,7 @@ and set the `version` input to the matching release. See the tagged examples for
 | [Release](.github/workflows/release.yml) | `v*` tags, manual `workflow_dispatch` preview | A preview runs docs, file-size, package-input, and `packaging/` audits + 3-OS Rust gate and builds 6 native `azuniverse` host binary archives (`linux-gnu`, `apple-darwin`, `windows-msvc` x64/ARM64), source archive, Cargo SPDX 2.3 SBOM, `SHA256SUMS`, and `azuniverse.rb` Homebrew formula; a tag signs provenance for the files its commit's preview tested and publishes them |
 | [Publish crates](.github/workflows/publish-crates.yml) | Manual `workflow_dispatch` (`dry_run: true` default) | Runs the audits; a dry run repeats the 3-OS Rust gate, a real publish requires the tag's own successful Release run. Checks `.crate` archive contents, and publishes every workspace package in 4-stage dependency order via GitHub OIDC (`rust-lang/crates-io-auth-action`) with bounded HTTP `429` retry/backoff (`environment: release`) |
 | [Nightly quality](.github/workflows/quality.yml) | Daily schedule, `workflow_dispatch` | Bolero parser fuzzing (`libFuzzer` + ASan across `clock`, `trace`, `identity`, `testkit`) and scoped `cargo-mutants` mutation testing (0-indexed `--shard 0/1`) |
-| [Nightly docs test](.github/workflows/docs-test.yml) | Daily schedule, `workflow_dispatch` | Follows this README, the local stack guide's order example and Git Explorer with the released products they name. Opens, updates or closes one issue |
+| [Nightly docs test](.github/workflows/docs-test.yml) | Daily schedule, `workflow_dispatch` | Follows this README, the local stack guide's order example and Git Explorer with the released products they name. The Workbench check builds the host from the commit when its source differs from the latest release. Opens, updates or closes one issue |
 | [Managed-identity 5-SDK spike](.github/workflows/managed-identity-spike.yml) | PRs touching identity/spike, `workflow_dispatch` | Runs unmodified `DefaultAzureCredential` probes across `.NET`, `Python`, `JavaScript`, `Java`, and `Go` against `azuniverse serve --in-memory --managed-identity` with `IDENTITY_ENDPOINT` + `IDENTITY_HEADER` only |
 
 ## Port registry

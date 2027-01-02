@@ -13,9 +13,10 @@ use std::{
     net::TcpListener,
     path::PathBuf,
     thread,
+    time::Duration,
 };
 
-use common::{Host, TestResult, eventually, get};
+use common::{Host, TestResult, eventually_within, get, http};
 
 /// Answers every request as an empty OCI registry would answer `/v2/`.
 fn upstream_registry() -> TestResult<String> {
@@ -68,13 +69,12 @@ fn up_starts_the_released_https_products_and_the_explorer_reaches_them() -> Test
             "0",
             "--product-setting",
             &registry,
-            "--product-setting",
-            "azcipher.auth=off",
             "--shutdown-on-stdin-eof",
         ],
         &[("PATH", path)],
     )?;
-    eventually(|| {
+    // A fresh product binary can take a while to start under a virus scanner.
+    eventually_within(Duration::from_secs(180), || {
         let services = get(&host.admin, "/discovery/services")?.json()?;
         let registered = |name: &str| {
             services["services"]
@@ -90,6 +90,28 @@ fn up_starts_the_released_https_products_and_the_explorer_reaches_them() -> Test
             .is_file()
     );
 
+    // Sign-in stays on and checks signatures: an unsigned Entra-shaped token,
+    // which `--auth basic` would accept, is refused and not replaced.
+    let unsigned = azuniverse_identity::unsigned_token(&serde_json::json!({
+        "iss": "https://sts.windows.net/00000000-0000-0000-0000-000000000001/",
+        "aud": "https://vault.azure.net",
+        "tid": "00000000-0000-0000-0000-000000000001",
+        "oid": "00000000-0000-0000-0000-000000000002",
+        "nbf": 1_000_000_000,
+        "exp": 4_000_000_000_i64,
+    }));
+    let refused = http(
+        &host.admin,
+        "GET",
+        "/ui/api/explore/azcipher/secrets?api-version=7.4",
+        &[(
+            "x-azuniverse-upstream-authorization",
+            &format!("Bearer {unsigned}"),
+        )],
+        "",
+    )?;
+    assert_eq!(refused.status, 401, "{}", refused.body);
+    // Without one, the explorer answers the vault's challenge with a host token.
     let vault = get(
         &host.admin,
         "/ui/api/explore/azcipher/secrets?api-version=7.4",

@@ -17,6 +17,15 @@ and fault injection controls. Two released products need more than that, so
 - Azcrate 0.2.0 serves HTTPS by default and requires `--registry <ORIGIN>`,
   the upstream OCI registry it mirrors. No default is right for every user.
 
+Azcipher also checks a bearer token on every data-plane request. By default it
+accepts any well-formed token; with `--auth jwks`, `--jwks-url` and
+`--jwks-issuer` it accepts only tokens signed by keys at that URL. Without a
+token it answers `401` with a standard `Bearer` challenge naming the
+resource, as Key Vault does. The Workbench sends no token, so its Key Vault
+page got `401`. Discovery announcements carry no token issuer, and Azguard's
+only credential-free mint is its own admin route, so the Workbench can't get a
+token from Azguard without Azguard-specific code.
+
 The Workbench explorer trusts only the host's local CA (ADR-0012) and checks
 the name the product registered. A product that made its own CA with
 `--tls-generate` therefore can't be opened from the Workbench, and
@@ -42,9 +51,11 @@ optionally:
 - settings: a key, the option that takes its value, and whether the product
   can't start without it. Azcrate's `registry` setting, which maps to
   `--registry`, is required and has no default. Azcipher's optional
-  `name-suffix` and `auth` map to `--name-suffix` and `--auth`. Azcipher's
-  default sign-in stays on; `auth=off`, which Azcipher allows only on
-  loopback, is what lets the Workbench list a vault's contents.
+  `name-suffix` maps to `--name-suffix`.
+- a token-issuer entry: the switches that make the product validate tokens
+  against a JWKS, and the options that take the JWKS URL and the accepted
+  issuer. Azcipher's entry is `--auth=jwks`, `--jwks-url` and
+  `--jwks-issuer`.
 
 `up` applies every entry the same way:
 
@@ -61,9 +72,31 @@ optionally:
   `product-tls.d/` in the host's data folder, then passes both paths with the
   entry's options. Each `up` issues new leaves, so nothing needs renewing
   while the stack is stopped. The CA key stays in the host folder.
+- For a product with a token-issuer entry, when the host's issuer runs, `up`
+  passes the entry's switches, `<identity>/jwks` and the host's issuer. With
+  `--no-identity` it passes none of them and says so; the product keeps its
+  own sign-in settings.
 - `up` always passes `--location <host data>/<product>`, with `--in-memory`
   when the host runs in memory, so files a product still writes stay in the
   host's folder rather than the working directory.
+
+The explorer answers a challenge, generically, at most once. When a product
+responds `401` with a standard `Bearer` challenge that names a `resource`,
+`resource_id` or `scope`, the explorer mints a token from the host's issuer
+with that audience (without a `/.default` suffix) and sends the request once
+more. It does so only when all of these hold:
+
+- `up` started the product in this host process;
+- the target is loopback, as for every explorer request, and not the
+  product's admin endpoint;
+- the caller sent no `Authorization` of its own, so a caller's token is never
+  replaced; and
+- the request body has a known length of at most 1 MiB, which the explorer
+  keeps so it can send it again.
+
+The token goes only into that one upstream request. The host doesn't log it,
+record it in the request log, or return it to the browser. It names a fixed
+Workbench identity and no roles.
 
 `azuniverse-tls` gains `LocalCa::issue_server_for`, which takes the leaf
 lifetime. `LocalCa::issue_server` keeps its 30-day lifetime. Products, their
@@ -79,12 +112,22 @@ flags and their registration are unchanged.
   upstream would send a user's pulls somewhere they didn't choose.
 - **Special-case each product in `up`.** Smallest change, but it puts service
   knowledge in platform code and grows with every product.
+- **Start Azcipher with `--auth off` for the Workbench.** The Key Vault page
+  works, but sign-in is off for every client, and the documented recipe
+  would teach a weaker setting than Azure's.
+- **Get the Workbench's token from a running Azguard.** Announcements have no
+  issuer field, and Azguard's credential-free mint is its own admin route, so
+  the platform would need Azguard-specific code.
 
 Costs accepted: entries can drift from a product's real options. A test ties
 each entry to a released `[[product]]` in `docs/family.toml`, and the
 real-binary check below catches a renamed option. A product that serves a
 name outside `.localhost` can't get it from `up`; it must be started on its
-own.
+own. Under `up`, Azcipher accepts only tokens from the host's issuer, so a
+client that signs in with Azguard or real Entra ID must start Azcipher on its
+own with the matching `--jwks-url`. Any local process can get a host token
+from the loopback issuer, as before; the challenge answer adds no new way to
+get one.
 
 ## Verification criteria
 
@@ -95,6 +138,14 @@ own.
   `local-ca.pem` under the host folder is the host's own.
 - The same target shows a product missing a required setting is skipped with
   the message while `up` succeeds.
+- In the same target the stand-in Azcipher gets `--auth=jwks`,
+  `--jwks-url` and `--jwks-issuer`, fetches the host's JWKS, challenges the
+  explorer, and accepts the retried token after checking its signature,
+  issuer and audience. The log shows exactly one `401` and then one `200`.
+  A product registered by hand, not started by `up`, gets its `401`
+  passed through, and its request has no `Authorization`.
+- Unit tests parse quoted and bare `Bearer` challenges, reject other
+  schemes and malformed values, and build the issuer options from an entry.
 - Unit tests refuse malformed settings, unknown keys, duplicate values,
   non-local names and names for products without a TLS entry, and show each
   issue replaces the leaf.
@@ -102,9 +153,10 @@ own.
   requested lifetime and that zero or more than 30 days is refused.
 - Against the released Azcipher 0.3.0 and Azcrate 0.2.0 binaries,
   `crates/azuniverse/tests/up_products.rs` (ignored by default) shows `up`
-  starts both. With `azcipher.auth=off`, Azcipher lists its secrets over HTTPS
-  through the explorer with `200`, and Azcrate answers `/v2/` with `200` from
-  a stub upstream.
+  starts both. Sign-in stays on: an unsigned token that `--auth basic`
+  would accept gets `401`. Without a caller token, the explorer answers
+  Azcipher's challenge and lists its secrets over HTTPS with `200`. Azcrate
+  answers `/v2/` with `200` from a stub upstream.
 
 ## Rollout and rollback
 

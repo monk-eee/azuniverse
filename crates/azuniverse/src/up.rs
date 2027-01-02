@@ -188,13 +188,27 @@ pub async fn run(
     let mut products = Vec::new();
     let mut failure = None;
     for (((name, program), launch), tls) in programs.into_iter().zip(&launches).zip(certificates) {
+        let trust = match (&launch.issuer, &running.identity_url, &running.token_issuer) {
+            (Some(issuer), Some(url), Some(token_issuer)) => {
+                crate::launch::issuer_args(issuer, url, token_issuer)
+            }
+            (Some(_), _, _) => {
+                print_error(format_args!(
+                    "azuniverse: product {name}: the host's token issuer is off, so it keeps its own sign-in settings"
+                ));
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
         let options = Options {
             flags: &flags,
             settings: &launch.settings,
+            trust: &trust,
             tls: &tls,
         };
         match self::launch(&name, &program, &options, &running).await {
             Ok(mut child) => {
+                running.record_launch(&name);
                 let stdin = child.stdin.take();
                 let (kill, killed) = oneshot::channel();
                 let exits = exits.clone();
@@ -251,6 +265,8 @@ pub async fn run(
 struct Options<'a> {
     flags: &'a [String],
     settings: &'a [String],
+    /// The options that make it trust the host's token issuer.
+    trust: &'a [String],
     tls: &'a [std::ffi::OsString],
 }
 
@@ -272,6 +288,7 @@ async fn launch(
         .arg(running.data_path().join(name));
     command.args(options.flags);
     command.args(options.settings);
+    command.args(options.trust);
     command.args(options.tls);
     command.env(ADMIN_URL_ENV, &running.admin_url);
     command.env_remove("AZUNIVERSE_ADMIN_TOKEN");
