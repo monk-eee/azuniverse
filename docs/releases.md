@@ -217,13 +217,15 @@ Release for the same tag.
 
 ### Trusted Publishing across the family
 
-Every family crate on crates.io publishes through Trusted Publishing from its
-own repository's `publish-crates.yml`, whose `auth_mode` defaults to `oidc`. No
-family repository stores a registry token: the bootstrap
-`CARGO_REGISTRY_TOKEN` secrets were deleted on 2026-12-31. Check these entries
-on each crate's crates.io **Settings → Trusted Publishing** page before a
-release; if the environment differs, the sign-in fails with "No Trusted
-Publishing config found".
+Every family crate on crates.io publishes from its own repository's
+`publish-crates.yml`, whose `auth_mode` defaults to `oidc`. The bootstrap
+`CARGO_REGISTRY_TOKEN` secrets of the first six repositories were deleted on
+2026-12-31. Azforge joined crates.io with 0.1.7 on 2027-01-02 through a
+bootstrap token; until `azforge` has its Trusted Publishing entry and that
+token is removed from Azforge's `release` environment, it is the one exception.
+Check these entries on each crate's crates.io **Settings → Trusted Publishing**
+page before a release; if the environment differs, the sign-in fails with "No
+Trusted Publishing config found".
 
 | Repository | Crates | Environment |
 | --- | --- | --- |
@@ -233,9 +235,10 @@ Publishing config found".
 | [`azbus`](https://github.com/monk-eee/azbus) | `azbus-amqp`, `azbus` | `release` |
 | [`azguard`](https://github.com/monk-eee/azguard) | `azguard-oidc`, `azguard` | `release` |
 | [`azcrate`](https://github.com/monk-eee/azcrate) | `azcrate-oci`, `azcrate` | `release` |
+| [`azforge`](https://github.com/monk-eee/azforge) | `azforge` | `release` |
 
 Each entry uses repository owner `monk-eee`, that repository's name and
-workflow filename `publish-crates.yml`. Azforge has no crates.io packages.
+workflow filename `publish-crates.yml`.
 
 `auth_mode: bootstrap_token` exists only to create a crate that isn't on
 crates.io yet, because Trusted Publishing needs the crate to exist. Create a

@@ -69,7 +69,7 @@ Azuniverse. Use only exact names you control, without a scheme or port.
   [Azcipher 0.3.0](https://github.com/monk-eee/azcipher/blob/v0.3.0/CHANGELOG.md),
   use `--allow-admin-host NAME` instead. A container listening on a
   non-loopback address already accepts a service name such as `azguard`.
-- [Azforge 0.1.6](https://github.com/monk-eee/azforge/blob/v0.1.6/docs/clients.md)
+- [Azforge 0.1.7](https://github.com/monk-eee/azforge/blob/v0.1.7/docs/clients.md)
   spells the option for Git and REST requests `--allowed-host NAME`.
 
 Azguard admin POSTs that change state need `Content-Type: application/json`,
@@ -180,7 +180,7 @@ Azforge lets you test a build or script that uses GitHub or Azure Repos
 without an account. Push a commit with Git, then look at it in Azuniverse.
 
 If you can't run downloaded programs on your PC, [use Compose](#run-git-explorer-in-containers).
-To run natively, put Git and [Azforge v0.1.6](https://github.com/monk-eee/azforge/releases/tag/v0.1.6)
+To run natively, put Git and [Azforge v0.1.7](https://github.com/monk-eee/azforge/releases/tag/v0.1.7)
 on your `PATH`. Use Git for Windows 2.48.1 or newer and a local NTFS drive
 on Windows, Git 2.34.1 or newer on Linux, or Git 2.39.5 or newer on macOS.
 Then run:
@@ -191,7 +191,7 @@ azuniverse up --with azforge --in-memory
 
 Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge) and pick `octo/docs`
 or `acme/site/docs`. Choose **Copy clone URL** to get the address for Git.
-See [Connecting a client](https://github.com/monk-eee/azforge/blob/v0.1.6/docs/clients.md)
+See [Connecting a client](https://github.com/monk-eee/azforge/blob/v0.1.7/docs/clients.md)
 for the sample logins. They're the same for everyone, so keep the server on
 `127.0.0.1` and don't use real code or credentials.
 
@@ -226,7 +226,7 @@ repository writes.
 
 In [examples/git-explorer](../examples/git-explorer/README.md), run `docker compose up` or `podman compose up`.
 Open [Git Explorer](http://127.0.0.1:10010/ui/#azforge). Your repositories survive restarts.
-If you use [Azforge's FSTOP provider pack](https://github.com/monk-eee/azforge/blob/v0.1.6/fstop/README.md),
+If you use [Azforge's FSTOP provider pack](https://github.com/monk-eee/azforge/blob/v0.1.7/fstop/README.md),
 put Azuniverse, Azforge and the proxy in one `loopbackGroup` under
 `loopbackGroups:` in `slice.yaml`. Publish only the UI and Git ports.
 The [Git Explorer example](../examples/git-explorer/README.md) tests Compose,
