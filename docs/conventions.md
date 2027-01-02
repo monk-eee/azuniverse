@@ -32,6 +32,12 @@ keeping Azure service semantics out of the platform core.
 | PR checklist & multi-agent governor extension | [PR template](../.github/PULL_REQUEST_TEMPLATE.md), [Governor](../.github/governor.md) |
 | Conventional commits & changelog | [Contributing](../CONTRIBUTING.md), [Changelog](../CHANGELOG.md) |
 
+Family versions live in one place. The [family table](../README.md#the-az-family)
+is generated from [`family.toml`](family.toml), and product READMEs link to it
+instead of copying sibling versions: they list the family without versions and
+name a sibling release only as test evidence
+([Contributing](../CONTRIBUTING.md#family-table)).
+
 ## Deliberate differences from Azuifer
 
 - **No service semantics:** Azuifer's storage conformance manifests, wire
