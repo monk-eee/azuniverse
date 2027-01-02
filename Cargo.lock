@@ -471,6 +471,8 @@ dependencies = [
  "tempfile",
  "tick",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

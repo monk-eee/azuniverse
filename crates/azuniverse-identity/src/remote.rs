@@ -76,6 +76,10 @@ pub enum JwksFetchError {
 impl fmt::Display for JwksFetchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Fetch(GetError::TooLarge) => write!(
+                f,
+                "the JWKS exceeds the {MAX_JWKS_BYTES}-byte limit; remove old signing keys at the issuer"
+            ),
             Self::Fetch(error) => write!(f, "could not fetch the JWKS: {error}"),
             Self::InvalidDocument(error) => fmt::Display::fmt(error, f),
             Self::Panicked => f.write_str("the JWKS refresh task panicked"),
@@ -106,6 +110,7 @@ pub struct JwksCache {
     keys: RwLock<Arc<KeySet>>,
     refresh: Refresh<(), RefreshResult>,
     last_miss: Mutex<Option<Instant>>,
+    last_miss_warning: Mutex<Option<Instant>>,
 }
 
 impl fmt::Debug for JwksCache {
@@ -155,6 +160,7 @@ impl JwksCache {
             keys: RwLock::new(Arc::new(KeySet::default())),
             refresh: Refresh::new(),
             last_miss: Mutex::new(None),
+            last_miss_warning: Mutex::new(None),
         })
     }
 
@@ -220,14 +226,35 @@ impl JwksCache {
             .map_err(JwksFetchError::InvalidDocument)
     }
 
+    fn warn_on_miss_failure(&self, error: &JwksFetchError) {
+        {
+            let mut last = self
+                .last_miss_warning
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let now = self.clock.instant();
+            if last.is_some_and(|at| now.saturating_duration_since(at) < self.miss_interval) {
+                return;
+            }
+            *last = Some(now);
+        }
+        let (base, _) = self.uri.clone().into_parts();
+        tracing::warn!(
+            issuer = base.as_ref().map(|base| tracing::field::display(base.origin())),
+            reason = %error,
+            "JWKS refresh failed; keeping the last valid signing keys"
+        );
+    }
+
     /// Verifies a parsed token under `allowed`, refreshing once on an unknown
     /// key id.
     async fn verify(&self, jwt: &Jwt<'_>, allowed: AllowedAlgorithms) -> Result<(), Rejected> {
         let keys = self.keys();
         match jwt.verify(&keys, allowed) {
             Err(JwtError::UnknownKey) => {
-                // A failed refresh keeps the old keys; the retry below rejects.
-                let _ = self.coalesced(true, keys).await;
+                if let Err(error) = self.coalesced(true, keys).await {
+                    self.warn_on_miss_failure(&error);
+                }
                 jwt.verify(&self.keys(), allowed).map_err(Rejected::from)
             }
             other => other.map_err(Rejected::from),
@@ -365,7 +392,7 @@ mod tests {
         );
         assert_eq!(
             JwksFetchError::Fetch(GetError::TooLarge).to_string(),
-            "could not fetch the JWKS: outbound response exceeds the byte limit"
+            "the JWKS exceeds the 1048576-byte limit; remove old signing keys at the issuer"
         );
     }
 }

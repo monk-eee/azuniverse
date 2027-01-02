@@ -2,8 +2,9 @@
 //! come from `LocalIssuer`; nothing sleeps on wall time.
 
 use std::error::Error;
-use std::sync::Arc;
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, UNIX_EPOCH};
 
 use axum::Router;
@@ -66,7 +67,13 @@ impl Upstream {
             }),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-        let uri = Uri::try_from(format!("http://{}/keys", listener.local_addr()?).as_str())?;
+        let uri = Uri::try_from(
+            format!(
+                "http://{}/keys?marker=private-query",
+                listener.local_addr()?
+            )
+            .as_str(),
+        )?;
         tokio::spawn(async move { axum::serve(listener, app).await });
         Ok(Self {
             uri,
@@ -147,13 +154,16 @@ fn validator(
     clock: &tick::Clock,
     options: RemoteJwksOptions,
 ) -> Result<RemoteJwksValidator, Box<dyn Error + Send + Sync>> {
+    validator_at(&upstream.uri, clock, options)
+}
+
+fn validator_at(
+    uri: &Uri,
+    clock: &tick::Clock,
+    options: RemoteJwksOptions,
+) -> Result<RemoteJwksValidator, Box<dyn Error + Send + Sync>> {
     let client = azuniverse_http::client(clock, Duration::from_secs(2))?;
-    let cache = Arc::new(JwksCache::new(
-        client,
-        upstream.uri.clone(),
-        clock.clone(),
-        options,
-    )?);
+    let cache = Arc::new(JwksCache::new(client, uri.clone(), clock.clone(), options)?);
     let config = ValidatorConfig {
         mode: ValidationMode::Jwks,
         issuers: vec![format!("{BASE}/t/v2.0")],
@@ -304,6 +314,115 @@ async fn exhausted_retries_and_unknown_key_storms_keep_the_last_valid_keys() -> 
     }
     assert_eq!(upstream.calls(), 4, "further unknown keys are rate limited");
     validator.validate(&token(&known)?).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn failed_refreshes_warn_once_without_exposing_request_details() -> TestResult {
+    #[derive(Clone, Default)]
+    struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for LogBuffer {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0
+                .lock()
+                .map_err(|_| io::Error::other("log buffer lock poisoned"))?
+                .write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let logs = LogBuffer::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    tracing::subscriber::set_global_default(subscriber)?;
+    let read_logs = |uri: &Uri| -> Result<String, Box<dyn Error + Send + Sync>> {
+        let (base, _) = uri.clone().into_parts();
+        let origin = base
+            .ok_or("expected a loopback origin")?
+            .origin()
+            .to_string();
+        let captured = String::from_utf8(std::mem::take(
+            &mut *logs.0.lock().map_err(|_| "log buffer lock poisoned")?,
+        ))?;
+        Ok(captured
+            .lines()
+            .filter(|line| line.contains(&format!("issuer={origin} ")))
+            .collect::<Vec<_>>()
+            .join("\n"))
+    };
+    let (known, stranger) = (issuer()?, issuer()?);
+    let oversized = "x".repeat(azuniverse_identity::MAX_JWKS_BYTES + 1);
+
+    for (status, body, reason) in [
+        (StatusCode::OK, oversized, "1048576-byte limit"),
+        (StatusCode::SERVICE_UNAVAILABLE, String::new(), "503"),
+    ] {
+        let upstream = Upstream::start(vec![ok(&known), (status, body)], true).await?;
+        let validator = validator(
+            &upstream,
+            &host_timers(),
+            RemoteJwksOptions {
+                retries: 0,
+                ..options()
+            },
+        )?;
+        upstream.release(1);
+        validator.cache().refresh().await?;
+        let unknown = token(&stranger)?;
+        let mut results = Box::pin(join_all((0..16).map(|_| validator.validate(&unknown))));
+        tokio::select! {
+            waited = upstream.wait_for(2) => waited?,
+            _ = &mut results => return Err("validation finished before the refresh answered".into()),
+        }
+        upstream.release(1);
+        for result in results.await {
+            assert!(result.is_err());
+        }
+        assert!(validator.validate(&unknown).await.is_err());
+        validator.validate(&token(&known)?).await?;
+        let captured = read_logs(&upstream.uri)?;
+        assert_eq!(
+            captured.matches("JWKS refresh failed").count(),
+            1,
+            "{reason}: {captured}"
+        );
+        assert!(captured.contains(reason), "{captured}");
+        assert!(captured.contains("http://127.0.0.1:"), "{captured}");
+        assert!(!captured.contains("private-query") && !captured.contains(&unknown));
+    }
+
+    // Reserve a port without listening so connection attempts cannot reach a server.
+    let socket = tokio::net::TcpSocket::new_v4()?;
+    socket.bind("127.0.0.1:0".parse()?)?;
+    let uri = Uri::try_from(format!("http://{}/keys", socket.local_addr()?).as_str())?;
+    let validator = validator_at(
+        &uri,
+        &host_timers(),
+        RemoteJwksOptions {
+            retries: 0,
+            ..options()
+        },
+    )?;
+    let unknown = token(&stranger)?;
+    assert!(validator.validate(&unknown).await.is_err());
+    assert!(validator.validate(&unknown).await.is_err());
+    let captured = read_logs(&uri)?;
+    assert_eq!(
+        captured.matches("JWKS refresh failed").count(),
+        1,
+        "{captured}"
+    );
+    assert!(
+        captured.contains("outbound HTTP transport failed"),
+        "{captured}"
+    );
     Ok(())
 }
 
