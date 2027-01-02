@@ -232,7 +232,7 @@ The table lists direct Azuniverse pins from the tagged manifests for
 [Azuifer 0.7.0](https://github.com/monk-eee/azuifer/blob/v0.7.0/Cargo.toml),
 [Azcipher 0.3.0](https://github.com/monk-eee/azcipher/blob/v0.3.0/Cargo.toml),
 [Azbus 0.3.0](https://github.com/monk-eee/azbus/blob/v0.3.0/Cargo.toml),
-[Azguard 0.4.0](https://github.com/monk-eee/azguard/blob/v0.4.0/Cargo.toml),
+[Azguard 0.4.1](https://github.com/monk-eee/azguard/blob/v0.4.1/Cargo.toml),
 [Azcrate 0.2.0](https://github.com/monk-eee/azcrate/blob/v0.2.0/Cargo.toml),
 [Azforge 0.1.7](https://github.com/monk-eee/azforge/blob/v0.1.7/Cargo.toml) and
 [Azredit 0.1.0](https://github.com/monk-eee/azredit/blob/v0.1.0/azredit/token-checker/Cargo.toml).
@@ -243,7 +243,7 @@ The table lists direct Azuniverse pins from the tagged manifests for
 | **[`azuifer`](https://github.com/monk-eee/azuifer)** | **Azure Storage** | Blob (block/append/page, leases, snapshots, SAS, conditional headers), Queue (peek/enqueue/visibility TTL), Table (OData query/batch), DFS (ADLS Gen2), and Azure Files — drop-in Azurite-compatible replacement built on `arty` + SQLite WAL | `10000` Blob, `10001` Queue, `10002` Table, `10003` DFS, `10004` Files, `10005` admin | [0.7.0](https://github.com/monk-eee/azuifer/releases/tag/v0.7.0): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azuifer`), `ghcr.io` image | `=0.4.0`: `clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`, `trace`; dev `=0.4.0`: `testkit` |
 | **[`azcipher`](https://github.com/monk-eee/azcipher)** | **Azure Key Vault** | Secrets (versioning, soft-delete, purge, expiry), Cryptographic Keys (RSA/EC generate, sign/verify, wrap/unwrap, encrypt/decrypt), and Certificates over HTTPS using its own local dev CA | `10020` vault (HTTPS), `10021` admin | [0.3.0](https://github.com/monk-eee/azcipher/releases/tag/v0.3.0): crates.io (`azcipher-server`), 6 native archives, Homebrew (`monk-eee/tap/azcipher`), `ghcr.io` image | `=0.4.0`: `clock`, `discovery`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls` |
 | **[`azbus`](https://github.com/monk-eee/azbus)** | **Azure Service Bus** | Native AMQP 1.0 + HTTP/AtomPub management & WebSockets: queues, topics, subscriptions, SQL/correlation filter rules, sessions, PeekLock/ReceiveAndDelete, scheduled delivery, and Dead-Letter Queues (DLQ) with host discovery opt-in | `10040` AMQP/AMQPS, `10041` HTTP/AtomPub/WS, `10042` admin | [0.3.0](https://github.com/monk-eee/azbus/releases/tag/v0.3.0): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azbus`), `ghcr.io` image | `=0.4.0`: `clock`, `events`, `faults`, `http`, `identity`, `runtime`, `seed`, `store`, `tls`; dev `=0.4.0`: `bench` |
-| **[`azguard`](https://github.com/monk-eee/azguard)** | **Microsoft Entra ID** | Pure-Rust `ring` RS256 OIDC discovery & JWKS, OAuth 2.0 (client credentials, auth code + PKCE `S256` with persona picker, rotating refresh tokens, device code, On-Behalf-Of `jwt-bearer`), App Service/IMDS Managed Identity, group overage + opt-in Graph shim, CAE instant revocation, live key rotation — verified with MISE 2.7.0 and all 5 official Azure SDKs | `10050` OIDC/OAuth/MI, `10051` admin | [0.4.0](https://github.com/monk-eee/azguard/releases/tag/v0.4.0): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azguard`), `ghcr.io` image | `=0.4.0`: `clock`, `faults`, `runtime`, `seed`, `store`, `tls`; dev `=0.4.0`: `bench`, `identity` |
+| **[`azguard`](https://github.com/monk-eee/azguard)** | **Microsoft Entra ID** | Pure-Rust `ring` RS256 OIDC discovery & JWKS, OAuth 2.0 (client credentials, auth code + PKCE `S256` with persona picker, rotating refresh tokens, device code, On-Behalf-Of `jwt-bearer`), App Service/IMDS Managed Identity, group overage + opt-in Graph shim, CAE instant revocation, live key rotation — verified with MISE 2.7.0 and all 5 official Azure SDKs | `10050` OIDC/OAuth/MI, `10051` admin | [0.4.1](https://github.com/monk-eee/azguard/releases/tag/v0.4.1): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azguard`), `ghcr.io` image | `=0.4.0`: `clock`, `faults`, `runtime`, `seed`, `store`, `tls`; dev `=0.4.0`: `bench`, `identity` |
 | **[`azcrate`](https://github.com/monk-eee/azcrate)** | **Azure Container Registry (ACR)** | OCI Distribution v2 (`/v2/*` push/pull, chunked uploads, referrers/ORAS artifacts, multi-arch image indexes), ACR data APIs (`/acr/v1/*`), streaming upstream proxy, seeding, faults, and bearer auth against `Azguard` | `10060` OCI v2 / ACR, `10061` admin | [0.2.0](https://github.com/monk-eee/azcrate/releases/tag/v0.2.0): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azcrate`), `ghcr.io` image | `=0.4.0`: `clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `tls`, `trace`; dev `=0.4.0`: `testkit` |
 | **[`azforge`](https://github.com/monk-eee/azforge)** | **GitHub and Azure Repos** | Clone, fetch and push with Git. [Browse files and commits](docs/local-stack.md#optional-local-git-with-azforge) in Azuniverse. | `10070` Git and APIs, `10071` admin | [0.1.7](https://github.com/monk-eee/azforge/releases/tag/v0.1.7): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azforge`), `ghcr.io` image | `=0.4.0`: `clock`, `discovery`, `identity`, `runtime`, `seed`, `tls` |
 | **[`azredit`](https://github.com/monk-eee/azredit)** | **Azure Cache for Redis** | A fork of Redis 6.0.20, the version Azure runs, with Azure's behaviour: Microsoft Entra sign-in with the token's object ID as the username, access policies, optional access keys, blocked commands, and connections that close when their token expires. TLS only, in a Linux container, tested with Azguard tokens and against a real Azure recording | `6380` TLS, Azure's own port | [0.1.0](https://github.com/monk-eee/azredit/releases/tag/v0.1.0): `ghcr.io` image | `=0.4.1`: `clock`, `http`, `identity`, `runtime` |
@@ -302,7 +302,7 @@ jobs:
           AZBUS_ADMIN_BIND: same
         ports: [10040:10040, 10041:10041, 10042:10042]
       azguard:
-        image: ghcr.io/monk-eee/azguard:0.4.0
+        image: ghcr.io/monk-eee/azguard:0.4.1
         ports: [10050:10050, 10051:10051]
     steps:
       - uses: actions/checkout@v4
@@ -345,7 +345,7 @@ resources:
         AZBUS_ADMIN_BIND: same
       ports: [10040:10040, 10041:10041, 10042:10042]
     - container: azguard
-      image: ghcr.io/monk-eee/azguard:0.4.0
+      image: ghcr.io/monk-eee/azguard:0.4.1
       ports: [10050:10050, 10051:10051]
 
 services:
@@ -413,7 +413,7 @@ See the [platform specification](docs/specs/azuniverse.md) for the full design, 
 
 ## Run checks locally
 
-Rust workspace checks use the [pinned toolchain](rust-toolchain.toml) (Rust `1.100.0`, 2024 edition):
+Rust workspace checks use the [pinned toolchain](rust-toolchain.toml) (Rust `1.101.0`, 2024 edition):
 
 ```sh
 cargo fmt --all -- --check

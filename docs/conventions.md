@@ -20,7 +20,7 @@ keeping Azure service semantics out of the platform core.
 | Private security & conduct reporting | [Security](../SECURITY.md), [Conduct](../CODE_OF_CONDUCT.md) |
 | LF line endings & ignore rules | [Attributes](../.gitattributes), [Ignore rules](../.gitignore) |
 | Pinned Rust 2024 toolchain & formatting | [Toolchain](../rust-toolchain.toml), [Formatting](../rustfmt.toml) |
-| Cargo workspace, MSRV `1.100`, strict lints & lockfile | [Root manifest](../Cargo.toml), [ADR-0003](adr.d/0003-workspace-and-clock-crate.md) |
+| Cargo workspace, MSRV `1.101`, strict lints & lockfile | [Root manifest](../Cargo.toml), [ADR-0003](adr.d/0003-workspace-and-clock-crate.md) |
 | Public-source dependency & license policy | [deny.toml](../deny.toml) |
 | Portable stdlib docs/ADR, file-size & package-input audits | [Docs audit](../scripts/audit-docs.py), [File-size audit](../scripts/audit-file-size.py), [Package audit](../scripts/audit-packages.py), [Tests](../scripts/test_audits.py) |
 | Isolated pre-commit hooks | [Hook configuration](../.pre-commit-config.yaml) |

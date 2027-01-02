@@ -152,7 +152,7 @@ where
         timed_out: measured.timed_out,
         elapsed_ns,
         latencies: latencies(&mut measured.samples),
-        ops_per_second: (elapsed_ns > 0).then(|| succeeded as f64 * 1e9 / elapsed_ns as f64),
+        ops_per_second: (elapsed_ns > 0).then_some(succeeded as f64 * 1e9 / elapsed_ns as f64),
     })
 }
 
