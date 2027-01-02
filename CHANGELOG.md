@@ -20,6 +20,12 @@ instead of stopping the stack. `up` now passes every product
 `azuniverse-tls` adds `LocalCa::issue_server_for`, which takes a leaf lifetime,
 and `azuniverse-discovery` adds the launch entries.
 
+Azredit 0.2.0 adds an image that emulates Azure Managed Redis, the service new
+Azure customers get, beside the Azure Cache for Redis image. The family table,
+architecture diagram and
+[local stack guide](docs/local-stack.md#optional-azure-redis-with-azredit)
+describe both.
+
 ## [0.4.2] - 2027-01-02
 
 **Upgrading from 0.4.1:** replace the `azuniverse` binary, or move a product's
@@ -32,7 +38,7 @@ token is refused as `KeysUnavailable` rather than as an unknown key.
 
 Azredit, the family's Azure Cache for Redis emulator, joins the
 [family table](README.md#the-az-family), the architecture diagram and the
-[local stack guide](docs/local-stack.md#optional-azure-cache-for-redis-with-azredit).
+[local stack guide](docs/local-stack.md#optional-azure-redis-with-azredit).
 It is a Redis 6.0.20 fork in a container, so `docs/family.toml` can now name a
 product's `manifest` when its Azuniverse pins aren't in a root `Cargo.toml`.
 
@@ -561,7 +567,7 @@ warnings as errors, use `ASSETS` and `BINARY_ASSETS` to measure the payload.
 
 ## [0.3.1] - 2026-12-18
 
-- **Live Authenticated Storage Explorer, Queue Visibility, File Downloads & Universal Discovery ([ADR-0013](docs/adr.d/0013-live-storage-explorer-and-queue-visibility.md) â€” `Accepted`, `#76`):**
+- **Live Authenticated Storage Explorer, Queue Visibility, File Downloads & Universal Discovery ([ADR-0013](docs/adr.d/0013-live-storage-explorer-and-queue-visibility.md) — `Accepted`, `#76`):**
   - **Host-side loopback Azure Storage `SharedKey` / `SharedKeyLite` signing (`crates/azuniverse/src/storage_auth.rs`):** Signs unsigned `/ui/api/explore/azuifer/...` calls server-side using `ring` HMAC-SHA256 and `host.clock.now()` (`TestClock`-aligned `x-ms-date`) so Storage Explorer works live against default authenticated `azuifer serve` without exposing keys to the browser or logs.
   - **5-service Storage Explorer & file downloads (`crates/azuniverse-ui/assets/views/storage.js`):** Added full **Blobs**, **Queues**, **Tables**, **Data Lake (DFS)**, and **Azure Files** tabs with binary **Download** across Blobs, DFS, and Files; `<input type="file">` blob uploads (`<= 1 MiB`); live Storage Queue approximate message counts (`x-ms-approximate-messages-count`), non-destructive peek (32), auto-Base64 decode + pretty JSON, message download, enqueue/dequeue/clear/delete, and 3 s auto-refresh.
   - **Real Service Bus Queue / Topic / Subscription Explorer (`crates/azuniverse-ui/assets/views/servicebus.js`):** Wired directly to `azbus`'s AtomPub REST API (`servicebus-http`: `/$Resources/Queues`, `/$Resources/Topics`, `/{topic}/Subscriptions`, live `<CountDetails>` active/DLQ/scheduled badges), non-destructive `/admin/peek/{entity}` active/DLQ message inspection, message download, send/pop, and 3 s auto-refresh.
@@ -571,11 +577,11 @@ warnings as errors, use `ASSETS` and `BINARY_ASSETS` to measure the payload.
 
 ## [0.3.0] - 2026-12-18
 
-- **Lightweight Modern Azuniverse UI & Full-Family Resource Explorers ([ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md) â€” `Accepted`, `#60`, `#62`, `#63`, `#64`):**
+- **Lightweight Modern Azuniverse UI & Full-Family Resource Explorers ([ADR-0012](docs/adr.d/0012-modern-lightweight-azuniverse-ui.md) — `Accepted`, `#60`, `#62`, `#63`, `#64`):**
   - **`azuniverse` host explorer proxy & control-plane APIs (`#62`):** Added loopback-only HTTP/HTTPS explorer proxy (`/ui/api/explore/{service}/{*path}`, trusting `HostState.ca_bundle` via `rustls`/`ring`), enforcing registry-only targets (`404`), loopback-only destinations (`403`), path-traversal rejection (`400`), `x-azuniverse-ui` header on mutations (`403`), upstream `3xx` redirect refusal (`502`), `1 MiB` response preview cap (`413`), header allowlists, and zero secret/`Authorization` logging; added `GET /ui/api/fleet` (live health probes + 5-product family catalog with launch hints + clock/fault/checkpoint summaries) and `GET /ui/api/traces` (merged, filtered redacted trace stream).
-  - **`azuniverse-ui` modern dark/light workbench & 5 product explorers (`#63`, `#64`):** Replaced the legacy 5-tab panel with pure vanilla ES modules (`115.1 KiB` total embedded payload <= `150 KiB` `MAX_ASSET_BUDGET_BYTES` budget, zero Node/npm/bundlers, strict CSP, `textContent`-only DOM, zero secret persistence), featuring a dark/light theme shell, collapsible left rail, persistent UTC ISO-8601 `TestClock` bar, `Ctrl/Cmd+K` command palette, Fleet Overview, Unified Trace Stream, Fault Studio (`RuleSpec` presets + builder), Checkpoints, embedded `96Ã—96` transparent PNG Azuniverse octopus mascot logo & favicon (`/ui/logo.png` via `BinaryAsset` / `BINARY_ASSETS` / `binary_asset()`), and protocol explorers for **Storage** (`azuifer`), **Key Vault** (`azcipher`, masked click-to-reveal secrets), **Service Bus** (`azbus`, send/peek/DLQ), **Entra ID** (`azguard`, RS256 token mint, in-memory JWT decode, JWKS rotation, CAE revocation), and **Container Registry** (`azcrate`, OCI v2 catalog/tags/manifests).
+  - **`azuniverse-ui` modern dark/light workbench & 5 product explorers (`#63`, `#64`):** Replaced the legacy 5-tab panel with pure vanilla ES modules (`115.1 KiB` total embedded payload <= `150 KiB` `MAX_ASSET_BUDGET_BYTES` budget, zero Node/npm/bundlers, strict CSP, `textContent`-only DOM, zero secret persistence), featuring a dark/light theme shell, collapsible left rail, persistent UTC ISO-8601 `TestClock` bar, `Ctrl/Cmd+K` command palette, Fleet Overview, Unified Trace Stream, Fault Studio (`RuleSpec` presets + builder), Checkpoints, embedded `96×96` transparent PNG Azuniverse octopus mascot logo & favicon (`/ui/logo.png` via `BinaryAsset` / `BINARY_ASSETS` / `binary_asset()`), and protocol explorers for **Storage** (`azuifer`), **Key Vault** (`azcipher`, masked click-to-reveal secrets), **Service Bus** (`azbus`, send/peek/DLQ), **Entra ID** (`azguard`, RS256 token mint, in-memory JWT decode, JWKS rotation, CAE revocation), and **Container Registry** (`azcrate`, OCI v2 catalog/tags/manifests).
 - **Microsoft Oxidizer & dependency lockstep upgrades (`#51`, `#52`, `#54`, `#61`):** Upgraded workspace Oxidizer crates to `arty 0.8`, `arty_tokio 0.4`, `anyspawn 0.13`, `seismograph 0.7`, `tick 0.11`, `bytesbuf 0.16`, `fetch 0.23`, `fetch_hyper 0.14`, `seatbelt 0.14`, `seatbelt_http 0.15`, `templated_uri 0.8`, and `uniflight 0.11`, plus `rustls`, `p12-keystore`, `rcgen`, and `sysinfo 0.40`.
-- **Full 5-emulator family documentation & port registry (`#50`, `#57`, `#58`, `#59`):** Reserved port blocks for Azbus (`10040`â€“`10042`), Azguard (`10050`â€“`10051`), and Azcrate (`10060`â€“`10061`), refreshed the high-level architecture diagram, and added dual-mode local stack examples.
+- **Full 5-emulator family documentation & port registry (`#50`, `#57`, `#58`, `#59`):** Reserved port blocks for Azbus (`10040`–`10042`), Azguard (`10050`–`10051`), and Azcrate (`10060`–`10061`), refreshed the high-level architecture diagram, and added dual-mode local stack examples.
 
 ## [0.2.1] - 2026-12-08
 

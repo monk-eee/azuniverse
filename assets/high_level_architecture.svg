@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="293" viewBox="0 0 1812 552" role="img" aria-labelledby="title description">
   <title id="title">Azuniverse platform and standalone emulators</title>
-  <desc id="description">Apps use official SDKs and protocol clients to connect directly to seven standalone emulators: Azuifer for Storage, Azcipher for Key Vault, Azguard for Microsoft Entra ID, Azcrate for Azure Container Registry (OCI v2), Azbus for Service Bus, Azforge for GitHub and Azure Repos over Git, and Azredit, a Redis 6.0 fork, for Azure Cache for Redis over TLS with Entra sign-in. Azcipher can ask Azguard for a caller's groups over Microsoft Graph when that is turned on. Each emulator pins the Azuniverse Rust libraries it uses; Azredit uses them only in its token checker. The separately installed Azuniverse host uses those libraries for a local token issuer, CA, discovery and the Workbench UI; `azuniverse up` can start Azuifer, Azbus, Azguard and Azforge, and products register with the host using its admin token when they opt in. An Event Grid emulator is planned.</desc>
+  <desc id="description">Apps use official SDKs and protocol clients to connect directly to seven standalone emulators: Azuifer for Storage, Azcipher for Key Vault, Azguard for Microsoft Entra ID, Azcrate for Azure Container Registry (OCI v2), Azbus for Service Bus, Azforge for GitHub and Azure Repos over Git, and Azredit for Azure Managed Redis and Azure Cache for Redis over TLS with Entra sign-in. Azcipher can ask Azguard for a caller's groups over Microsoft Graph when that is turned on. Each emulator pins the Azuniverse Rust libraries it uses; Azredit uses them only in its token checker. The separately installed Azuniverse host uses those libraries for a local token issuer, CA, discovery and the Workbench UI; `azuniverse up` can start Azuifer, Azbus, Azguard and Azforge, and products register with the host using its admin token when they opt in. An Event Grid emulator is planned.</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M0 0 L8 4 L0 8 Z" fill="#334155"/>
@@ -41,7 +41,7 @@
     <text class="label start" x="562" y="191">OIDC / OAuth 2.0</text>
     <text class="label start" x="774" y="191">OCI v2 / ACR</text>
     <text class="label start" x="986" y="191">AMQP 1.0</text>
-    <text class="label start" x="1198" y="191">RESP / TLS 6380</text>
+    <text class="label start" x="1198" y="191">RESP / TLS</text>
     <path class="flow" d="M1402 154 V216"/>
     <text class="label start" x="1410" y="191">Git HTTP / REST</text>
 
@@ -77,8 +77,8 @@
 
     <rect class="panel product" x="1092" y="216" width="206" height="112" rx="10"/>
     <text class="heading" x="1195" y="248">Azredit</text>
-    <text class="copy" x="1195" y="276">Azure Cache for Redis</text>
-    <text class="label" x="1195" y="304">Redis 6.0 fork, Entra sign-in</text>
+    <text class="copy" x="1195" y="276">Azure Redis</text>
+    <text class="label" x="1195" y="304">Managed Redis, Cache for Redis</text>
 
     <path class="flow optional" d="M400 328 C400 362 500 362 500 332"/>
     <text class="label" x="450" y="378">Microsoft Graph</text>
