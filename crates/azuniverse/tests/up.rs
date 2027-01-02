@@ -42,7 +42,7 @@ fn main() -> ExitCode {
             }
         };
     }
-    let tests: [Case; 3] = [
+    let tests: [Case; 4] = [
         (
             "up_launches_products_fans_out_the_clock_and_stops_them",
             up_launches_products_fans_out_the_clock_and_stops_them,
@@ -54,6 +54,10 @@ fn main() -> ExitCode {
         (
             "up_reports_incompatible_controls_before_starting",
             up_reports_incompatible_controls_before_starting,
+        ),
+        (
+            "up_issues_product_certificates_the_explorer_trusts",
+            up_issues_product_certificates_the_explorer_trusts,
         ),
     ];
     let mut failed = 0;
@@ -147,9 +151,14 @@ fn up_launches_products_fans_out_the_clock_and_stops_them() -> TestResult {
         );
     }
     assert!(
-        lines.contains(
-            "args serve --shutdown-on-stdin-eof --in-memory --test-clock=2026-01-01T00:00:00.000Z --fault-injection"
-        ),
+        lines.contains("args serve --shutdown-on-stdin-eof --in-memory --location "),
+        "{lines}"
+    );
+    assert!(
+        lines.contains(&format!(
+            "{}{PRODUCT} --test-clock=2026-01-01T00:00:00.000Z --fault-injection",
+            std::path::MAIN_SEPARATOR
+        )),
         "{lines}"
     );
     assert!(
@@ -190,6 +199,8 @@ fn up_reports_incompatible_controls_before_starting() -> TestResult {
             "fake-product,limited,azcipher,azcrate",
             "--test-clock=2026-01-01T00:00:00Z",
             "--fault-injection",
+            "--product-setting",
+            "azcrate.registry=http://127.0.0.1:5000",
             "--location",
         ])
         .arg(&location)
@@ -246,24 +257,104 @@ fn up_fails_for_missing_or_crashing_products() -> TestResult {
     assert!(!crashed.status.success());
     assert!(String::from_utf8(crashed.stderr)?.contains("exited unexpectedly"));
     assert!(fs::read_to_string(&log)?.contains("exit 3"));
-    for (name, hint) in [("azcipher", "--insecure-http"), ("azcrate", "--registry")] {
-        fs::copy(
-            env::current_exe()?,
-            path.join(format!("{name}{}", env::consts::EXE_SUFFIX)),
-        )?;
-        let failed = Command::new(BIN)
-            .args(up)
-            .arg(name)
-            .env("PATH", &path)
-            .env("FAKE_PRODUCT_LOG", &log)
-            .env("FAKE_PRODUCT_EXIT_CODE", "2")
-            .stdin(Stdio::null())
-            .output()?;
-        assert!(!failed.status.success());
-        let error = String::from_utf8(failed.stderr)?;
-        assert!(error.contains(name) && error.contains(hint), "{error}");
+
+    // Without its required setting, a product is skipped and the stack still runs.
+    fs::copy(
+        env::current_exe()?,
+        path.join(format!("azcrate{}", env::consts::EXE_SUFFIX)),
+    )?;
+    let skipped = Command::new(BIN)
+        .args(up)
+        .args(["azcrate", "--shutdown-on-stdin-eof"])
+        .env("PATH", &path)
+        .env("FAKE_PRODUCT_LOG", &log)
+        .stdin(Stdio::null())
+        .output()?;
+    let error = String::from_utf8(skipped.stderr)?;
+    assert!(skipped.status.success(), "{error}");
+    assert!(
+        error.contains(
+            "product azcrate: skipped; it needs --product-setting azcrate.registry=<value>"
+        ),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&log)?.matches("args ").count(), 1);
+    Ok(())
+}
+
+fn up_issues_product_certificates_the_explorer_trusts() -> TestResult {
+    let (_bin, path) = product_path()?;
+    fs::copy(
+        env::current_exe()?,
+        path.join(format!("azcipher{}", env::consts::EXE_SUFFIX)),
+    )?;
+    let data = tempfile::tempdir()?;
+    let log = data.path().join("product.log");
+    let location = data.path().join("host");
+    let host = Host::start(
+        &[
+            "up",
+            "--with",
+            "azcipher",
+            "--location",
+            path_str(&location)?,
+            "--admin-port",
+            "0",
+            "--identity-port",
+            "0",
+            "--tls-name",
+            "azcipher=extra.localhost",
+            "--shutdown-on-stdin-eof",
+        ],
+        &[
+            ("PATH", path_str(&path)?),
+            ("FAKE_PRODUCT_LOG", path_str(&log)?),
+        ],
+    )?;
+    eventually(|| {
+        let services = get(&host.admin, "/discovery/services")?.json()?;
+        Ok(services["services"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|service| service["name"] == "azcipher")))
+    })?;
+    // The explorer trusts only the host CA and checks the registered vault name.
+    let reply = get(
+        &host.admin,
+        "/ui/api/explore/azcipher/secrets?api-version=7.4",
+    )?;
+    assert_eq!(
+        (reply.status, reply.body.as_str()),
+        (200, "vault over tls"),
+        "{}",
+        reply.body
+    );
+    assert!(host.stop()?.success());
+
+    let lines = fs::read_to_string(&log)?;
+    let names = lines
+        .lines()
+        .find_map(|line| line.strip_prefix("names "))
+        .ok_or("no certificate names logged")?;
+    for name in ["*.vault.azcipher.localhost", "extra.localhost", "localhost"] {
+        assert!(names.split(',').any(|found| found == name), "{names}");
     }
-    assert_eq!(fs::read_to_string(&log)?.matches("exit 2").count(), 2);
+    let leaves = location.join("product-tls.d");
+    assert!(leaves.join("azcipher-key.pem").is_file());
+    assert!(!fs::read_to_string(leaves.join("azcipher-cert.pem"))?.contains("PRIVATE KEY"));
+    // The CA key stays in the host folder, never in a product's.
+    let mut bundles = Vec::new();
+    let mut folders = vec![location.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            } else if entry.file_name() == "local-ca.pem" {
+                bundles.push(entry.path());
+            }
+        }
+    }
+    assert_eq!(bundles, [location.join("local-ca.pem")]);
     Ok(())
 }
 
@@ -299,10 +390,8 @@ fn product(log: &str) -> io::Result<ExitCode> {
         writeln!(file, "{line}")?;
         file.flush()
     };
-    write(format!(
-        "args {}",
-        env::args().skip(1).collect::<Vec<_>>().join(" ")
-    ))?;
+    let args: Vec<String> = env::args().skip(1).collect();
+    write(format!("args {}", args.join(" ")))?;
     #[cfg(target_os = "linux")]
     write(allowed_cpus()?)?;
     if let Ok(code) = env::var("FAKE_PRODUCT_EXIT_CODE") {
@@ -327,6 +416,39 @@ fn product(log: &str) -> io::Result<ExitCode> {
         }
     });
 
+    let option = |flag: &str| {
+        args.iter()
+            .position(|arg| arg == flag)
+            .and_then(|index| args.get(index + 1))
+    };
+    let mut endpoints = Vec::new();
+    if let (Some(cert), Some(key)) = (option("--tls-cert"), option("--tls-key")) {
+        let identity = azuniverse_tls::Identity::load_pem(Path::new(cert), Path::new(key))
+            .map_err(io::Error::other)?;
+        write(format!(
+            "names {}",
+            identity.dns_names().map_err(io::Error::other)?.join(",")
+        ))?;
+        let config = Arc::new(identity.server_config().map_err(io::Error::other)?);
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let port = listener.local_addr()?.port();
+        endpoints.push(serde_json::json!({
+            "name": "vault",
+            "url": format!("https://demo.vault.azcipher.localhost:{port}"),
+            "port": port,
+        }));
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let _ = serve_tls(stream, Arc::clone(&config));
+            }
+        });
+    }
+    let name = env::current_exe()?
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(PRODUCT)
+        .to_owned();
+
     let host = env::var("AZUNIVERSE_ADMIN_URL").map_err(io::Error::other)?;
     let client = RuntimeArgs::default()
         .resolve(&RuntimeDefaults {
@@ -341,7 +463,12 @@ fn product(log: &str) -> io::Result<ExitCode> {
         .send_json(
             "POST",
             "/discovery/register",
-            &serde_json::json!({"name": PRODUCT, "admin_url": admin_url, "admin_token": token.expose()}),
+            &serde_json::json!({
+                "name": name,
+                "admin_url": admin_url,
+                "admin_token": token.expose(),
+                "endpoints": endpoints,
+            }),
         )
         .map_err(io::Error::other)?;
     write(format!("registered {}", reply.status))?;
@@ -349,6 +476,24 @@ fn product(log: &str) -> io::Result<ExitCode> {
     io::copy(&mut io::stdin().lock(), &mut io::sink())?;
     write("stopped".to_owned())?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Answers one HTTPS request with `vault over tls`.
+fn serve_tls(stream: TcpStream, config: Arc<rustls::ServerConfig>) -> io::Result<()> {
+    let connection = rustls::ServerConnection::new(config).map_err(io::Error::other)?;
+    let mut stream = rustls::StreamOwned::new(connection, stream);
+    let mut head = Vec::new();
+    let mut byte = [0; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte)?;
+        head.push(byte[0]);
+    }
+    stream.write_all(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nvault over tls",
+    )?;
+    stream.flush()?;
+    stream.conn.send_close_notify();
+    stream.flush()
 }
 
 /// Reads one request and answers `200 {}`; returns the request line.

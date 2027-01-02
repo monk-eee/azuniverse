@@ -6,7 +6,7 @@ Uses only public downloads and local servers. Subcommands:
   links             every documented link to a product's tag exists
   install DIR       download, verify and unpack the documented versions and the latest host
   services          start the README's CI service containers and wait as it says
-  workbench         run the README's commands and open both products in the Workbench
+  workbench         run the README's `up` command and open both products in the Workbench
 """
 
 from __future__ import annotations
@@ -95,18 +95,11 @@ def workbench_block(readme: str) -> str:
 
 
 def workbench_host(readme: str) -> str:
-    """The host command the README's Workbench block starts, after it shares the admin token."""
-    hosts = re.findall(r"^azuniverse serve .+$", workbench_block(readme), re.M)
+    """The `up` command the README's Workbench block runs, after it shares the admin token."""
+    hosts = re.findall(r"^azuniverse up .+$", workbench_block(readme), re.M)
     if len(hosts) != 1:
-        raise DocsError(f"expected one host command in the README's Workbench commands, found {hosts}")
+        raise DocsError(f"expected one `azuniverse up` command in the README's Workbench commands, found {hosts}")
     return hosts[0]
-
-
-def workbench_commands(readme: str) -> list[str]:
-    commands = re.findall(r"^AZUNIVERSE_ADMIN_URL=\S+ az\w+ serve .+$", readme, re.M)
-    if len(commands) != 2:
-        raise DocsError(f"expected two Workbench commands in the README, found {commands}")
-    return commands
 
 
 def links() -> None:
@@ -226,9 +219,8 @@ def workbench() -> None:
         token_file.write_text(token, encoding="ascii")
         env = {TOKEN_VARIABLE: str(token_file)}
         try:
-            for command in [host, *workbench_commands(readme)]:
-                processes.append(start(command, env))
-                wait_for("http://127.0.0.1:10010/readyz")
+            processes.append(start(host, env))
+            wait_for("http://127.0.0.1:10010/readyz")
             for page, url in pages.items():
                 wait_for(url, f"the Workbench's {page} page", token)
         finally:

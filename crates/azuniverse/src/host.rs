@@ -75,12 +75,16 @@ pub struct Running {
     /// The admin token, and the file it is in.
     pub admin_auth: AdminAuth,
     pub shutdown: Shutdown,
-    pub state: Arc<HostState>,
     servers: Vec<exec::JoinHandle<io::Result<()>>>,
-    _data: ca::DataDir,
+    data: ca::DataDir,
 }
 
 impl Running {
+    /// The host's data directory: `--location`, or a private temporary one with `--in-memory`.
+    pub fn data_path(&self) -> &std::path::Path {
+        &self.data.path
+    }
+
     /// Stops the listeners and waits for in-flight requests to finish.
     ///
     /// # Errors
@@ -335,9 +339,8 @@ pub async fn start(
         location: config.location.clone(),
         admin_auth,
         shutdown,
-        state,
         servers,
-        _data: data,
+        data,
     })
 }
 

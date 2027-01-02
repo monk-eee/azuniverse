@@ -202,25 +202,27 @@ Azure's TLS port `6380` inside a Linux container, not in a block of ten. Every
 Azredit build signs in with tokens from a real Azguard container and replays a
 [recording from a real Azure cache](https://github.com/monk-eee/azredit/tree/main/azredit/tests/recordings).
 
-Start Azcipher 0.3.0 and Azcrate 0.2.0 separately. `up` can't pass the
-required TLS choice or registry address, so including either in `--with`
-stops the stack. The host and both products share one private admin token:
-create the file once, then run the host and each product in its own POSIX
-shell, exporting the file's path in each shell first. The host takes its token
-from the file, each product sends it when it registers, and the Workbench asks
-for it. Replace `http://127.0.0.1:5000` with your running local registry.
+`azuniverse up` starts Azcipher 0.3.0 and Azcrate 0.2.0 over HTTPS on
+loopback. It issues each a short-lived certificate from the host's local CA
+that also names Azcipher's vault hosts, so the Workbench opens both, and SDKs
+do once they trust that CA as `azuniverse env` sets up. Azcrate mirrors an
+upstream OCI registry that only you can choose, so pass its origin; without
+it, `up` skips Azcrate with a message and starts the rest. Azcipher keeps its
+sign-in unless you turn it off, which the Workbench's Key Vault page needs.
+The host and both products share one private admin token, which the Workbench
+asks for: create the file once, then run the commands in a POSIX shell.
+Replace `http://127.0.0.1:5000` with your running local registry.
 
 ```sh
 (umask 077 && openssl rand -hex 32 > azuniverse-admin-token)
 export AZUNIVERSE_ADMIN_TOKEN_FILE="$PWD/azuniverse-admin-token"
-azuniverse serve --in-memory
-AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http --auth off
-AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --allow-insecure-http --registry http://127.0.0.1:5000
+azuniverse up --with azcipher,azcrate --in-memory --product-setting azcipher.auth=off --product-setting azcrate.registry=http://127.0.0.1:5000
 ```
 
-Use these only on loopback with synthetic data: both serve plain HTTP without sign-in.
-SDKs that insist on HTTPS need each product's own HTTPS setup, which the
-Workbench can't open yet.
+Use `azcipher.auth=off` only on loopback with synthetic data.
+See [`up`](crates/azuniverse/README.md#up) for the settings each product takes
+and how to add certificate names
+([ADR-0033](docs/adr.d/0033-issue-product-certificates-from-the-host-ca.md)).
 
 See [product host names and admin requests](docs/local-stack.md#product-host-names-and-admin-requests)
 if a custom name gets `403` or an Azguard admin POST gets `415`.

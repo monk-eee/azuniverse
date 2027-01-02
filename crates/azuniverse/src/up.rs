@@ -142,13 +142,18 @@ pub async fn run(
     account_key: AccountKey,
 ) -> Result<(), AppError> {
     validate_names(&args.with)?;
+    let plan = crate::launch::plan(&args.with, &args.product_settings, &args.tls_names)?;
+    for message in &plan.skipped {
+        print_error(format_args!("azuniverse: {message}"));
+    }
     #[expect(
         clippy::disallowed_methods,
         reason = "`up` resolves products on the host PATH once at startup"
     )]
     let search_path = std::env::var_os("PATH");
     let mut programs = Vec::new();
-    for name in &args.with {
+    for launch in &plan.launches {
+        let name = &launch.name;
         let program = find_on_path(name, search_path.as_deref())
             .ok_or_else(|| ohno::app_err!("product `{name}` was not found on PATH"))?;
         programs.push((name.clone(), program));
@@ -164,11 +169,31 @@ pub async fn run(
         args.host.shutdown_on_stdin_eof,
     )));
 
-    let (exits, mut exited) = mpsc::channel::<Exit>(programs.len());
+    let data = running.data_path().to_path_buf();
+    let launches = plan.launches;
+    let issued = exec::spawn_blocking(move || {
+        crate::launch::prepare(&data, &launches).map(|options| (launches, options))
+    })
+    .await
+    .into_app_err("certificate task stopped");
+    let (launches, certificates) = match issued.and_then(|issued| issued) {
+        Ok(issued) => issued,
+        Err(problem) => {
+            let _ = running.finish().await;
+            return Err(problem);
+        }
+    };
+
+    let (exits, mut exited) = mpsc::channel::<Exit>(programs.len().max(1));
     let mut products = Vec::new();
     let mut failure = None;
-    for (name, program) in programs {
-        match launch(&name, &program, &flags, &running).await {
+    for (((name, program), launch), tls) in programs.into_iter().zip(&launches).zip(certificates) {
+        let options = Options {
+            flags: &flags,
+            settings: &launch.settings,
+            tls: &tls,
+        };
+        match self::launch(&name, &program, &options, &running).await {
             Ok(mut child) => {
                 let stdin = child.stdin.take();
                 let (kill, killed) = oneshot::channel();
@@ -202,11 +227,9 @@ pub async fn run(
     if failure.is_none() {
         tokio::select! {
             () = running.shutdown.wait() => {}
-            exit = exited.recv() => {
-                if let Some((name, status)) = exit {
-                    failure = Some(unexpected_exit(&name, status, &running.state));
-                    products.retain(|product| product.name != name);
-                }
+            Some((name, status)) = exited.recv() => {
+                failure = Some(unexpected_exit(&name, status));
+                products.retain(|product| product.name != name);
             }
         }
     }
@@ -224,23 +247,32 @@ pub async fn run(
     }
 }
 
+/// What `up` passes one product besides the host's URLs and credential.
+struct Options<'a> {
+    flags: &'a [String],
+    settings: &'a [String],
+    tls: &'a [std::ffi::OsString],
+}
+
 async fn launch(
     name: &str,
     program: &Path,
-    flags: &[String],
+    options: &Options<'_>,
     running: &host::Running,
 ) -> Result<Child, AppError> {
     let mut command = Command::new(program);
     command.arg("serve").arg("--shutdown-on-stdin-eof");
-    match &running.location {
-        Some(location) => {
-            command.arg("--location").arg(location.join(name));
-        }
-        None => {
-            command.arg("--in-memory");
-        }
+    // Under --in-memory the location is the host's temporary directory, where a
+    // product that still writes files, such as a local CA, keeps them.
+    if running.location.is_none() {
+        command.arg("--in-memory");
     }
-    command.args(flags);
+    command
+        .arg("--location")
+        .arg(running.data_path().join(name));
+    command.args(options.flags);
+    command.args(options.settings);
+    command.args(options.tls);
     command.env(ADMIN_URL_ENV, &running.admin_url);
     command.env_remove("AZUNIVERSE_ADMIN_TOKEN");
     command.env_remove("AZUNIVERSE_ADMIN_TOKEN_FILE");
@@ -271,38 +303,9 @@ async fn launch(
     Ok(child)
 }
 
-fn startup_hint(name: &str, state: &host::HostState) -> &'static str {
-    let hint = match name {
-        "azcipher" => "; check whether it needs a TLS option or --insecure-http",
-        "azcrate" => "; check whether it needs --registry <ORIGIN>",
-        _ => return "",
-    };
-    if state.registry.snapshot().is_ok_and(|snapshot| {
-        !snapshot
-            .services
-            .iter()
-            .any(|service| service.name.eq_ignore_ascii_case(name))
-    }) {
-        hint
-    } else {
-        ""
-    }
-}
-
-fn unexpected_exit(
-    name: &str,
-    status: std::io::Result<ExitStatus>,
-    state: &host::HostState,
-) -> AppError {
+fn unexpected_exit(name: &str, status: std::io::Result<ExitStatus>) -> AppError {
     match status {
-        Ok(status) => {
-            let hint = if status.success() {
-                ""
-            } else {
-                startup_hint(name, state)
-            };
-            ohno::app_err!("product `{name}` exited unexpectedly ({status}){hint}")
-        }
+        Ok(status) => ohno::app_err!("product `{name}` exited unexpectedly ({status})"),
         Err(problem) => ohno::app_err!("product `{name}` could not be watched: {problem}"),
     }
 }

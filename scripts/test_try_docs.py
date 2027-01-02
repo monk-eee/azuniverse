@@ -14,8 +14,9 @@ class DocsLayoutTests(unittest.TestCase):
     def test_reads_versions_commands_and_links_from_the_current_docs(self):
         versions = try_docs.documented_versions(README)
         self.assertEqual(sorted(versions), ["azbus", "azcipher", "azcrate", "azforge", "azguard", "azuifer"])
-        self.assertEqual([command.split()[1] for command in try_docs.workbench_commands(README)], ["azcipher", "azcrate"])
-        self.assertEqual(try_docs.workbench_host(README), "azuniverse serve --in-memory")
+        host = try_docs.workbench_host(README)
+        self.assertTrue(host.startswith("azuniverse up --with azcipher,azcrate --in-memory "), host)
+        self.assertIn("--product-setting azcrate.registry=http://127.0.0.1:5000", host)
         self.assertIn(("azbus", f"v{versions['azbus']}", "Cargo.toml"), try_docs.tag_links(README))
 
     def test_the_workbench_commands_must_share_the_host_token(self):

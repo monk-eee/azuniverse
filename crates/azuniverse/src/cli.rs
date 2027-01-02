@@ -109,6 +109,14 @@ pub struct UpArgs {
     /// Seconds each product gets to exit after its standard input closes before it is killed.
     #[arg(long, default_value_t = 10)]
     pub shutdown_timeout_secs: u64,
+    /// A value from a product's launch entry, such as `azcrate.registry=http://127.0.0.1:5000`.
+    /// Repeatable. A product missing a required value is skipped.
+    #[arg(long = "product-setting", value_name = "PRODUCT.KEY=VALUE")]
+    pub product_settings: Vec<String>,
+    /// Another name for a product's host-issued certificate, such as
+    /// `azcipher=*.vault.dev.localhost`. It must be loopback or under `.localhost`. Repeatable.
+    #[arg(long = "tls-name", value_name = "PRODUCT=NAME")]
+    pub tls_names: Vec<String>,
 }
 
 #[derive(Args, Debug)]

@@ -274,6 +274,17 @@ Azcrate and Azforge support opt-in discovery through `AZUNIVERSE_ADMIN_URL`
 and shutdown on stdin EOF. The host's local issuer is separate from the Azguard Entra ID
 emulator.
 
+A product that needs more than the common options has a launch entry in
+`azuniverse-discovery`: the options that take a PEM certificate and key, the
+names that certificate covers, and the settings the user passes with
+`--product-setting PRODUCT.KEY=VALUE`. `up` applies every entry the same way.
+It issues a 7-day leaf from the host's local CA, written with its key under
+`product-tls.d/` in the host's data folder, and skips a product that lacks a
+required setting. `--tls-name PRODUCT=NAME` adds a loopback or `.localhost`
+name. The CA key never leaves the host's folder, and the Workbench, which
+trusts only that CA, reaches the product over HTTPS
+([ADR-0033](../adr.d/0033-issue-product-certificates-from-the-host-ca.md)).
+
 ---
 
 ## 9. Port registry
