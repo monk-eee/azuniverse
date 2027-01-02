@@ -5,6 +5,10 @@ a patch release never does. Release dates are in UTC.
 
 ## Unreleased
 
+`azuniverse.exe` carries a Windows version resource with its product name,
+version, description and copyright, which code signing and Windows security
+tools read. See [Host binary distribution](docs/releases.md#host-binary-distribution).
+
 `azuniverse up` now starts Azcipher and Azcrate over HTTPS on loopback, and the
 Workbench opens them. The host issues each a 7-day certificate from its local
 CA, renewed on every `up`, and keeps the CA key in its own folder
