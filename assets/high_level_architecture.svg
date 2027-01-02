@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="381" viewBox="0 0 1390 552" role="img" aria-labelledby="title description">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="331" viewBox="0 0 1600 552" role="img" aria-labelledby="title description">
   <title id="title">Azuniverse platform and standalone emulators</title>
-  <desc id="description">Apps use official SDKs and protocol clients to connect directly to Azuifer for Storage, Azcipher for Key Vault, Azguard for Microsoft Entra ID, Azcrate for Azure Container Registry (OCI v2), and Azbus for Service Bus. Each emulator runs standalone and pins the Azuniverse Rust libraries it uses. The separately installed Azuniverse host uses those libraries for a local token issuer, CA, discovery, and its optional admin UI. It can launch Azbus and receive its opt-in discovery registration. An Event Grid emulator is planned.</desc>
+  <desc id="description">Apps use official SDKs and protocol clients to connect directly to six standalone emulators: Azuifer for Storage, Azcipher for Key Vault, Azguard for Microsoft Entra ID, Azcrate for Azure Container Registry (OCI v2), Azbus for Service Bus, and Azforge for GitHub and Azure Repos over Git. Azcipher can ask Azguard for a caller's groups over Microsoft Graph when that is turned on. Each emulator pins the Azuniverse Rust libraries it uses. The separately installed Azuniverse host uses those libraries for a local token issuer, CA, discovery and the Workbench UI; `azuniverse up` can start Azuifer, Azbus, Azguard and Azforge, and products register with the host using its admin token when they opt in. An Event Grid emulator is planned.</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M0 0 L8 4 L0 8 Z" fill="#334155"/>
@@ -22,24 +22,26 @@
     </style>
   </defs>
 
-  <rect width="1390" height="552" rx="16" fill="#f8fafc"/>
+  <rect width="1600" height="552" rx="16" fill="#f8fafc"/>
   <text class="title" x="32" y="46">Azuniverse architecture</text>
   <text class="copy" x="32" y="74">Standalone emulators share Rust libraries, not a required host process.</text>
 
   <g class="center">
-    <rect class="panel" x="32" y="98" width="1054" height="56" rx="10" fill="#fff" stroke="#64748b"/>
-    <text class="heading" x="559" y="133">Your app + official SDKs and protocol clients</text>
+    <rect class="panel" x="32" y="98" width="1266" height="56" rx="10" fill="#fff" stroke="#64748b"/>
+    <text class="heading" x="665" y="133">Your app + official SDKs and protocol clients</text>
 
     <path class="flow" d="M130 154 V216"/>
     <path class="flow" d="M342 154 V216"/>
     <path class="flow" d="M554 154 V216"/>
     <path class="flow" d="M766 154 V216"/>
-    <path class="flow" d="M983 154 V216"/>
+    <path class="flow" d="M978 154 V216"/>
+    <path class="flow" d="M1190 154 V216"/>
     <text class="label start" x="138" y="191">Storage REST</text>
     <text class="label start" x="350" y="191">Key Vault REST</text>
     <text class="label start" x="562" y="191">OIDC / OAuth 2.0</text>
     <text class="label start" x="774" y="191">OCI v2 / ACR</text>
-    <text class="label start" x="991" y="191">AMQP 1.0</text>
+    <text class="label start" x="986" y="191">AMQP 1.0</text>
+    <text class="label start" x="1198" y="191">Git HTTP / REST</text>
 
     <rect class="panel product" x="32" y="216" width="196" height="112" rx="10"/>
     <text class="heading" x="130" y="248">Azuifer</text>
@@ -54,42 +56,51 @@
     <rect class="panel product" x="456" y="216" width="196" height="112" rx="10"/>
     <text class="heading" x="554" y="248">Azguard</text>
     <text class="copy" x="554" y="276">Entra ID emulator</text>
-    <text class="label" x="554" y="304">JWKS and managed identity</text>
+    <text class="label" x="554" y="304">Tokens, JWKS, managed identity</text>
 
     <rect class="panel product" x="668" y="216" width="196" height="112" rx="10"/>
     <text class="heading" x="766" y="248">Azcrate</text>
     <text class="copy" x="766" y="276">ACR / OCI emulator</text>
     <text class="label" x="766" y="304">Images, charts, artifacts</text>
 
-    <rect class="panel product" x="880" y="216" width="206" height="112" rx="10"/>
-    <text class="heading" x="983" y="248">Azbus</text>
-    <text class="copy" x="983" y="276">Service Bus emulator</text>
-    <text class="label" x="983" y="304">Queues, topics, subscriptions</text>
+    <rect class="panel product" x="880" y="216" width="196" height="112" rx="10"/>
+    <text class="heading" x="978" y="248">Azbus</text>
+    <text class="copy" x="978" y="276">Service Bus emulator</text>
+    <text class="label" x="978" y="304">Queues, topics, subscriptions</text>
 
-    <rect class="panel host" x="1156" y="216" width="202" height="112" rx="10"/>
-    <text class="heading" x="1257" y="248">Optional host</text>
-    <text class="copy" x="1257" y="276">Local issuer and CA</text>
-    <text class="label" x="1257" y="304">Discovery and admin UI</text>
-    <path class="flow optional" d="M1156 240 H1086"/>
-    <path class="flow optional" d="M1086 304 H1156"/>
-    <text class="label" x="1121" y="229">Launch</text>
-    <text class="label" x="1121" y="325">Register</text>
+    <rect class="panel product" x="1092" y="216" width="206" height="112" rx="10"/>
+    <text class="heading" x="1195" y="248">Azforge</text>
+    <text class="copy" x="1195" y="276">GitHub &amp; Azure Repos</text>
+    <text class="label" x="1195" y="304">Clone, fetch, push with Git</text>
+
+    <path class="flow optional" d="M400 328 C400 362 500 362 500 332"/>
+    <text class="label" x="450" y="378">Microsoft Graph</text>
+
+    <rect class="panel host" x="1370" y="216" width="198" height="112" rx="10"/>
+    <text class="heading" x="1469" y="248">Optional host</text>
+    <text class="copy" x="1469" y="276">Local issuer and CA</text>
+    <text class="label" x="1469" y="304">Discovery, Workbench UI</text>
+    <path class="flow optional" d="M1370 240 H1298"/>
+    <path class="flow optional" d="M1298 304 H1370"/>
+    <text class="label" x="1334" y="229">Launch</text>
+    <text class="label" x="1334" y="325">Register</text>
 
     <path class="flow" d="M130 328 V402"/>
     <path class="flow" d="M342 328 V402"/>
     <path class="flow" d="M554 328 V402"/>
     <path class="flow" d="M766 328 V402"/>
-    <path class="flow" d="M983 328 V402"/>
-    <path class="flow" d="M1257 328 V402"/>
+    <path class="flow" d="M978 328 V402"/>
+    <path class="flow" d="M1195 328 V402"/>
+    <path class="flow" d="M1469 328 V402"/>
     <text class="label start" x="138" y="373">Pinned crate dependencies</text>
-    <text class="label" x="1171" y="373">Uses platform crates</text>
+    <text class="label" x="1380" y="373">Uses platform crates</text>
 
-    <rect class="panel platform" x="32" y="402" width="1326" height="92" rx="10"/>
-    <text class="heading" x="695" y="434">Azuniverse Rust libraries</text>
-    <text class="copy" x="695" y="460">Runtime and admin APIs, clock, SQLite, identity and TLS, discovery, event publishing, and test tooling</text>
-    <text class="label" x="695" y="482">Shared infrastructure only; Azure service behavior stays in each emulator.</text>
+    <rect class="panel platform" x="32" y="402" width="1536" height="92" rx="10"/>
+    <text class="heading" x="800" y="434">Azuniverse Rust libraries</text>
+    <text class="copy" x="800" y="460">Runtime and authenticated admin APIs, clock, SQLite, identity and TLS, discovery, event publishing, and test tooling</text>
+    <text class="label" x="800" y="482">Shared infrastructure only; Azure service behavior stays in each emulator.</text>
   </g>
 
-  <text class="label" x="32" y="528">Dashed arrows: opt-in host integration</text>
-  <text class="label" x="1358" y="528" text-anchor="end">Planned: standalone Event Grid emulator</text>
+  <text class="label" x="32" y="528">Dashed arrows: opt-in. Products call each other only over real Azure protocols; the host launches products with `up` and accepts registrations that carry its admin token.</text>
+  <text class="label" x="1568" y="528" text-anchor="end">Planned: Event Grid emulator</text>
 </svg>
