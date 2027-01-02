@@ -50,4 +50,4 @@ Coordinate number reservations when branches proceed in parallel.
 | [ADR-0029: Report every change when a seed is imported from outside the machine](0029-import-report-and-id-map.md) | Accepted |
 | ADR-0030: Family documentation | Reserved |
 | [ADR-0031: Authenticate the admin API](0031-authenticate-the-admin-api.md) | Accepted |
-| [ADR-0032: Replay documented commands in every product](0032-replay-documented-commands-in-every-product.md) | Proposed |
+| [ADR-0032: Replay documented commands in every product](0032-replay-documented-commands-in-every-product.md) | Accepted |

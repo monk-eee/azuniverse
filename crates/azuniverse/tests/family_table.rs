@@ -212,13 +212,17 @@ fn render(family: &Table) -> TestResult<String> {
         vec!["The table lists direct Azuniverse pins from the tagged manifests for".to_owned()];
     for (index, product) in released.iter().enumerate() {
         let (name, release) = (text(product, "name")?, text(product, "release")?);
+        let manifest = product
+            .get("manifest")
+            .and_then(Value::as_str)
+            .unwrap_or("Cargo.toml");
         let end = match released.len() - index {
             1 => ".",
             2 => " and",
             _ => ",",
         };
         lines.push(format!(
-            "[{} {release}]({GITHUB}/{name}/blob/v{release}/Cargo.toml){end}",
+            "[{} {release}]({GITHUB}/{name}/blob/v{release}/{manifest}){end}",
             text(product, "title")?
         ));
     }
@@ -499,6 +503,19 @@ fn an_unreleased_product_shows_its_main_pins_and_no_version() -> TestResult {
     assert!(rendered.contains("| Not released yet | `main`: `=1.0.0`: `identity` |"));
     assert!(!rendered.contains("/azredit/releases/"));
     assert!(released(&family)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_product_links_the_manifest_that_holds_its_pins() -> TestResult {
+    let family: Table = "[platform]\nrepo = \"azuniverse\"\nservice = \"s\"\nsurface = \"f\"\n\
+                         ports = \"p\"\nrelease = \"1.0.0\"\nmain = \"1.0.0\"\npackages = 1\n\
+                         crates_io = 1\narchives = 0\n\
+                         [[product]]\nname = \"azredit\"\ntitle = \"Azredit\"\n\
+                         manifest = \"checker/Cargo.toml\"\nservice = \"Redis\"\n\
+                         surface = \"RESP\"\nports = \"`6380`\"\nrelease = \"0.1.0\"\narchives = 0"
+        .parse()?;
+    assert!(render(&family)?.contains("/azredit/blob/v0.1.0/checker/Cargo.toml"));
     Ok(())
 }
 

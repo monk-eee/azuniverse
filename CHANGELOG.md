@@ -5,6 +5,15 @@ a patch release never does. Release dates are in UTC.
 
 ## Unreleased
 
+Azredit, the family's Azure Cache for Redis emulator, joins the
+[family table](README.md#the-az-family), the architecture diagram and the
+[local stack guide](docs/local-stack.md#optional-azure-cache-for-redis-with-azredit).
+It is a Redis 6.0.20 fork in a container, so `docs/family.toml` can now name a
+product's `manifest` when its Azuniverse pins aren't in a root `Cargo.toml`.
+
+[ADR-0032](docs/adr.d/0032-replay-documented-commands-in-every-product.md) is
+Accepted: all six Rust products replay their documented commands in CI.
+
 ## [0.4.1] - 2027-01-02
 
 **Upgrading from 0.4.0:** Stop the host, replace the `azuniverse` binary and

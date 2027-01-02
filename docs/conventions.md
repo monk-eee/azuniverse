@@ -58,8 +58,8 @@ provides the native host binary archives and `azuniverse.rb`; the
 [ADR-0012](adr.d/0012-modern-lightweight-azuniverse-ui.md)).
 
 1. **Remaining downstream adoption:** The [family table](../README.md#the-az-family)
-   tracks current crate pins. All six products support opt-in discovery
-   through `AZUNIVERSE_ADMIN_URL`. Use the
+   tracks current crate pins. The six Rust products support opt-in discovery
+   through `AZUNIVERSE_ADMIN_URL`; Azredit, a Redis fork, doesn't. Use the
    [local stack guide](local-stack.md) for a standalone setup. The five-SDK `DefaultAzureCredential`
    managed-identity spike passes across .NET, Python, JavaScript, Java, and Go
    ([ADR-0007](adr.d/0007-identity-crate.md#verification-criteria)).
