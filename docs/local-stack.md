@@ -60,7 +60,7 @@ The loopback examples below need no extra host names. If a custom name
 gets `403`, configure the product that receives the request, not just
 Azuniverse. Use only exact names you control, without a scheme or port.
 
-- For [Azguard 0.4.0](https://github.com/monk-eee/azguard/blob/v0.4.0/CHANGELOG.md)
+- For [Azguard 0.4.1](https://github.com/monk-eee/azguard/blob/v0.4.1/CHANGELOG.md)
   sign-in and token requests, the [Azcrate 0.2.0 registry](https://github.com/monk-eee/azcrate/blob/v0.2.0/README.md),
   [Azuifer 0.7.0](https://github.com/monk-eee/azuifer/blob/v0.7.0/CHANGELOG.md)
   storage requests or [Azbus 0.3.0](https://github.com/monk-eee/azbus/blob/v0.3.0/CHANGELOG.md)
@@ -92,7 +92,7 @@ Azguard mode).
   or run `cargo build --locked -p azcipher-server --bin azcipher` from its checkout.
 - **Azbus:** use the [Azbus 0.3.0 release](https://github.com/monk-eee/azbus/releases/tag/v0.3.0)
   or build with `cargo build --locked -p azbus --bin azbus` from its checkout.
-- **Azguard:** use the [Azguard 0.4.0 release](https://github.com/monk-eee/azguard/releases/tag/v0.4.0)
+- **Azguard:** use the [Azguard 0.4.1 release](https://github.com/monk-eee/azguard/releases/tag/v0.4.1)
   or build with `cargo build --locked -p azguard --bin azguard` from its checkout.
 
 For source builds, put the resulting binary on `PATH` or substitute its full
