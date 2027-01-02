@@ -99,8 +99,9 @@ fn explorer_verifies_localhost_name_tls_targets_against_the_host_ca() -> TestRes
         reason = "the host verifies the leaf against its real clock"
     )]
     let now = std::time::SystemTime::now();
-    let leaf =
-        azuniverse_tls::LocalCa::load_or_create(data.path(), now)?.issue_server(&[NAME], now)?;
+    // The CA refuses a path through a link, such as macOS's /var -> /private/var.
+    let ca_dir = data.path().canonicalize()?;
+    let leaf = azuniverse_tls::LocalCa::load_or_create(&ca_dir, now)?.issue_server(&[NAME], now)?;
     let config = Arc::new(leaf.server_config()?);
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
