@@ -146,7 +146,8 @@ Your Service (unmodified Azure SDK / MISE 2.x / DefaultAzureCredential)
   ├── 2. Fetches secret over local-CA HTTPS ───▶ Azcipher (:10020)  [Key Vault v7.4]
   ├── 3. Reads/writes Blobs, Queues, Tables ───▶ Azuifer  (:10000)  [Azure Storage REST]
   ├── 4. Publishes/consumes AMQP/HTTP msgs ────▶ Azbus    (:10040)  [Service Bus + DLQ]
-  └── 5. Pulls/pushes OCI container images ────▶ Azcrate  (:10060)  [OCI v2 / ACR APIs]
+  ├── 5. Pulls/pushes OCI container images ────▶ Azcrate  (:10060)  [OCI v2 / ACR APIs]
+  └── 6. Clones/pushes Git repositories ───────▶ Azforge  (:10070)  [Git smart HTTP / GitHub + Azure Repos]
                                                      ▲
   Azuniverse Host (:10010 /ui) ── loopback explorer proxy, TestClock fan-out, Fault Studio, Traces
 ```
@@ -154,7 +155,7 @@ Your Service (unmodified Azure SDK / MISE 2.x / DefaultAzureCredential)
 ## Architecture
 
 <p align="center">
-  <img src="assets/high_level_architecture.svg" alt="Clients connect directly to Azuifer, Azcipher, Azguard, Azcrate, and Azbus. Each emulator uses shared Azuniverse libraries and runs without the optional host." width="960">
+  <img src="assets/high_level_architecture.svg" alt="Clients connect directly to Azuifer, Azcipher, Azguard, Azcrate, Azbus, and Azforge. Azcipher can ask Azguard for group membership over Microsoft Graph. Each emulator uses shared Azuniverse libraries and runs without the optional host, which can launch products and accept authenticated registrations." width="960">
 </p>
 
 1. **Library crates (`azuniverse-*`)** for products to adopt with exact version pins.
