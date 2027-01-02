@@ -5,6 +5,12 @@ a patch release never does. Release dates are in UTC.
 
 ## Unreleased
 
+Azredit 0.2.0 adds an image that emulates Azure Managed Redis, the service new
+Azure customers get, beside the Azure Cache for Redis image. The family table,
+architecture diagram and
+[local stack guide](docs/local-stack.md#optional-azure-redis-with-azredit)
+describe both.
+
 ## [0.4.2] - 2027-01-02
 
 **Upgrading from 0.4.1:** replace the `azuniverse` binary, or move a product's
@@ -17,7 +23,7 @@ token is refused as `KeysUnavailable` rather than as an unknown key.
 
 Azredit, the family's Azure Cache for Redis emulator, joins the
 [family table](README.md#the-az-family), the architecture diagram and the
-[local stack guide](docs/local-stack.md#optional-azure-cache-for-redis-with-azredit).
+[local stack guide](docs/local-stack.md#optional-azure-redis-with-azredit).
 It is a Redis 6.0.20 fork in a container, so `docs/family.toml` can now name a
 product's `manifest` when its Azuniverse pins aren't in a root `Cargo.toml`.
 
