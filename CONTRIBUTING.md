@@ -213,6 +213,12 @@ the `crate` name) and the `[[tested]]` entries, and writes `main_pins` only
 when a product's `main` pins differently from its release. `GH_TOKEN` is
 optional but avoids GitHub's anonymous rate limit.
 
+A product whose Azuniverse requirements aren't in its root `Cargo.toml`, such
+as Azredit's token checker, names that file in `manifest`. A product that has no
+tagged release yet carries `unreleased = true`: the table says "Not released
+yet" and shows its `main` pins, and the version checks skip it. When it
+releases, the refresh fails until you remove the flag.
+
 ## Mac checks
 
 Macs are scarce, so neither pull requests nor merges run the full Mac checks. They

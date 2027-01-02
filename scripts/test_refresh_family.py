@@ -105,6 +105,31 @@ class RenderTests(unittest.TestCase):
         planned = {"name": "eventgrid", "planned": True, "ports": "10080"}
         self.assertIs(REFRESH.refresh_product(planned), planned)
 
+    def test_unreleased_products_read_main_pins_from_their_manifest(self) -> None:
+        product = {"name": "azredit", "manifest": "checker/Cargo.toml", "unreleased": True, "ports": "6380"}
+        files = {
+            "checker/Cargo.toml": '[workspace]\nmembers = ["cli"]\n[dependencies]\nazuniverse-identity = "=0.4.1"',
+            "checker/cli/Cargo.toml": '[dev-dependencies]\nazuniverse-clock = "=0.4.1"',
+        }
+        with (
+            patch.object(REFRESH, "raw", side_effect=lambda repo, ref, path: files[path]),
+            patch.object(REFRESH, "latest_release", side_effect=REFRESH.RefreshError("none", status=404)),
+        ):
+            result = REFRESH.refresh_product(product)
+        self.assertEqual(
+            result,
+            product | {"main_pins": {"identity": "=0.4.1"}, "main_dev_pins": {"clock": "=0.4.1"}},
+        )
+
+    def test_an_unreleased_product_that_has_released_fails(self) -> None:
+        product = {"name": "azredit", "unreleased": True}
+        with (
+            patch.object(REFRESH, "manifests", return_value=[{}]),
+            patch.object(REFRESH, "latest_release", return_value=("v0.1.0", [])),
+        ):
+            with self.assertRaisesRegex(REFRESH.RefreshError, "remove `unreleased`"):
+                REFRESH.refresh_product(product)
+
     def test_platform_package_count_and_names_are_from_the_tag_not_main(self) -> None:
         platform = {"repo": "azuniverse", "service": "host", "surface": "UI", "ports": "10010"}
         main = '[workspace.package]\nversion = "0.4.0"\n[workspace]\nmembers = ["new-crate"]'

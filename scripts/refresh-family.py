@@ -5,8 +5,8 @@
 """Rebuild docs/family.toml from GitHub releases, tagged manifests, crates.io, the Homebrew tap and GHCR.
 
 This is the only online step for the family table. It keeps each product's
-hand-written `title`, `crate`, `service`, `surface` and `ports` (and every field of a
-`planned` product) and every `[[tested]]` entry, and replaces the release,
+hand-written `title`, `crate`, `manifest`, `service`, `surface` and `ports` (and every
+field of a `planned` product) and every `[[tested]]` entry, and replaces the release,
 availability and pin fields. Then regenerate the README table and versioned pages with
 `cargo test -p azuniverse --test family_table -- --ignored`.
 
@@ -33,8 +33,11 @@ DEV_TABLE = "dev-dependencies"
 HEADER = """\
 # The `az*` family table in README.md is rendered from this file.
 # `uv run scripts/refresh-family.py` rewrites the release, availability and pin
-# fields from GitHub, crates.io, the Homebrew tap and GHCR; it keeps `title`, `crate`, `service`, `surface` and `ports`.
-# `crate` names the crates.io package when it differs from `name`.
+# fields from GitHub, crates.io, the Homebrew tap and GHCR; it keeps `title`, `crate`, `manifest`, `service`, `surface` and `ports`.
+# `crate` names the crates.io package when it differs from `name`, and `manifest` the
+# Cargo.toml that holds its Azuniverse requirements when that is not the root one.
+# An `unreleased` product has no tagged release yet: the table shows its `main_pins`,
+# and the refresh fails once a release exists so that the flag is removed.
 # `cargo test -p azuniverse --test family_table` fails when README.md differs, and
 # `cargo test -p azuniverse --test family_table -- --ignored` rewrites the table.
 #
@@ -89,13 +92,13 @@ def raw(repo: str, ref: str, path: str) -> str:
     return request(f"https://raw.githubusercontent.com/{OWNER}/{repo}/{ref}/{path}").decode("utf-8")
 
 
-def member_paths(repo: str, ref: str, root: dict) -> list[str]:
+def member_paths(repo: str, ref: str, root: dict, base: str = "") -> list[str]:
     paths: list[str] = []
     for member in root.get("workspace", {}).get("members", []):
         if member in (".", ""):
             continue
         if member.endswith("/*"):
-            parent = member[:-2]
+            parent = base + member[:-2]
             listing = github(f"repos/{OWNER}/{repo}/contents/{parent}?ref={ref}")
             if not isinstance(listing, list):
                 raise RefreshError(f"{repo}@{ref}: cannot list {parent}")
@@ -103,14 +106,14 @@ def member_paths(repo: str, ref: str, root: dict) -> list[str]:
         elif "*" in member:
             raise RefreshError(f"{repo}@{ref}: unsupported member pattern {member!r}")
         else:
-            paths.append(member)
+            paths.append(base + member)
     return paths
 
 
-def manifests(repo: str, ref: str) -> list[dict]:
-    root = tomllib.loads(raw(repo, ref, "Cargo.toml"))
+def manifests(repo: str, ref: str, manifest: str = "Cargo.toml") -> list[dict]:
+    root = tomllib.loads(raw(repo, ref, manifest))
     found = [root]
-    for path in member_paths(repo, ref, root):
+    for path in member_paths(repo, ref, root, manifest.removesuffix("Cargo.toml")):
         found.append(tomllib.loads(raw(repo, ref, f"{path}/Cargo.toml")))
     return found
 
@@ -165,7 +168,7 @@ def classify(found: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
 def latest_release(repo: str) -> tuple[str, list[str]]:
     release = github(f"repos/{OWNER}/{repo}/releases/latest")
     if not isinstance(release, dict) or not str(release.get("tag_name", "")).startswith("v"):
-        raise RefreshError(f"{repo}: no tagged release")
+        raise RefreshError(f"{repo}: no tagged release", status=404)
     return release["tag_name"], [asset["name"] for asset in release.get("assets", [])]
 
 
@@ -250,12 +253,21 @@ def refresh_product(product: dict) -> dict:
     name = product["name"]
     if product.get("planned"):
         return product
+    manifest = product.get("manifest", "Cargo.toml")
+    kept = ("name", "title", "crate", "manifest", "service", "surface", "ports")
+    refreshed = {key: product[key] for key in kept if key in product}
+    main_pins, main_dev_pins = classify(manifests(name, "main", manifest))
+    if product.get("unreleased"):
+        try:
+            tag, _ = latest_release(name)
+        except RefreshError as error:
+            if error.status != 404:
+                raise
+            return refreshed | {"unreleased": True, "main_pins": main_pins, "main_dev_pins": main_dev_pins}
+        raise RefreshError(f"{name} has released {tag}: remove `unreleased` from docs/family.toml")
     tag, assets = latest_release(name)
     version = tag[1:]
-    pins, dev_pins = classify(manifests(name, tag))
-    main_pins, main_dev_pins = classify(manifests(name, "main"))
-    kept = ("name", "title", "crate", "service", "surface", "ports")
-    refreshed = {key: product[key] for key in kept if key in product}
+    pins, dev_pins = classify(manifests(name, tag, manifest))
     refreshed |= {
         "release": version,
         "crates_io": on_crates_io(product.get("crate", name), version),
