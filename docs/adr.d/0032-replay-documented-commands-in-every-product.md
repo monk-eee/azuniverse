@@ -1,6 +1,6 @@
 # ADR-0032: Replay documented commands in every product
 
-- **Status:** Proposed
+- **Status:** Accepted
 
 ## Context
 
@@ -77,6 +77,32 @@ pages are corrected, never the product bent to a page.
   blocks on Linux, macOS and Windows. Changing one expected line, for example the
   version, makes that step fail with a diff naming the page and line.
 - No product repository contains a copy of `replay-docs.py`.
+
+## Acceptance
+
+Accepted on 2027-01-02. Every criterion is met:
+
+- **One implementation:** `scripts/test_replay_docs.py` covers `replay.toml` offline,
+  Azuniverse's own replay is unchanged, and on 2027-01-02 no product repository
+  contained a copy of `replay-docs.py`.
+- **Every product:** each replays its version, help and in-memory `serve` blocks
+  with the composite action pinned to `242d415` on Linux, macOS and Windows:
+  Azcipher ([monk-eee/azcipher#76](https://github.com/monk-eee/azcipher/pull/76), the pilot),
+  Azbus ([monk-eee/azbus#57](https://github.com/monk-eee/azbus/pull/57)),
+  Azguard ([monk-eee/azguard#49](https://github.com/monk-eee/azguard/pull/49)),
+  Azuifer ([monk-eee/azuifer#341](https://github.com/monk-eee/azuifer/pull/341)),
+  Azforge ([monk-eee/azforge#87](https://github.com/monk-eee/azforge/pull/87)) and
+  Azcrate ([monk-eee/azcrate#40](https://github.com/monk-eee/azcrate/pull/40)).
+  Azcrate's `serve` block checks only `/healthz`, because `/readyz` reports 503
+  without an upstream registry.
+- **A changed line fails:** the first Azguard and Azcrate runs failed with a diff
+  naming the page and line, because their listeners printed to standard error
+  rather than the standard output the pages showed. The products were fixed
+  ([monk-eee/azguard#49](https://github.com/monk-eee/azguard/pull/49),
+  [monk-eee/azcrate#41](https://github.com/monk-eee/azcrate/pull/41)); the pages were not bent.
+
+Azredit, a Redis fork, has no Azuniverse host binary to replay; it compares
+itself with recordings from a real Azure cache instead.
 
 ## Rollout and rollback
 

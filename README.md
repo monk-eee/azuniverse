@@ -155,7 +155,7 @@ Your Service (unmodified Azure SDK / MISE 2.x / DefaultAzureCredential)
 ## Architecture
 
 <p align="center">
-  <img src="assets/high_level_architecture.svg" alt="Clients connect directly to Azuifer, Azcipher, Azguard, Azcrate, Azbus, Azredit (not yet released), and Azforge. Azcipher can ask Azguard for group membership over Microsoft Graph. Each emulator uses shared Azuniverse libraries (Azredit only in its token checker) and runs without the optional host, which can launch products and accept authenticated registrations." width="960">
+  <img src="assets/high_level_architecture.svg" alt="Clients connect directly to Azuifer, Azcipher, Azguard, Azcrate, Azbus, Azredit, and Azforge. Azcipher can ask Azguard for group membership over Microsoft Graph. Each emulator uses shared Azuniverse libraries (Azredit only in its token checker) and runs without the optional host, which can launch products and accept authenticated registrations." width="960">
 </p>
 
 1. **Library crates (`azuniverse-*`)** for products to adopt with exact version pins.
@@ -198,9 +198,9 @@ tenant's signing keys, such as Azguard's. Redis itself links no Azuniverse code.
 
 Because it runs on Redis's own server, Azredit has no admin port, does not
 register with the host, and `azuniverse up` cannot start it. It listens on
-Azure's TLS port `6380` inside a Linux container, not in a block of ten. It has
-not been released yet; the [family table](#the-az-family) shows the Azuniverse
-versions its `main` branch pins.
+Azure's TLS port `6380` inside a Linux container, not in a block of ten. Every
+Azredit build signs in with tokens from a real Azguard container and replays a
+[recording from a real Azure cache](https://github.com/monk-eee/azredit/tree/main/azredit/tests/recordings).
 
 Start Azcipher 0.3.0 and Azcrate 0.2.0 separately. `up` can't pass the
 required TLS choice or registry address, so including either in `--with`
@@ -233,8 +233,9 @@ The table lists direct Azuniverse pins from the tagged manifests for
 [Azcipher 0.3.0](https://github.com/monk-eee/azcipher/blob/v0.3.0/Cargo.toml),
 [Azbus 0.3.0](https://github.com/monk-eee/azbus/blob/v0.3.0/Cargo.toml),
 [Azguard 0.4.0](https://github.com/monk-eee/azguard/blob/v0.4.0/Cargo.toml),
-[Azcrate 0.2.0](https://github.com/monk-eee/azcrate/blob/v0.2.0/Cargo.toml) and
-[Azforge 0.1.7](https://github.com/monk-eee/azforge/blob/v0.1.7/Cargo.toml).
+[Azcrate 0.2.0](https://github.com/monk-eee/azcrate/blob/v0.2.0/Cargo.toml),
+[Azforge 0.1.7](https://github.com/monk-eee/azforge/blob/v0.1.7/Cargo.toml) and
+[Azredit 0.1.0](https://github.com/monk-eee/azredit/blob/v0.1.0/azredit/token-checker/Cargo.toml).
 
 | Subservice | Azure service emulated | Protocol & feature surface | Default ports | Latest release | Azuniverse pins at that release |
 | --- | --- | --- | --- | --- | --- |
@@ -245,7 +246,7 @@ The table lists direct Azuniverse pins from the tagged manifests for
 | **[`azguard`](https://github.com/monk-eee/azguard)** | **Microsoft Entra ID** | Pure-Rust `ring` RS256 OIDC discovery & JWKS, OAuth 2.0 (client credentials, auth code + PKCE `S256` with persona picker, rotating refresh tokens, device code, On-Behalf-Of `jwt-bearer`), App Service/IMDS Managed Identity, group overage + opt-in Graph shim, CAE instant revocation, live key rotation — verified with MISE 2.7.0 and all 5 official Azure SDKs | `10050` OIDC/OAuth/MI, `10051` admin | [0.4.0](https://github.com/monk-eee/azguard/releases/tag/v0.4.0): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azguard`), `ghcr.io` image | `=0.4.0`: `clock`, `faults`, `runtime`, `seed`, `store`, `tls`; dev `=0.4.0`: `bench`, `identity` |
 | **[`azcrate`](https://github.com/monk-eee/azcrate)** | **Azure Container Registry (ACR)** | OCI Distribution v2 (`/v2/*` push/pull, chunked uploads, referrers/ORAS artifacts, multi-arch image indexes), ACR data APIs (`/acr/v1/*`), streaming upstream proxy, seeding, faults, and bearer auth against `Azguard` | `10060` OCI v2 / ACR, `10061` admin | [0.2.0](https://github.com/monk-eee/azcrate/releases/tag/v0.2.0): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azcrate`), `ghcr.io` image | `=0.4.0`: `clock`, `faults`, `http`, `identity`, `runtime`, `seed`, `tls`, `trace`; dev `=0.4.0`: `testkit` |
 | **[`azforge`](https://github.com/monk-eee/azforge)** | **GitHub and Azure Repos** | Clone, fetch and push with Git. [Browse files and commits](docs/local-stack.md#optional-local-git-with-azforge) in Azuniverse. | `10070` Git and APIs, `10071` admin | [0.1.7](https://github.com/monk-eee/azforge/releases/tag/v0.1.7): crates.io, 6 native archives, Homebrew (`monk-eee/tap/azforge`), `ghcr.io` image | `=0.4.0`: `clock`, `discovery`, `identity`, `runtime`, `seed`, `tls` |
-| **[`azredit`](https://github.com/monk-eee/azredit)** | **Azure Cache for Redis** | A fork of Redis 6.0.20, the version Azure runs, with Azure's behaviour: Microsoft Entra sign-in with the token's object ID as the username, access policies, optional access keys, blocked commands, and connections that close when their token expires. TLS only, in a Linux container; it checks tokens against an Entra tenant's signing keys, such as Azguard's | `6380` TLS, Azure's own port | Not released yet | `main`: `=0.3.0`: `clock`, `http`, `identity`, `runtime` |
+| **[`azredit`](https://github.com/monk-eee/azredit)** | **Azure Cache for Redis** | A fork of Redis 6.0.20, the version Azure runs, with Azure's behaviour: Microsoft Entra sign-in with the token's object ID as the username, access policies, optional access keys, blocked commands, and connections that close when their token expires. TLS only, in a Linux container, tested with Azguard tokens and against a real Azure recording | `6380` TLS, Azure's own port | [0.1.0](https://github.com/monk-eee/azredit/releases/tag/v0.1.0): `ghcr.io` image | `=0.4.1`: `clock`, `http`, `identity`, `runtime` |
 | *(future)* Event Grid emulator | **Azure Event Grid** | Dedicated local Event Grid broker for Blob and custom topic subscriptions (delivery envelopes already live in `azuniverse-events`) | `10030` API, `10031` admin *(reserved)* | Not released | Planned |
 <!-- family-table:end -->
 

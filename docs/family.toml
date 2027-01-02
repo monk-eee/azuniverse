@@ -120,11 +120,15 @@ name = "azredit"
 title = "Azredit"
 manifest = "azredit/token-checker/Cargo.toml"
 service = "Azure Cache for Redis"
-surface = "A fork of Redis 6.0.20, the version Azure runs, with Azure's behaviour: Microsoft Entra sign-in with the token's object ID as the username, access policies, optional access keys, blocked commands, and connections that close when their token expires. TLS only, in a Linux container; it checks tokens against an Entra tenant's signing keys, such as Azguard's"
+surface = "A fork of Redis 6.0.20, the version Azure runs, with Azure's behaviour: Microsoft Entra sign-in with the token's object ID as the username, access policies, optional access keys, blocked commands, and connections that close when their token expires. TLS only, in a Linux container, tested with Azguard tokens and against a real Azure recording"
 ports = "`6380` TLS, Azure's own port"
-unreleased = true
-main_pins = { clock = "=0.3.0", http = "=0.3.0", identity = "=0.3.0", runtime = "=0.3.0" }
-main_dev_pins = {}
+release = "0.1.0"
+crates_io = false
+archives = 0
+homebrew = false
+image = true
+pins = { clock = "=0.4.1", http = "=0.4.1", identity = "=0.4.1", runtime = "=0.4.1" }
+dev_pins = {}
 
 [[product]]
 name = "eventgrid"
