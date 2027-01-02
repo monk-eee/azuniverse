@@ -84,13 +84,38 @@ impl LocalCa {
 
     /// Issues an ECDSA server leaf for loopback and optional caller-supplied DNS/IP SANs.
     pub fn issue_server(&self, extra_sans: &[&str], now: SystemTime) -> Result<Identity, TlsError> {
+        self.issue_server_for(
+            extra_sans,
+            now,
+            std::time::Duration::from_secs(30 * 24 * 60 * 60),
+        )
+    }
+
+    /// Issues a server leaf like [`Self::issue_server`] that expires `lifetime` after `now`,
+    /// or with the CA if that is sooner.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TlsError::InvalidTime`] for a zero lifetime, one over 30 days, or a `now`
+    /// outside the CA's validity, and [`TlsError::InvalidSan`] for an invalid name.
+    pub fn issue_server_for(
+        &self,
+        extra_sans: &[&str],
+        now: SystemTime,
+        lifetime: std::time::Duration,
+    ) -> Result<Identity, TlsError> {
         let now = checked_now(now)?;
-        if now < self.not_before || now >= self.not_after {
+        let lifetime = Duration::try_from(lifetime).map_err(|_| TlsError::InvalidTime)?;
+        if now < self.not_before
+            || now >= self.not_after
+            || lifetime <= Duration::ZERO
+            || lifetime > Duration::days(30)
+        {
             return Err(TlsError::InvalidTime);
         }
         let mut params = server_leaf_params(extra_sans)?;
         params.not_before = (now - Duration::minutes(5)).max(self.not_before);
-        params.not_after = (now + Duration::days(30)).min(self.not_after);
+        params.not_after = (now + lifetime).min(self.not_after);
         let key = KeyPair::generate().map_err(|_| TlsError::CertificateGeneration)?;
         let cert = params
             .signed_by(&key, &self.issuer)

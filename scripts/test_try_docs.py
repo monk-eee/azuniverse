@@ -14,14 +14,18 @@ class DocsLayoutTests(unittest.TestCase):
     def test_reads_versions_commands_and_links_from_the_current_docs(self):
         versions = try_docs.documented_versions(README)
         self.assertEqual(sorted(versions), ["azbus", "azcipher", "azcrate", "azforge", "azguard", "azuifer"])
-        self.assertEqual([command.split()[1] for command in try_docs.workbench_commands(README)], ["azcipher", "azcrate"])
-        self.assertEqual(try_docs.workbench_host(README), "azuniverse serve --in-memory")
+        host = try_docs.workbench_host(README)
+        self.assertTrue(host.startswith("azuniverse up --with azcipher,azcrate --in-memory "), host)
+        self.assertIn("--product-setting azcrate.registry=http://127.0.0.1:5000", host)
         self.assertIn(("azbus", f"v{versions['azbus']}", "Cargo.toml"), try_docs.tag_links(README))
 
     def test_the_workbench_commands_must_share_the_host_token(self):
         without = README.replace("export AZUNIVERSE_ADMIN_TOKEN_FILE=", "# AZUNIVERSE_ADMIN_TOKEN_FILE=")
         with self.assertRaises(try_docs.DocsError):
             try_docs.workbench_host(without)
+
+    def test_a_commit_has_the_same_host_source_as_itself(self):
+        self.assertFalse(try_docs.host_changed_since("HEAD"))
 
     def test_reads_the_whole_ci_example(self):
         services, wait = try_docs.ci_example(README)

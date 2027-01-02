@@ -10,6 +10,10 @@ the issuer origin (not the path or query) and failure reason, at most once per
 configured miss interval. If the document exceeds 1 MiB, remove old signing
 keys at the issuer.
 
+Such a token is rejected with `Rejected::KeysUnavailable` rather than an
+unknown key, and `JwksCache::last_refresh_error` returns the reason until a
+refresh succeeds.
+
 Claims-only validation is for loopback use and does not verify signatures.
 The App Service-style managed-identity endpoint is experimental.
 

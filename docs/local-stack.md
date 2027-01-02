@@ -232,15 +232,17 @@ put Azuniverse, Azforge and the proxy in one `loopbackGroup` under
 The [Git Explorer example](../examples/git-explorer/README.md) tests Compose,
 not the FSTOP provider pack.
 
-## Optional Azure Cache for Redis with Azredit
+## Optional Azure Redis with Azredit
 
-[Azredit](https://github.com/monk-eee/azredit) behaves like Azure Cache for
-Redis, including Microsoft Entra sign-in with tokens from Azguard. It runs only
-in a Linux container, on Azure's TLS port `6380`, and doesn't register with the
-host. Run the Azguard and Azredit containers on one network as in
+[Azredit](https://github.com/monk-eee/azredit) behaves like Azure's Redis
+services, including Microsoft Entra sign-in with tokens from Azguard. Its
+`amr-` image emulates Azure Managed Redis on TLS port `10000`; its plain image
+emulates Azure Cache for Redis on TLS port `6380`
+([which one?](https://github.com/monk-eee/azredit#which-one)). It runs only in a
+Linux container and doesn't register with the host. Run the Azguard and Azredit
+containers on one network as in
 [Azredit's guide](https://github.com/monk-eee/azredit#run-it-with-azguard), then
-sign in with the identity's object ID as the username and a token for
-`https://redis.azure.com/.default` as the password.
+sign in with a token for `https://redis.azure.com/.default` as the password.
 
 ## Optional: add the host
 

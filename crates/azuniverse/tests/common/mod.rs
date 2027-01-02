@@ -233,12 +233,20 @@ pub fn run(args: &[&str]) -> TestResult<Output> {
         .output()?)
 }
 
+pub fn eventually(check: impl FnMut() -> TestResult<bool>) -> TestResult {
+    eventually_within(WAIT, check)
+}
+
+/// Polls `check` until it holds or `limit` passes.
 #[expect(
     clippy::disallowed_methods,
     reason = "polls a real child process, so the deadline is host time"
 )]
-pub fn eventually(mut check: impl FnMut() -> TestResult<bool>) -> TestResult {
-    let deadline = Instant::now() + WAIT;
+pub fn eventually_within(
+    limit: Duration,
+    mut check: impl FnMut() -> TestResult<bool>,
+) -> TestResult {
+    let deadline = Instant::now() + limit;
     while !check()? {
         if Instant::now() > deadline {
             return Err("condition not met in time".into());

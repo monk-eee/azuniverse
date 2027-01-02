@@ -1,7 +1,7 @@
 //! Starting the shared services: data directory, CA, issuer, admin API and listeners.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     net::SocketAddr,
     sync::{Arc, Mutex},
@@ -64,6 +64,19 @@ pub struct HostState {
     /// The data directory whose ID map the admin API lists and purges.
     pub id_map_location: std::path::PathBuf,
     pub storage_key: AccountKey,
+    /// The host's token issuer, when it runs.
+    pub issuer: Option<Arc<LocalIssuer>>,
+    /// The products `up` started, by name.
+    pub launched: Mutex<BTreeSet<String>>,
+}
+
+impl HostState {
+    /// Whether `up` started the product registered as `name`.
+    pub fn started_by_up(&self, name: &str) -> bool {
+        self.launched
+            .lock()
+            .is_ok_and(|launched| launched.contains(&name.to_ascii_lowercase()))
+    }
 }
 
 /// The running shared services.
@@ -71,16 +84,30 @@ pub struct Running {
     pub workbench: Option<SocketAddr>,
     pub admin_url: String,
     pub identity_url: Option<String>,
+    /// The `iss` value of the host's tokens, when the issuer runs.
+    pub token_issuer: Option<String>,
     pub location: Option<std::path::PathBuf>,
     /// The admin token, and the file it is in.
     pub admin_auth: AdminAuth,
     pub shutdown: Shutdown,
-    pub state: Arc<HostState>,
     servers: Vec<exec::JoinHandle<io::Result<()>>>,
-    _data: ca::DataDir,
+    data: ca::DataDir,
+    state: Arc<HostState>,
 }
 
 impl Running {
+    /// The host's data directory: `--location`, or a private temporary one with `--in-memory`.
+    pub fn data_path(&self) -> &std::path::Path {
+        &self.data.path
+    }
+
+    /// Records that `up` started the product `name`.
+    pub fn record_launch(&self, name: &str) {
+        if let Ok(mut launched) = self.state.launched.lock() {
+            launched.insert(name.to_ascii_lowercase());
+        }
+    }
+
     /// Stops the listeners and waits for in-flight requests to finish.
     ///
     /// # Errors
@@ -244,6 +271,21 @@ pub async fn start(
         .register(announcement)
         .into_app_err("could not register the host in discovery")?;
 
+    let issuer = match (key, &identity_url) {
+        (Some(key), Some(url)) => Some(Arc::new(LocalIssuer::new(
+            key,
+            IssuerConfig {
+                base_url: url.clone(),
+                tenant: args.tenant.clone(),
+                token_ttl: TOKEN_TTL,
+                clients: ClientPolicy::AnyClient,
+                managed_identity: managed,
+            },
+            Arc::clone(&clock),
+        ))),
+        _ => None,
+    };
+    let token_issuer = issuer.as_ref().map(|issuer| issuer.issuer());
     let state = Arc::new(HostState {
         listener_ports,
         admin_loopback: config.admin_addr.ip().is_loopback(),
@@ -258,6 +300,8 @@ pub async fn start(
         ca_bundle: ca_bundle.display().to_string(),
         id_map_location: data.path.clone(),
         storage_key: account_key,
+        issuer: issuer.clone(),
+        launched: Mutex::new(BTreeSet::new()),
     });
 
     let shutdown = Shutdown::new();
@@ -273,18 +317,7 @@ pub async fn start(
         health.register_bound(name);
     };
 
-    if let (Some(listener), Some(key), Some(url)) = (identity_listener, key, &identity_url) {
-        let issuer = Arc::new(LocalIssuer::new(
-            key,
-            IssuerConfig {
-                base_url: url.clone(),
-                tenant: args.tenant.clone(),
-                token_ttl: TOKEN_TTL,
-                clients: ClientPolicy::AnyClient,
-                managed_identity: managed,
-            },
-            Arc::clone(&clock),
-        ));
+    if let (Some(listener), Some(issuer)) = (identity_listener, issuer) {
         let app = issuer.router().layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state),
             observe::identity,
@@ -332,12 +365,13 @@ pub async fn start(
         workbench: workbench_addr,
         admin_url,
         identity_url,
+        token_issuer,
         location: config.location.clone(),
         admin_auth,
         shutdown,
-        state,
         servers,
-        _data: data,
+        data,
+        state,
     })
 }
 

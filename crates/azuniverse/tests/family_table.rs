@@ -371,6 +371,22 @@ fn retarget(family: &Table, path: &str, page: &str) -> TestResult<(String, Vec<S
 }
 
 #[test]
+fn launch_entries_name_released_family_products() -> TestResult {
+    let family = family()?;
+    let released = released(&family)?;
+    for profile in azuniverse_discovery::LAUNCH_PROFILES {
+        assert!(
+            released
+                .iter()
+                .any(|product| text(product, "name").is_ok_and(|name| name == profile.name)),
+            "launch entry `{}` isn't a released [[product]] in docs/family.toml",
+            profile.name
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn readme_family_table_matches_docs_family_toml() -> TestResult {
     let readme = read("README.md")?;
     let expected = splice(&readme, &render(&family()?)?)?;

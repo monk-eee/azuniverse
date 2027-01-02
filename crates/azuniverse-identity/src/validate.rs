@@ -130,6 +130,9 @@ pub enum Rejected {
     Expired,
     /// The token is not valid yet (`now + tolerance < nbf`).
     NotYetValid,
+    /// The token's key is not installed and the remote JWKS could not be
+    /// refreshed; `JwksCache::last_refresh_error` says why.
+    KeysUnavailable,
 }
 
 impl Rejected {
@@ -144,6 +147,7 @@ impl Rejected {
             Self::MissingExpiry => "the token has no exp claim",
             Self::Expired => "the token has expired",
             Self::NotYetValid => "the token is not valid yet",
+            Self::KeysUnavailable => "the signing keys could not be refreshed",
         }
     }
 }

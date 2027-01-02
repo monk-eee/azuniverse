@@ -182,6 +182,13 @@ its crates.io, archive and image availability, and the Azuniverse versions it
 pins at that release. The README table between the `family-table` markers is
 generated from it. Don't edit the generated block by hand.
 
+Product READMEs link to this generated table instead of copying sibling
+versions. Each lists the family without versions (product, Azure service,
+default ports and role) and points to the table for current releases and pins,
+so a release in one repository doesn't make six others stale. A product still
+states its own release, and keeps a sibling version only as test evidence, such
+as the Azguard release a test ran against.
+
 An offline test fails when the README block differs from the data, or when the
 README, the local stack guide, the Workbench container guide, the local stack
 example or the host and UI crate READMEs name a product version other than its

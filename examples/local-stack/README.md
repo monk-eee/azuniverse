@@ -137,7 +137,7 @@ azcipher serve --in-memory --location state/vault --tls-generate \
 azuifer serve --in-memory --oauth jwks \
   --oauth-jwks "$JWKS_URL" \
   --oauth-issuer "$ISSUER_V1,$ISSUER_V2" \
-  --oauth-audience e406a681-f3d4-42a8-90b6-c2b029497af1
+  --oauth-audience https://storage.azure.com,e406a681-f3d4-42a8-90b6-c2b029497af1
 ```
 
 **Terminal 4: Service Bus**
@@ -161,9 +161,9 @@ You should see something like this:
 ```text
 Mode: azguard
 1. Azguard issues RS256 tokens for the order-worker app
-  ok  Key Vault: iss=http://127.0.0.1:10050/6f1c.../ aud=cfa8b339-... roles=['Key Vault Secrets Officer']
-  ok  Storage: iss=http://127.0.0.1:10050/6f1c.../ aud=e406a681-... roles=['Storage Blob Data Contributor']
-  ok  Service Bus: iss=http://127.0.0.1:10050/6f1c.../ aud=2b8f5c7a-... roles=['Azure Service Bus Data Owner']
+  ok  Key Vault: iss=http://127.0.0.1:10050/6f1c.../ aud=https://vault.azure.net roles=['Key Vault Secrets Officer']
+  ok  Storage: iss=http://127.0.0.1:10050/6f1c.../ aud=https://storage.azure.com roles=['Storage Blob Data Contributor']
+  ok  Service Bus: iss=http://127.0.0.1:10050/6f1c.../ aud=https://servicebus.azure.net roles=['Azure Service Bus Data Owner']
 2. Azcipher stores the signing key
   ok  unauthenticated request rejected with 401
   ok  secret 'order-signing-key' written

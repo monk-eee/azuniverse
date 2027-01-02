@@ -9,14 +9,56 @@ a patch release never does. Release dates are in UTC.
 version, description and copyright, which code signing and Windows security
 tools read. See [Host binary distribution](docs/releases.md#host-binary-distribution).
 
+`azuniverse up` now starts Azcipher and Azcrate over HTTPS on loopback, and the
+Workbench opens them. The host issues each a 7-day certificate from its local
+CA, renewed on every `up`, and keeps the CA key in its own folder
+([ADR-0033](docs/adr.d/0033-issue-product-certificates-from-the-host-ca.md)).
+`--product-setting PRODUCT.KEY=VALUE` passes a product setting, such as
+`azcrate.registry=<origin>`, and `--tls-name PRODUCT=NAME` adds a
+`.localhost` certificate name. `up` sets Azcipher to check tokens against
+the host's issuer, and the Workbench answers a standard `Bearer` challenge
+from a product `up` started with one token from that issuer, so the Key Vault
+page opens with sign-in on. Without its registry, `up` skips Azcrate with a message
+instead of stopping the stack. `up` now passes every product
+`--location <data>/<name>`, with `--in-memory` when the host runs in memory.
+`azuniverse-tls` adds `LocalCa::issue_server_for`, which takes a leaf lifetime,
+and `azuniverse-discovery` adds the launch entries.
+
+Azredit 0.2.0 adds an image that emulates Azure Managed Redis, the service new
+Azure customers get, beside the Azure Cache for Redis image. The family table,
+architecture diagram and
+[local stack guide](docs/local-stack.md#optional-azure-redis-with-azredit)
+describe both.
+
+## [0.4.2] - 2027-01-02
+
+**Upgrading from 0.4.1:** replace the `azuniverse` binary, or move a product's
+`azuniverse-*` pins from `=0.4.0` or `=0.4.1` to `=0.4.2`; flags, ports, data
+and APIs are unchanged. The workspace now builds with Rust 1.101.0, which is
+also the new minimum supported Rust version, as it is across the family. A
+product using remote JWKS validation now learns why its signing keys couldn't
+be refreshed (see Fixed below); the only visible difference is that such a
+token is refused as `KeysUnavailable` rather than as an unknown key.
+
 Azredit, the family's Azure Cache for Redis emulator, joins the
 [family table](README.md#the-az-family), the architecture diagram and the
-[local stack guide](docs/local-stack.md#optional-azure-cache-for-redis-with-azredit).
+[local stack guide](docs/local-stack.md#optional-azure-redis-with-azredit).
 It is a Redis 6.0.20 fork in a container, so `docs/family.toml` can now name a
 product's `manifest` when its Azuniverse pins aren't in a root `Cargo.toml`.
 
 [ADR-0032](docs/adr.d/0032-replay-documented-commands-in-every-product.md) is
 Accepted: all six Rust products replay their documented commands in CI.
+
+Fixed: a product using remote JWKS validation now says why it can't refresh its
+signing keys ([#125](https://github.com/monk-eee/azuniverse/issues/125)).
+Previously a token signed with a new key was refused as an unknown key, and the
+reason was dropped. Now the token is refused with `Rejected::KeysUnavailable`
+("the signing keys could not be refreshed"), `JwksCache::last_refresh_error`
+returns the structured reason (too large, HTTP status, transport failure,
+timeout or invalid document) until a refresh succeeds, and the cache logs a
+warning with the issuer's origin and the reason at most once per miss interval.
+A key list over 1 MiB now says to remove old signing keys at the issuer. These
+additions are semver-compatible.
 
 ## [0.4.1] - 2027-01-02
 
