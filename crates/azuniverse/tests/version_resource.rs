@@ -93,15 +93,16 @@ fn executable_carries_the_version_resource() -> TestResult {
         .lines()
         .find(|line| line.starts_with("Copyright (c) "))
         .ok_or("LICENSE-MIT has no copyright line")?;
+    let (_year, holder) = copyright
+        .trim_start_matches("Copyright (c) ")
+        .split_once(' ')
+        .ok_or("the LICENSE-MIT copyright line has no holder")?;
     for (key, expected) in [
         ("ProductName", "Azuniverse"),
         ("ProductVersion", version),
         ("FileVersion", version),
         ("FileDescription", env!("CARGO_PKG_DESCRIPTION")),
-        (
-            "CompanyName",
-            "Azuifer contributors and Azuniverse contributors",
-        ),
+        ("CompanyName", holder),
         ("LegalCopyright", copyright),
         ("InternalName", "azuniverse"),
         ("OriginalFilename", "azuniverse.exe"),
