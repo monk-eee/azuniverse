@@ -5,6 +5,21 @@ a patch release never does. Release dates are in UTC.
 
 ## Unreleased
 
+`azuniverse up` now starts Azcipher and Azcrate over HTTPS on loopback, and the
+Workbench opens them. The host issues each a 7-day certificate from its local
+CA, renewed on every `up`, and keeps the CA key in its own folder
+([ADR-0033](docs/adr.d/0033-issue-product-certificates-from-the-host-ca.md)).
+`--product-setting PRODUCT.KEY=VALUE` passes a product setting, such as
+`azcrate.registry=<origin>`, and `--tls-name PRODUCT=NAME` adds a
+`.localhost` certificate name. `up` sets Azcipher to check tokens against
+the host's issuer, and the Workbench answers a standard `Bearer` challenge
+from a product `up` started with one token from that issuer, so the Key Vault
+page opens with sign-in on. Without its registry, `up` skips Azcrate with a message
+instead of stopping the stack. `up` now passes every product
+`--location <data>/<name>`, with `--in-memory` when the host runs in memory.
+`azuniverse-tls` adds `LocalCa::issue_server_for`, which takes a leaf lifetime,
+and `azuniverse-discovery` adds the launch entries.
+
 Azredit 0.2.0 adds an image that emulates Azure Managed Redis, the service new
 Azure customers get, beside the Azure Cache for Redis image. The family table,
 architecture diagram and

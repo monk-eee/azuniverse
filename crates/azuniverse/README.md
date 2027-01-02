@@ -131,14 +131,15 @@ managed-identity endpoint is experimental and runs only with
 ## `up`
 
 `up` finds each `--with` name on `PATH` and starts it as
-`<name> serve --shutdown-on-stdin-eof`. It passes `--in-memory` or
-`--location <location>/<name>`, the test-clock and fault-injection flags, and
+`<name> serve --shutdown-on-stdin-eof`. It passes `--location <data>/<name>`
+inside the host's data folder, with `--in-memory` when the host runs in
+memory, the test-clock and fault-injection flags, and
 the `AZUNIVERSE_ADMIN_URL` and `AZUNIVERSE_IDENTITY_URL` environment
 variables, plus the host admin credential source. Use token-aware product
 versions for automatic registration. It never downloads binaries. On Linux, products inherit the host's
 CPU allocation rather than the single CPU of an async worker.
 
-`up` can start Azuifer, Azbus, Azguard and [Azforge](../../docs/local-stack.md#optional-local-git-with-azforge).
+`up` can start Azuifer, Azcipher, Azbus, Azguard, Azcrate and [Azforge](../../docs/local-stack.md#optional-local-git-with-azforge).
 Run `azuniverse up --with azforge --in-memory` to try the sample Git repositories.
 To keep your changes, replace `--in-memory` with `--location <directory>`.
 
@@ -150,23 +151,57 @@ Azuifer 0.7.0 accepts `--test-clock` and `--fault-injection` but not a
 timestamp. Azforge 0.1.7 accepts neither. To use the controls with Azuifer,
 start Azforge separately with `AZUNIVERSE_ADMIN_URL` set to the host URL.
 
-Azcipher 0.3.0 needs a TLS choice and Azcrate 0.2.0 needs `--registry`.
-`up` can't pass those options. It tries to launch both products and suggests
-the missing option if one exits unsuccessfully before registration.
-To register them with a running host on the default port, run each command
-in a separate POSIX shell.
-Replace `http://127.0.0.1:5000` with your running local registry.
-With a token-aware host and products, export `AZUNIVERSE_ADMIN_TOKEN_FILE`
-with the path printed by the host if it is not at `azuniverse-data/admin-token`.
+Some products take more options, listed as launch entries in
+`azuniverse-discovery`
+([ADR-0033](../../docs/adr.d/0033-issue-product-certificates-from-the-host-ca.md)):
+
+| Product | Certificate names | Token issuer | Settings |
+| --- | --- | --- | --- |
+| `azcipher` | `*.vault.azcipher.localhost`, `*.vault.localhost` | `--auth=jwks`, `--jwks-url`, `--jwks-issuer` | `name-suffix` (optional): passed as `--name-suffix` |
+| `azcrate` | none extra | none | `registry` (required): the upstream OCI registry's origin, passed as `--registry` |
+
+- For each product with certificate names, `up` issues a certificate from the
+  host's local CA for those names plus `localhost`, `127.0.0.1` and `::1`. It
+  lasts 7 days, and each `up` issues a new one. `up` writes it with its key to
+  `product-tls.d/` in the host's data folder and passes both with `--tls-cert`
+  and `--tls-key`. The CA's key stays in the host's folder. The Workbench
+  trusts only that CA, so it can open the product over HTTPS.
+- `--product-setting PRODUCT.KEY=VALUE` passes a setting. `up` refuses a key
+  the product doesn't take. Without a required setting, `up` skips that
+  product with a message and starts the rest.
+- `--tls-name PRODUCT=NAME` adds a name to a product's certificate. Use it with
+  a custom Azcipher suffix. Only loopback addresses, `localhost` and names
+  under `.localhost` are accepted.
+- For each product with a token-issuer entry, `up` passes the entry's
+  switches, then the host's JWKS URL (`<identity>/jwks`) and token issuer, so
+  the product accepts only tokens signed by the host. With `--no-identity`
+  there is no host issuer, so `up` passes none of these, says so, and the
+  product keeps its own sign-in settings.
+- When a product that `up` started answers the explorer with `401` and a
+  standard `Bearer` challenge naming a `resource`, `resource_id` or
+  `scope`, the explorer sends the request once more with a token from the
+  host's issuer for that audience. It does so only on loopback, only when the
+  caller sent no token of its own, and only for request bodies up to 1 MiB.
+  The token goes only into that upstream request; the host neither logs it
+  nor returns it to the browser.
 
 ```sh
-AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcipher serve --in-memory --insecure-http --auth off
-AZUNIVERSE_ADMIN_URL=http://127.0.0.1:10010 azcrate serve --in-memory --allow-insecure-http --registry http://127.0.0.1:5000
+azuniverse up --with azcipher,azcrate --in-memory \
+  --product-setting azcrate.registry=http://127.0.0.1:5000 \
+  --product-setting azcipher.name-suffix=dev.localhost \
+  --tls-name 'azcipher=*.vault.dev.localhost'
 ```
 
-Use these only on loopback with synthetic data: both serve plain HTTP without sign-in.
-SDKs that insist on HTTPS need each product's own HTTPS setup, which the
-Workbench can't open yet.
+Replace `http://127.0.0.1:5000` with your running local registry. Without a
+registry, `up` starts the rest and says what Azcrate needs:
+
+<!-- replay -->
+```console
+$ azuniverse up --with azcrate --in-memory --shutdown-on-stdin-eof
+...
+azuniverse: product azcrate: skipped; it needs --product-setting azcrate.registry=<value>, the origin of the upstream OCI registry, such as http://127.0.0.1:5000
+...
+```
 
 You can also launch products independently for the [local stack](../../docs/local-stack.md).
 Launching a product doesn't automatically switch its clients to the host issuer

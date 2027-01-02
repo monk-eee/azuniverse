@@ -146,6 +146,26 @@ fn restarts_keep_root_identity_and_issue_verifiable_leaves() {
 }
 
 #[test]
+fn a_leaf_lasts_only_its_requested_lifetime() {
+    let (_temp, path) = directory();
+    let ca = LocalCa::load_or_create(&path, now()).unwrap();
+    let day = Duration::from_secs(24 * 60 * 60);
+    let leaf = ca.issue_server_for(&[], now(), 7 * day).unwrap();
+    let (_, decoded) = parse_x509_certificate(leaf.certificates()[0].as_ref()).unwrap();
+    let issued = i64::try_from(now().duration_since(UNIX_EPOCH).unwrap().as_secs()).unwrap();
+    assert_eq!(
+        decoded.validity().not_after.timestamp() - issued,
+        7 * 24 * 60 * 60
+    );
+    for lifetime in [Duration::ZERO, 31 * day] {
+        assert!(matches!(
+            ca.issue_server_for(&[], now(), lifetime),
+            Err(TlsError::InvalidTime)
+        ));
+    }
+}
+
+#[test]
 fn pem_and_pkcs12_round_trip_through_server_loader() {
     let (_temp, path) = directory();
     let ca = LocalCa::load_or_create(&path, now()).unwrap();

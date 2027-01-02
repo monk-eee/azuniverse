@@ -11,6 +11,7 @@ mod client;
 mod explore;
 mod host;
 mod id_map;
+mod launch;
 mod observe;
 mod storage_auth;
 mod up;

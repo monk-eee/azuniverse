@@ -51,3 +51,4 @@ Coordinate number reservations when branches proceed in parallel.
 | ADR-0030: Family documentation | Reserved |
 | [ADR-0031: Authenticate the admin API](0031-authenticate-the-admin-api.md) | Accepted |
 | [ADR-0032: Replay documented commands in every product](0032-replay-documented-commands-in-every-product.md) | Accepted |
+| [ADR-0033: Issue product certificates from the host CA](0033-issue-product-certificates-from-the-host-ca.md) | Proposed |
