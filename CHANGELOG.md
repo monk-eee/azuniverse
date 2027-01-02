@@ -5,6 +5,10 @@ a patch release never does. Release dates are in UTC.
 
 ## Unreleased
 
+`azuniverse.exe` carries a Windows version resource with its product name,
+version, description and copyright, which code signing and Windows security
+tools read. See [Host binary distribution](docs/releases.md#host-binary-distribution).
+
 Azredit, the family's Azure Cache for Redis emulator, joins the
 [family table](README.md#the-az-family), the architecture diagram and the
 [local stack guide](docs/local-stack.md#optional-azure-cache-for-redis-with-azredit).

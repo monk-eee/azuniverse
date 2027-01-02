@@ -97,6 +97,17 @@ Each archive is deterministic (`mtime=0` for `.tar.gz`, fixed DOS timestamp for
 `.zip`) and contains the host executable (`azuniverse` or `azuniverse.exe`)
 alongside `LICENSE-MIT` and `LICENSE-APACHE`.
 
+`azuniverse.exe` carries a Windows version resource, which code signing and
+Windows security tools read. The [build script](../crates/azuniverse/build.rs)
+embeds it for Windows targets only, using
+[`winresource`](https://crates.io/crates/winresource) and the resource compiler of
+the Windows SDK. It takes the file and product versions from the crate version and
+the company and copyright from `LICENSE-MIT`, so they can't drift. The
+[`version_resource` test](../crates/azuniverse/tests/version_resource.rs) reads
+them back from the built executable in the Windows leg of the Rust gate. To check
+a downloaded executable, run `(Get-Item azuniverse.exe).VersionInfo | Format-List`
+in PowerShell.
+
 - **`cargo-binstall`:** [`crates/azuniverse/Cargo.toml`](../crates/azuniverse/Cargo.toml)
   declares `[package.metadata.binstall]` pointing at the tagged GitHub Release
   archives (`.tar.gz` by default, `.zip` overrides for both Windows MSVC
